@@ -5,58 +5,67 @@ import {
   showCaptureBar,
   showLibrary,
   showRegionPicker,
-  showSettings
+  showOnboarding
 } from './windows/windowManager'
 import { getSettings } from './storage/settings'
-import { showOnboarding } from './windows/windowManager'
+import { SHORTCUT_ACTIONS, type ShortcutAction, mergeShortcuts } from '../shared/shortcuts'
 
-export function registerShortcuts(): void {
-  const settings = getSettings()
-  if (!settings.onboardingComplete) {
-    // Still register; onboarding may complete mid-session
-  }
-
-  const bind = (accel: string, fn: () => void) => {
-    try {
-      globalShortcut.register(accel, fn)
-    } catch (err) {
-      console.warn('Failed to register shortcut', accel, err)
-    }
-  }
-
-  bind('Command+Shift+3', () => {
+const handlers: Record<ShortcutAction, () => void> = {
+  grabScreen: () => {
     void takeScreenshot('fullscreen')
-  })
-
-  bind('Command+Shift+4', () => {
+  },
+  grabRegion: () => {
     void (async () => {
       const region = await showRegionPicker()
       if (region && region.width > 2 && region.height > 2) {
         await takeScreenshot('region', { region })
       }
     })()
-  })
-
-  bind('Command+Shift+5', () => {
+  },
+  captureBar: () => {
     showCaptureBar()
-  })
-
-  bind('Command+7', () => {
+  },
+  showLibrary: () => {
     showLibrary()
-  })
+  }
+}
 
-  bind('Command+,', () => {
-    showSettings()
-  })
+export function registerShortcuts(): void {
+  unregisterShortcuts()
 
-  bind('Escape', () => {
-    if (getRecordingState().active) {
-      for (const win of BrowserWindow.getAllWindows()) {
-        win.webContents.send('record:request-stop')
+  const shortcuts = mergeShortcuts(getSettings().shortcuts)
+
+  for (const action of SHORTCUT_ACTIONS) {
+    const accel = shortcuts[action]
+    if (!accel) continue
+    try {
+      const ok = globalShortcut.register(accel, handlers[action])
+      if (!ok) {
+        console.warn('Shortcut already in use by another app:', accel, `(${action})`)
       }
-      cancelRecording()
+    } catch (err) {
+      console.warn('Failed to register shortcut', accel, err)
     }
-  })
+  }
+
+  // Escape cancels an in-progress recording — not user-remappable.
+  try {
+    globalShortcut.register('Escape', () => {
+      if (getRecordingState().active) {
+        for (const win of BrowserWindow.getAllWindows()) {
+          win.webContents.send('record:request-stop')
+        }
+        cancelRecording()
+      }
+    })
+  } catch (err) {
+    console.warn('Failed to register Escape shortcut', err)
+  }
+}
+
+/** Re-read settings and rebind globals (call after Settings changes). */
+export function reregisterShortcuts(): void {
+  registerShortcuts()
 }
 
 export function unregisterShortcuts(): void {

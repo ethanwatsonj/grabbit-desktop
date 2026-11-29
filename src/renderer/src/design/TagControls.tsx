@@ -39,7 +39,6 @@ export function TagKindDropdown({
   const displayText = emptySelection ? 'None' : selected
   const [draft, setDraft] = useState(emptySelection ? '' : selected)
   const [focused, setFocused] = useState(false)
-  const [hovered, setHovered] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -110,7 +109,6 @@ export function TagKindDropdown({
   }
 
   const usesSlide = slidesSelectionChanges && blocksEditing && !isLoading && !focused
-  const active = !blocksEditing && (hovered || focused || menuOpen)
   const textTone = emptySelection
     ? 'is-empty'
     : blocksEditing
@@ -127,15 +125,13 @@ export function TagKindDropdown({
       className={[
         'tag-dd',
         'titlebar-no-drag',
-        active ? 'is-active' : '',
         focused ? 'is-focused' : '',
+        menuOpen ? 'is-menu-open' : '',
         blocksEditing ? 'is-blocked' : '',
         fillsAvailableWidth ? 'is-fill' : ''
       ]
         .filter(Boolean)
         .join(' ')}
-      onMouseEnter={() => !blocksEditing && setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
       title={isLoading ? 'Auto-organizing…' : undefined}
     >
       <div className="tag-dd__field">

@@ -1,5 +1,4 @@
-import { BrowserWindow, app, nativeImage, screen, shell } from 'electron'
-import fs from 'fs'
+import { BrowserWindow, app, screen, shell } from 'electron'
 import path from 'path'
 import type { AnnotatePayload, RendererRoute, ToastPayload } from '../../shared/types'
 import { getSettings, setSettings } from '../storage/settings'
@@ -20,30 +19,11 @@ function isLibraryPresented(): boolean {
   return win.isVisible() || win.isMinimized()
 }
 
-function dockIcon(): Electron.NativeImage | null {
-  // Prefer full-color bunny — never the menu-bar template (reads as blank in Dock).
-  const candidates = [
-    path.join(__dirname, '../../resources/dockIcon.png'),
-    path.join(app.getAppPath(), 'resources/dockIcon.png'),
-    path.join(process.cwd(), 'resources/dockIcon.png')
-  ]
-  for (const p of candidates) {
-    try {
-      if (!fs.existsSync(p)) continue
-      const img = nativeImage.createFromPath(p)
-      if (!img.isEmpty()) return img
-    } catch {
-      /* try next */
-    }
-  }
-  return null
-}
-
 function presentLibraryInDock(): void {
   if (process.platform !== 'darwin') return
-  const icon = dockIcon()
-  if (icon) app.dock?.setIcon(icon)
-  // Electron: dock.show() ↔ NSApp.setActivationPolicy(.regular)
+  // Use the .app bundle icon (build/icon.icns → electron.icns). Do not
+  // dock.setIcon(PNG) — that skips macOS’s squircle mask and shreds the
+  // pixel-mosaic rabbit when Dock downscales a single 1024px bitmap.
   void app.dock?.show()
 }
 

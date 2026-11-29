@@ -1137,7 +1137,11 @@ export function LibraryPage() {
                           aria-expanded={isExpanded}
                         >
                           <span className="library-group__disclosure">
-                            {isExpanded ? <ChevronDownGlyph /> : <ChevronRightGlyph />}
+                            {isExpanded ? (
+                              <ChevronDownGlyph size={9} />
+                            ) : (
+                              <ChevronRightGlyph size={9} />
+                            )}
                           </span>
                           <span className="library-group__name">{group.name}</span>
                         </button>

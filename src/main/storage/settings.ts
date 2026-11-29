@@ -1,6 +1,7 @@
 import Store from 'electron-store'
 import fs from 'fs'
 import type { AppSettings, OrganizeProvider } from '../../shared/types'
+import { DEFAULT_SHORTCUTS, mergeShortcuts } from '../../shared/shortcuts'
 import { destinationMirrorPath } from './paths'
 
 const store = new Store<AppSettings>({
@@ -17,7 +18,8 @@ const store = new Store<AppSettings>({
     libraryGroupBy: 'none',
     libraryMediaFilter: [],
     libraryMultiSelectLayout: 'cards',
-    librarySidebarWidth: 240
+    librarySidebarWidth: 240,
+    shortcuts: { ...DEFAULT_SHORTCUTS }
   }
 })
 
@@ -44,15 +46,19 @@ export function getSettings(): AppSettings {
     libraryGroupBy: store.get('libraryGroupBy') ?? 'none',
     libraryMediaFilter: store.get('libraryMediaFilter') ?? [],
     libraryMultiSelectLayout: store.get('libraryMultiSelectLayout') ?? 'cards',
-    librarySidebarWidth: store.get('librarySidebarWidth') ?? 240
+    librarySidebarWidth: store.get('librarySidebarWidth') ?? 240,
+    shortcuts: mergeShortcuts(store.get('shortcuts'))
   }
 }
 
 export function setSettings(partial: Partial<AppSettings>): AppSettings {
   for (const [key, value] of Object.entries(partial)) {
-    if (value !== undefined) {
-      store.set(key as keyof AppSettings, value as never)
+    if (value === undefined) continue
+    if (key === 'shortcuts') {
+      store.set('shortcuts', mergeShortcuts(value as AppSettings['shortcuts']))
+      continue
     }
+    store.set(key as keyof AppSettings, value as never)
   }
   if (partial.destinationFolder) {
     fs.writeFileSync(destinationMirrorPath(), partial.destinationFolder, 'utf8')

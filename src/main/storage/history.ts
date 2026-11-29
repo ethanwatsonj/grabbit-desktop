@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { shell } from 'electron'
 import { v4 as uuidv4 } from 'uuid'
 import type { CaptureKind, CaptureRecord, HistoryManifest, WindowSignature } from '../../shared/types'
 import { formatCaptureFilename, manifestPath, thumbsDir } from './paths'
@@ -186,15 +187,20 @@ export function updateCapture(id: string, patch: Partial<CaptureRecord>): Captur
   return manifest.items[idx]
 }
 
-export function deleteCapture(id: string): boolean {
+async function moveToTrash(filePath: string): Promise<void> {
+  if (!fs.existsSync(filePath)) return
+  await shell.trashItem(filePath)
+}
+
+export async function deleteCapture(id: string): Promise<boolean> {
   const item = getCapture(id)
   if (!item) return false
   const manifest = loadManifest()
   manifest.items = manifest.items.filter((c) => c.id !== id && c.path !== item.path)
   saveManifest(manifest)
   try {
-    if (fs.existsSync(item.path)) fs.unlinkSync(item.path)
-    if (item.thumbnailPath && fs.existsSync(item.thumbnailPath)) fs.unlinkSync(item.thumbnailPath)
+    await moveToTrash(item.path)
+    if (item.thumbnailPath) await moveToTrash(item.thumbnailPath)
   } catch {
     /* ignore */
   }

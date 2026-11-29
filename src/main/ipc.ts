@@ -49,11 +49,15 @@ import {
   showWindowPicker
 } from './windows/windowManager'
 import { refreshTrayMenu } from './tray'
+import { reregisterShortcuts } from './shortcuts'
 
 export function registerIpc(): void {
   ipcMain.handle(IPC.settingsGet, () => getSettings())
   ipcMain.handle(IPC.settingsSet, (_e, partial: Partial<AppSettings>) => {
     const next = setSettings(partial)
+    if (partial.shortcuts !== undefined) {
+      reregisterShortcuts()
+    }
     refreshTrayMenu()
     return next
   })
@@ -87,8 +91,8 @@ export function registerIpc(): void {
     // File ids are path hashes — hand back the id the library list will use next.
     return record ? { ...record, id: stableId(record.path) } : record
   })
-  ipcMain.handle(IPC.historyDelete, (_e, id: string) => {
-    const ok = deleteCapture(id)
+  ipcMain.handle(IPC.historyDelete, async (_e, id: string) => {
+    const ok = await deleteCapture(id)
     refreshTrayMenu()
     return ok
   })

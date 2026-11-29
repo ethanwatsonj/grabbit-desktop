@@ -29,18 +29,19 @@ function Svg({
   )
 }
 
+/** Matches SoftControlDropdownChrome / TagKindDropdown — 9pt semibold SF chevron. */
 export function ChevronDownGlyph({ size = 9 }: { size?: number }) {
   return (
-    <Svg size={size} strokeWidth={2.2}>
-      <path d="M3 5.5l5 5 5-5" />
+    <Svg size={size} strokeWidth={2.4}>
+      <path d="M3.2 5.2l4.8 5.2 4.8-5.2" />
     </Svg>
   )
 }
 
 export function ChevronRightGlyph({ size = 9 }: { size?: number }) {
   return (
-    <Svg size={size} strokeWidth={2.2}>
-      <path d="M5.5 3l5 5-5 5" />
+    <Svg size={size} strokeWidth={2.4}>
+      <path d="M5.2 3.2l5.2 4.8-5.2 4.8" />
     </Svg>
   )
 }

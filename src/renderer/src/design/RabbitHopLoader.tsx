@@ -38,8 +38,7 @@ export function RabbitIcon({ width = 18 }: { width?: number }) {
       height={width / aspect}
       style={{
         display: 'block',
-        imageRendering: 'pixelated',
-        filter: 'var(--rabbit-filter, none)'
+        imageRendering: 'pixelated'
       }}
       className="rabbit-icon"
     />
@@ -88,8 +87,7 @@ export function RabbitHopLoader({
         width: w,
         height: h,
         objectFit: 'contain',
-        imageRendering: 'pixelated',
-        filter: 'var(--rabbit-filter, none)'
+        imageRendering: 'pixelated'
       }}
       className="rabbit-hop"
     />

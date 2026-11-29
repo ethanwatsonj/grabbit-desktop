@@ -14,7 +14,7 @@
     "dist:dir": "npm run build && electron-builder --mac --dir",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "helper:build": "swift build -c release --package-path native/helper",
-    "postinstall": "electron-builder install-app-deps"
+    "postinstall": "electron-builder install-app-deps && node scripts/fix-electron-name.js"
   },
   "dependencies": {
     "electron-store": "^8.2.0",
@@ -35,7 +35,7 @@
   },
   "build": {
     "appId": "ewew.design.grabbit-desktop",
-    "productName": "grabbit-desktop",
+    "productName": "Grabbit",
     "directories": {
       "output": "dist"
     },
@@ -54,6 +54,7 @@
       }
     ],
     "mac": {
+      "icon": "build/icon.icns",
       "category": "public.app-category.productivity",
       "target": [
         "dmg",
@@ -64,6 +65,8 @@
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
       "extendInfo": {
+        "CFBundleName": "Grabbit",
+        "CFBundleDisplayName": "Grabbit",
         "LSUIElement": true,
         "NSMicrophoneUsageDescription": "Grabbit records your microphone when you enable the mic toggle during screen recordings.",
         "NSScreenCaptureUsageDescription": "Grabbit needs screen access to capture screenshots and recordings. Captures stay on your Mac unless you connect AI in Settings and run Auto Organize."

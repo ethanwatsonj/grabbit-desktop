@@ -1,3 +1,5 @@
+import type { ShortcutMap } from './shortcuts'
+
 export type CaptureKind = 'screenshot' | 'recording' | 'audio'
 
 export type LibraryPrimaryView = 'all' | 'media' | 'audio'
@@ -61,6 +63,11 @@ export interface AppSettings {
   libraryMediaFilter: LibraryMediaKind[]
   libraryMultiSelectLayout: MultiSelectLayout
   librarySidebarWidth: number
+  /**
+   * Global hotkeys. `null` disables that action.
+   * Defaults mirror macOS screenshot chords (⌘⇧3/4/5); remapping frees the system shortcut.
+   */
+  shortcuts: ShortcutMap
 }
 
 export interface OrganizeSuggestion {

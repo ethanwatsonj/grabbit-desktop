@@ -6,6 +6,7 @@ import {
   type CSSProperties,
   type ReactNode
 } from 'react'
+import { ChevronDownGlyph } from './Glyphs'
 
 export function SoftDropdownDivider() {
   return <div className="soft-dropdown__divider" role="separator" />
@@ -139,7 +140,9 @@ export function SoftDropdown({
           <>
             {label ? <span className="soft-control__label">{label}</span> : null}
             {value ? <span className="soft-control__value">{value}</span> : null}
-            <span className="soft-control__chevron">▾</span>
+            <span className="soft-control__chevron" aria-hidden>
+              <ChevronDownGlyph />
+            </span>
           </>
         )}
       </button>

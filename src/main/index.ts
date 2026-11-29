@@ -5,6 +5,10 @@ import { ensureOnboarding, registerShortcuts } from './shortcuts'
 import { getSettings } from './storage/settings'
 import { showLibrary } from './windows/windowManager'
 
+// Brand before ready — Dock / About / getName(); menu bar name also needs
+// scripts/fix-electron-name.js (dev) or electron-builder productName (dist).
+app.setName('Grabbit')
+
 app.whenReady().then(() => {
   // Menu-bar accessory by default; Show All flips to Dock via presentLibraryInDock()
   if (process.platform === 'darwin') {

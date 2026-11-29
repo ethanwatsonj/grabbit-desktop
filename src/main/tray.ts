@@ -18,6 +18,7 @@ import {
   setTrayRecordingHandler
 } from './windows/windowManager'
 import { getSettings } from './storage/settings'
+import { mergeShortcuts } from '../shared/shortcuts'
 
 let tray: Tray | null = null
 let timer: NodeJS.Timeout | null = null
@@ -75,6 +76,7 @@ function rebuildMenu(): void {
   if (!tray) return
   const recents = listCaptures().slice(0, 3)
   const recording = getRecordingState().active
+  const shortcuts = mergeShortcuts(getSettings().shortcuts)
 
   const recentItems = recents.map((r) => ({
     label: r.displayName || path.basename(r.path),
@@ -86,6 +88,7 @@ function rebuildMenu(): void {
   const menu = Menu.buildFromTemplate([
     {
       label: recording ? 'Stop Recording' : 'Capture Bar',
+      ...(shortcuts.captureBar ? { accelerator: shortcuts.captureBar } : {}),
       click: () => {
         if (recording) {
           for (const win of BrowserWindow.getAllWindows()) {
@@ -101,12 +104,12 @@ function rebuildMenu(): void {
     { type: 'separator' },
     {
       label: 'Grab Full Screen',
-      accelerator: 'Command+Shift+3',
+      ...(shortcuts.grabScreen ? { accelerator: shortcuts.grabScreen } : {}),
       click: () => void takeScreenshot('fullscreen')
     },
     {
       label: 'Grab Region',
-      accelerator: 'Command+Shift+4',
+      ...(shortcuts.grabRegion ? { accelerator: shortcuts.grabRegion } : {}),
       click: async () => {
         const region = await showRegionPicker()
         if (region && region.width > 2 && region.height > 2) {
@@ -133,11 +136,12 @@ function rebuildMenu(): void {
       : []),
     {
       label: 'Show All',
-      accelerator: 'Command+7',
+      ...(shortcuts.showLibrary ? { accelerator: shortcuts.showLibrary } : {}),
       click: () => showLibrary()
     },
     {
       label: 'Settings…',
+      // Menu-local only — never register ⌘, as a global (steals Preferences from every app).
       accelerator: 'Command+,',
       click: () => showSettings()
     },
