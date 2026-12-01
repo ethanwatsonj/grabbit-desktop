@@ -171,6 +171,35 @@ export function registerIpc(): void {
       return revealTrashedCapture(req.originalPath, hint)
     }
   )
+  ipcMain.handle(IPC.historyCopy, (_e, id: string) => {
+    const item = getCapture(id)
+    if (!item?.path || !fs.existsSync(item.path)) return false
+    try {
+      if (item.kind === 'screenshot') {
+        const image = nativeImage.createFromPath(item.path)
+        if (image.isEmpty()) return false
+        clipboard.writeImage(image)
+        return true
+      }
+      // Recordings / audio — Finder-style file copy for paste into folders & apps.
+      const escaped = item.path
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+      const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+\t<string>${escaped}</string>
+</array>
+</plist>
+`
+      clipboard.writeBuffer('NSFilenamesPboardType', Buffer.from(plist))
+      return true
+    } catch {
+      return false
+    }
+  })
 
   ipcMain.handle(IPC.captureFullscreen, async () => takeScreenshot('fullscreen'))
   ipcMain.handle(IPC.captureRegion, async () => {

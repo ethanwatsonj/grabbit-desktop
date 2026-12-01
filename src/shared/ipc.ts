@@ -10,6 +10,7 @@ export const IPC = {
   historyReveal: 'history:reveal',
   historyRevealPath: 'history:reveal-path',
   historyRevealTrashed: 'history:reveal-trashed',
+  historyCopy: 'history:copy',
   libraryBrowse: 'library:browse',
   libraryListProjects: 'library:list-projects',
   libraryRenameProject: 'library:rename-project',

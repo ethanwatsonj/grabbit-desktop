@@ -260,7 +260,7 @@ function useFileDataUrl(path: string | null, version: string, cache = true): str
 /* ───────────────────────── page ───────────────────────── */
 
 type ContextMenuState =
-  | { kind: 'capture'; x: number; y: number; id: string }
+  | { kind: 'capture'; x: number; y: number; id: string; site: 'sidebar' | 'preview' }
   | { kind: 'project'; x: number; y: number; name: string }
 
 export function LibraryPage() {
@@ -282,6 +282,7 @@ export function LibraryPage() {
   const navFocusGroupRef = useRef<string | null>(null)
   navFocusGroupRef.current = navFocusGroup
   const [dropTarget, setDropTarget] = useState<string | null>(null)
+  const draggingIdsRef = useRef<string[] | null>(null)
 
   const [rows, setRows] = useState<Record<string, RowState>>({})
   const rowsRef = useRef(rows)
@@ -739,6 +740,8 @@ export function LibraryPage() {
       if (idSet.has(id)) remaining.add(id)
     })
     const filteredIds = new Set(filteredEntries.map((e) => e.id))
+    // Project page focus intentionally clears capture selection — don't yank it back.
+    const projectPageFocus = Boolean(navFocusGroupRef.current)
 
     let next: Set<string>
     let anchor: string | null | undefined
@@ -747,6 +750,9 @@ export function LibraryPage() {
       if (anchorRef.current && !remaining.has(anchorRef.current)) {
         anchor = remaining.values().next().value ?? null
       }
+    } else if (projectPageFocus) {
+      next = new Set()
+      anchor = null
     } else {
       const oldAnchor = prevIds.find((id) => sel.has(id))
       const oldIndex = oldAnchor ? prevIds.indexOf(oldAnchor) : -1
@@ -773,6 +779,7 @@ export function LibraryPage() {
       if (filteredIds.has(id) || reviewPinsRef.current.has(id)) pruned.add(id)
     })
     if (pruned.size === 0) {
+      if (projectPageFocus) return
       const first = filteredEntries[0]
       if (first) {
         commitSelection(new Set([first.id]), first.id)
@@ -960,8 +967,25 @@ export function LibraryPage() {
     [remapId, scheduleReload]
   )
 
-  const moveCaptures = async (ids: string[], groupName: string) => {
+  const clearDragState = useCallback(() => {
+    draggingIdsRef.current = null
     setDropTarget(null)
+  }, [])
+
+  /** True when dropping would move at least one dragged capture into this group. */
+  const canDropOnGroup = useCallback((groupName: string) => {
+    const ids = draggingIdsRef.current
+    if (!ids?.length) return false
+    return ids.some((id) => {
+      const entry = entriesRef.current.find((e) => e.id === id)
+      if (!entry) return false
+      const current = projectOf(entry) ?? NONE_GROUP
+      return !sameCI(current, groupName)
+    })
+  }, [])
+
+  const moveCaptures = async (ids: string[], groupName: string) => {
+    clearDragState()
     for (const id of ids) {
       const entry = entriesRef.current.find((e) => e.id === id)
       if (!entry) continue
@@ -1250,18 +1274,21 @@ export function LibraryPage() {
   }
 
   /** Open the To Tidy review list — select candidates and hydrate pre-queued suggestions. */
-  const openToTidy = () => {
+  const openToTidy = (excludeIds?: Iterable<string>): boolean => {
+    const exclude = new Set(excludeIds ?? [])
     const snap = toTidyRef.current
     hydrateFromToTidy(snap)
     void window.grabbit.toTidyNudge()
 
     const byId = new Map(entries.map((e) => [e.id, e]))
-    const fromQueue = snap.drafts.map((d) => d.captureId).filter((id) => byId.has(id))
+    const usable = (id: string) =>
+      byId.has(id) && !exclude.has(id) && !rowsRef.current[id]?.trashed
+    const fromQueue = snap.drafts.map((d) => d.captureId).filter(usable)
     const ordered =
       fromQueue.length > 0
         ? fromQueue
-        : entries.filter((e) => needsTidying(e)).map((e) => e.id)
-    if (ordered.length === 0) return
+        : entries.filter((e) => needsTidying(e) && usable(e.id)).map((e) => e.id)
+    if (ordered.length === 0) return false
 
     const sel = new Set(ordered)
     beginReviewSession(ordered)
@@ -1275,6 +1302,7 @@ export function LibraryPage() {
         return next
       })
     }
+    return true
   }
 
   /* — create project — */
@@ -1489,7 +1517,7 @@ export function LibraryPage() {
     return restored.id
   }
 
-  const moveToTrash = async (id: string) => {
+  const moveToTrash = async (id: string, opts?: { revealDestination?: boolean }) => {
     const entry = entriesRef.current.find((e) => e.id === id)
     if (!entry) return
 
@@ -1510,6 +1538,34 @@ export function LibraryPage() {
       const sel = new Set(review)
       prevSelectionRef.current = sel
       commitSelection(sel, anchorRef.current && sel.has(anchorRef.current) ? undefined : review[0])
+    } else if (opts?.revealDestination) {
+      // Right-click trash: land on the project page, or To Tidy when unfiled.
+      const project = projectOf(entry)
+      if (project) {
+        // Leaving for the project page — drop the undo tombstone so the
+        // trashed file never shows in the project grid / group list.
+        removeRow(id)
+        const nextEntries = entriesRef.current.filter((e) => e.id !== id)
+        entriesRef.current = nextEntries
+        setEntries(nextEntries)
+        if (groupByRef.current !== 'project') {
+          setGroupByState('project')
+          persist({ libraryGroupBy: 'project' })
+        }
+        setExpandedGroups((prev) => {
+          const next = new Set(prev)
+          next.add(project)
+          return next
+        })
+        focusGroupHeader(project)
+      } else if (!openToTidy([id])) {
+        removeRow(id)
+        const nextEntries = entriesRef.current.filter((e) => e.id !== id)
+        entriesRef.current = nextEntries
+        setEntries(nextEntries)
+        clearReviewSession()
+        commitSelection(new Set(), null)
+      }
     } else {
       commitSelection(new Set([id]), id)
     }
@@ -1718,7 +1774,13 @@ export function LibraryPage() {
       onContextMenu={(e) => {
         e.preventDefault()
         if (rowsRef.current[entry.id]?.trashed) return
-        setContextMenu({ kind: 'capture', x: e.clientX, y: e.clientY, id: entry.id })
+        setContextMenu({
+          kind: 'capture',
+          x: e.clientX,
+          y: e.clientY,
+          id: entry.id,
+          site: 'sidebar'
+        })
       }}
       onRevert={() => void revertSuggestion(entry.id)}
       onUndoTrash={() => void undoTrash(entry.id)}
@@ -1726,9 +1788,11 @@ export function LibraryPage() {
       draggable={groupBy === 'project' && !rows[entry.id]?.trashed}
       onDragStart={(e) => {
         const ids = selection.has(entry.id) ? Array.from(selection) : [entry.id]
+        draggingIdsRef.current = ids
         e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(ids))
         e.dataTransfer.effectAllowed = 'move'
       }}
+      onDragEnd={clearDragState}
     />
   )
 
@@ -1819,7 +1883,7 @@ export function LibraryPage() {
                     ? `To Tidy, ${toTidy.readyCount} ready`
                     : `To Tidy, ${toTidy.candidateCount}`
                 }
-                onClick={openToTidy}
+                onClick={() => void openToTidy()}
               >
                 {toTidy.isWorking && toTidy.readyCount === 0 ? (
                   <RabbitHopLoader size="compact" isAnimating width={15} height={13} />
@@ -1860,9 +1924,15 @@ export function LibraryPage() {
                         key={group.name}
                         className="library-group"
                         onDragOver={(e) => {
-                          if (e.dataTransfer.types.includes(DRAG_TYPE)) {
-                            e.preventDefault()
+                          if (!e.dataTransfer.types.includes(DRAG_TYPE)) return
+                          e.preventDefault()
+                          const valid = canDropOnGroup(group.name)
+                          if (valid) {
+                            e.dataTransfer.dropEffect = 'move'
                             setDropTarget(group.name)
+                          } else {
+                            e.dataTransfer.dropEffect = 'none'
+                            setDropTarget(null)
                           }
                         }}
                         onDragLeave={(e) => {
@@ -1873,11 +1943,15 @@ export function LibraryPage() {
                         onDrop={(e) => {
                           const raw = e.dataTransfer.getData(DRAG_TYPE)
                           if (!raw) return
+                          if (!canDropOnGroup(group.name)) {
+                            clearDragState()
+                            return
+                          }
                           e.preventDefault()
                           try {
                             void moveCaptures(JSON.parse(raw) as string[], group.name)
                           } catch {
-                            setDropTarget(null)
+                            clearDragState()
                           }
                         }}
                       >
@@ -1915,7 +1989,6 @@ export function LibraryPage() {
                           <div
                             className={[
                               'library-group__header',
-                              dropTarget === group.name ? 'is-drop-target' : '',
                               navFocusGroup === group.name ? 'is-selected' : ''
                             ]
                               .filter(Boolean)
@@ -1980,6 +2053,9 @@ export function LibraryPage() {
                             </button>
                           </div>
                         )}
+                        {dropTarget === group.name ? (
+                          <div className="library-group__drop-line" aria-hidden />
+                        ) : null}
                         {isExpanded && group.entries.length === 0 ? (
                           <div className="library-group__empty" aria-label="Empty project">
                             Empty
@@ -2093,11 +2169,22 @@ export function LibraryPage() {
             onClearProject={() => clearSuggestedProject(selectedEntry.id)}
             onCreateProject={() => beginCreateProject(selectedEntry.id)}
             onMoveToProject={(name) => void moveEntryToProject(selectedEntry.id, name)}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              if (rows[selectedEntry.id]?.trashed) return
+              setContextMenu({
+                kind: 'capture',
+                x: e.clientX,
+                y: e.clientY,
+                id: selectedEntry.id,
+                site: 'preview'
+              })
+            }}
           />
         ) : focusedProjectGroup ? (
           <ProjectPane
             name={focusedProjectGroup.name}
-            entries={focusedProjectGroup.entries}
+            entries={focusedProjectGroup.entries.filter((e) => !rows[e.id]?.trashed)}
             onOpen={(entry) => {
               clearReviewSession()
               commitSelection(new Set([entry.id]), entry.id)
@@ -2112,7 +2199,31 @@ export function LibraryPage() {
         )}
       </main>
 
-      {contextMenu && contextEntry ? (
+      {contextMenu?.kind === 'capture' && contextEntry && contextMenu.site === 'preview' ? (
+        <SoftDropdownPanel
+          style={{
+            position: 'fixed',
+            top: Math.min(contextMenu.y, window.innerHeight - 100),
+            left: Math.min(contextMenu.x, window.innerWidth - 180),
+            zIndex: 90
+          }}
+        >
+          <div ref={contextMenuRef} onMouseDown={(e) => e.stopPropagation()}>
+            <SoftDropdownRow
+              title="Copy"
+              onSelect={() => void window.grabbit.historyCopy(contextEntry.id)}
+              onRequestClose={() => setContextMenu(null)}
+            />
+            <SoftDropdownRow
+              title="Move to Trash"
+              onSelect={() => void moveToTrash(contextEntry.id, { revealDestination: true })}
+              onRequestClose={() => setContextMenu(null)}
+            />
+          </div>
+        </SoftDropdownPanel>
+      ) : null}
+
+      {contextMenu?.kind === 'capture' && contextEntry && contextMenu.site === 'sidebar' ? (
         <SoftDropdownPanel
           style={{
             position: 'fixed',
@@ -2139,7 +2250,7 @@ export function LibraryPage() {
             />
             <SoftDropdownRow
               title="Move to Trash"
-              onSelect={() => void moveToTrash(contextEntry.id)}
+              onSelect={() => void moveToTrash(contextEntry.id, { revealDestination: true })}
               onRequestClose={() => setContextMenu(null)}
             />
           </div>
@@ -2218,7 +2329,8 @@ function SidebarRow({
   onUndoTrash,
   onShowTrashedInFinder,
   draggable,
-  onDragStart
+  onDragStart,
+  onDragEnd
 }: {
   entry: CaptureRecord
   row: RowState
@@ -2236,6 +2348,7 @@ function SidebarRow({
   onShowTrashedInFinder: () => void
   draggable: boolean
   onDragStart: (e: ReactDragEvent) => void
+  onDragEnd: () => void
 }) {
   const skipCommit = useRef(false)
 
@@ -2340,6 +2453,7 @@ function SidebarRow({
       onContextMenu={onContextMenu}
       draggable={draggable && !isRenaming}
       onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
     >
       <div className="library-item__name" aria-label={row.isLoading ? `${nameOf(entry)}, tidying` : nameOf(entry)}>
         {isRenaming ? (
@@ -2427,7 +2541,58 @@ function ProjectPane({
 function ProjectGridCell({ entry, onOpen }: { entry: CaptureRecord; onOpen: () => void }) {
   const isVideo = isRecording(entry)
   const coverPath = isVideo ? entry.thumbnailPath ?? null : entry.path
-  const url = useFileDataUrl(coverPath, entry.createdAt)
+  const coverUrl = useFileDataUrl(coverPath, entry.createdAt)
+  // Same as To Tidy: when no persisted cover exists, load the video so the
+  // first frame paints as the preview instead of a placeholder icon.
+  const videoUrl = useFileDataUrl(
+    isVideo && !entry.thumbnailPath ? entry.path : null,
+    entry.createdAt,
+    false
+  )
+  const videoRef = useRef<HTMLVideoElement>(null)
+
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v || !isVideo) return
+    v.muted = true
+    v.playsInline = true
+    v.pause()
+    try {
+      if (v.currentTime !== 0) v.currentTime = 0
+    } catch {
+      /* ignore seek errors before metadata */
+    }
+  }, [isVideo, videoUrl])
+
+  let thumb: ReactNode
+  if (!isVideo) {
+    thumb = coverUrl ? (
+      <img src={coverUrl} alt="" draggable={false} />
+    ) : (
+      <span className="library-project__thumb-fallback" aria-hidden>
+        <ImageIcon />
+      </span>
+    )
+  } else if (coverUrl) {
+    thumb = <img src={coverUrl} alt="" draggable={false} />
+  } else if (videoUrl) {
+    thumb = (
+      <video
+        ref={videoRef}
+        src={videoUrl}
+        muted
+        playsInline
+        preload="auto"
+        draggable={false}
+      />
+    )
+  } else {
+    thumb = (
+      <span className="library-project__thumb-fallback" aria-hidden>
+        <VideoIcon />
+      </span>
+    )
+  }
 
   return (
     <button
@@ -2436,15 +2601,7 @@ function ProjectGridCell({ entry, onOpen }: { entry: CaptureRecord; onOpen: () =
       onClick={onOpen}
       title={nameOf(entry)}
     >
-      <span className="library-project__thumb">
-        {url ? (
-          <img src={url} alt="" draggable={false} />
-        ) : (
-          <span className="library-project__thumb-fallback" aria-hidden>
-            {isVideo ? <VideoIcon /> : <ImageIcon />}
-          </span>
-        )}
-      </span>
+      <span className="library-project__thumb">{thumb}</span>
       <span className="library-project__cell-name">{nameOf(entry)}</span>
     </button>
   )
@@ -2469,7 +2626,8 @@ function PreviewPane({
   onSelectProject,
   onClearProject,
   onCreateProject,
-  onMoveToProject
+  onMoveToProject,
+  onContextMenu
 }: {
   entry: CaptureRecord
   row: RowState
@@ -2488,6 +2646,7 @@ function PreviewPane({
   onClearProject: () => void
   onCreateProject: () => void
   onMoveToProject: (name: string) => void
+  onContextMenu: (e: ReactMouseEvent) => void
 }) {
   const [rejecting, setRejecting] = useState(false)
   const skipCommit = useRef(false)
@@ -2577,7 +2736,7 @@ function PreviewPane({
   )
 
   return (
-    <div className="library-preview">
+    <div className="library-preview" onContextMenu={onContextMenu}>
       <div className="library-preview__header">
         <div className="library-preview__row">
           <div className="titlebar-no-drag">

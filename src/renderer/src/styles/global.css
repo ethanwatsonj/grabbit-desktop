@@ -1049,6 +1049,8 @@ button {
   gap: var(--space-sm);
   padding-top: calc(45px + var(--space-xs));
   padding-bottom: var(--space-xs);
+  /* Match nav item text inset (row pad + label inset) so "Settings" aligns with "General" */
+  padding-left: calc(var(--library-row-pad-x) + var(--library-label-inset));
   padding-right: var(--space-md);
   -webkit-app-region: drag;
 }
@@ -3394,8 +3396,14 @@ button {
   background: var(--list-selection);
 }
 
-.library-group__header.is-drop-target {
-  background: color-mix(in srgb, var(--list-selection) 85%, transparent);
+/* Drop indication line under a project header while dragging into that group */
+.library-group__drop-line {
+  height: 2px;
+  margin: 1px calc(var(--library-row-pad-x) + var(--library-disclosure) + var(--library-tree-gap))
+    3px;
+  border-radius: 1px;
+  background: var(--primary);
+  pointer-events: none;
 }
 
 .library-group__disclosure {
@@ -3768,11 +3776,13 @@ button {
   background: var(--bg);
 }
 
-.library-project__thumb img {
+.library-project__thumb img,
+.library-project__thumb video {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  pointer-events: none;
 }
 
 .library-project__thumb-fallback {
