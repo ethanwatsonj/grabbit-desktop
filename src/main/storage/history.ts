@@ -293,14 +293,29 @@ function trashDirSnapshot(originalPath: string): Set<string> | null {
   return any ? names : null
 }
 
+/** Finder conflict names use a regular space after the stem, then often U+202F before AM/PM. */
+function trashNameMatches(originalPath: string, name: string): boolean {
+  const base = path.basename(originalPath)
+  const stem = path.parse(base).name
+  if (name === base || name === stem) return true
+  if (name.startsWith(`${stem} `) || name.startsWith(`${stem}.`) || name.startsWith(`${stem}\u202F`)) {
+    return true
+  }
+  // Normalize narrow no-break spaces so "name 6.40 PM.ext" still matches.
+  const normalized = name.replace(/\u202F/g, ' ')
+  return (
+    normalized === base ||
+    normalized.startsWith(`${stem} `) ||
+    normalized.startsWith(`${stem}.`)
+  )
+}
+
 function resolveTrashedPath(
   originalPath: string,
   before: Set<string> | null
 ): string | undefined {
   const base = path.basename(originalPath)
-  const stem = path.parse(base).name
-  const matchesName = (name: string) =>
-    name === base || name === stem || name.startsWith(`${stem} `) || name.startsWith(`${stem}.`)
+  const matchesName = (name: string) => trashNameMatches(originalPath, name)
 
   const dirs = trashDirsFor(originalPath)
 
@@ -364,7 +379,7 @@ async function findTrashedPathViaFinder(originalPath: string): Promise<string | 
       '-e',
       [
         'tell application "Finder"',
-        `set hits to every item of trash whose name is ${JSON.stringify(base)} or name starts with ${JSON.stringify(`${stem} `)} or name starts with ${JSON.stringify(`${stem}.`)}`,
+        `set hits to every item of trash whose name is ${JSON.stringify(base)} or name starts with ${JSON.stringify(`${stem} `)} or name starts with ${JSON.stringify(`${stem}.`)} or name starts with ${JSON.stringify(`${stem}\u202F`)}`,
         'set hitCount to count of hits',
         'if hitCount is 0 then return ""',
         'if hitCount is 1 then return POSIX path of (item 1 of hits as alias)',
@@ -415,11 +430,27 @@ async function resolveTrashPathForRestore(
  * Finder delete returns the Trash item URL. Prefer this over shell.trashItem —
  * repeat undo/trash leaves same-stem leftovers, and basename guessing then misses
  * the just-trashed "name 6.33.35 PM.ext" file (no Show in Finder / Undo fails).
+ *
+ * `delete` often returns a list; casting the whole result `as alias` throws after
+ * the file is already trashed — handle list/item forms explicitly.
  */
 async function trashViaFinder(resolved: string): Promise<string | undefined> {
   const { stdout } = await execFileAsync('osascript', [
     '-e',
-    `tell application "Finder" to return POSIX path of ((delete (POSIX file ${JSON.stringify(resolved)} as alias)) as alias)`
+    [
+      'tell application "Finder"',
+      `set deletedItems to delete (POSIX file ${JSON.stringify(resolved)} as alias)`,
+      'try',
+      '  return POSIX path of (deletedItems as alias)',
+      'on error',
+      '  try',
+      '    return POSIX path of (item 1 of deletedItems as alias)',
+      '  on error',
+      '    return ""',
+      '  end try',
+      'end try',
+      'end tell'
+    ].join('\n')
   ])
   const fromFinder = stdout.trim()
   if (fromFinder && fs.existsSync(fromFinder)) return fromFinder
@@ -477,6 +508,24 @@ async function restoreViaFinder(trashPath: string, dest: string): Promise<boolea
   return false
 }
 
+async function resolveAfterTrash(
+  resolved: string,
+  before: Set<string> | null,
+  hinted?: string
+): Promise<string | undefined> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (hinted && fs.existsSync(hinted)) return hinted
+    const hit =
+      resolveTrashedPath(resolved, before) ?? (await findTrashedPathViaFinder(resolved))
+    if (hit) return hit
+    await sleep(40 * (attempt + 1))
+  }
+  if (hinted) return hinted
+  return (
+    (await findTrashedPathViaFinder(resolved)) ?? resolveTrashedPath(resolved, before)
+  )
+}
+
 /**
  * Move a file to Finder Trash. Never unlink.
  * Returns the path inside Trash when we can resolve it (for undo / reveal).
@@ -485,37 +534,41 @@ async function moveToTrash(filePath: string): Promise<string | undefined> {
   const resolved = path.resolve(filePath)
   if (!fs.existsSync(resolved)) return undefined
 
+  // Snapshot before any trash attempt so conflict-renamed items are discoverable
+  // when Finder's return value is missing / unlistable.
+  const before = trashDirSnapshot(resolved)
+
   // Primary: Finder returns the exact Trash URL (handles "name 2.ext" conflict names).
   try {
     const fromFinder = await trashViaFinder(resolved)
     if (!fs.existsSync(resolved)) {
-      if (fromFinder && fs.existsSync(fromFinder)) return fromFinder
-      // Finder reported a path we can't stat yet — retry briefly, then search.
-      for (let attempt = 0; attempt < 4; attempt++) {
-        if (fromFinder && fs.existsSync(fromFinder)) return fromFinder
-        const hit = await findTrashedPathViaFinder(resolved)
-        if (hit) return hit
-        await sleep(40 * (attempt + 1))
-      }
-      return fromFinder || (await findTrashedPathViaFinder(resolved))
+      return await resolveAfterTrash(resolved, before, fromFinder)
     }
   } catch {
-    /* fall through to Electron trashItem */
+    // Delete often already succeeded before AppleScript failed to coerce the result.
+    if (!fs.existsSync(resolved)) {
+      return await resolveAfterTrash(resolved, before)
+    }
   }
 
-  const before = trashDirSnapshot(resolved)
   await shell.trashItem(resolved)
 
   if (fs.existsSync(resolved)) {
     throw new Error(`File still present after trash: ${resolved}`)
   }
 
-  for (let attempt = 0; attempt < 4; attempt++) {
-    const hit = resolveTrashedPath(resolved, before)
-    if (hit) return hit
-    await sleep(40 * (attempt + 1))
-  }
-  return (await findTrashedPathViaFinder(resolved)) ?? resolveTrashedPath(resolved, before)
+  return await resolveAfterTrash(resolved, before)
+}
+
+/** Reveal a just-trashed capture in Finder, re-resolving when the hint is stale. */
+export async function revealTrashedCapture(
+  originalPath: string,
+  hintedPath?: string
+): Promise<boolean> {
+  const trashPath = await resolveTrashPathForRestore(originalPath, hintedPath)
+  if (!trashPath || !fs.existsSync(trashPath)) return false
+  shell.showItemInFolder(trashPath)
+  return true
 }
 
 export async function deleteCapture(id: string): Promise<DeleteCaptureResult> {

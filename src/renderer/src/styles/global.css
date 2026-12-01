@@ -195,6 +195,8 @@
 
   --sidebar-width: 268px;
   --library-inset: var(--space-md);
+  /* Sidebar chrome (Group by + action buttons) bottom padding above the list */
+  --library-sidebar-chrome-pad-bottom: var(--space-sm);
   /* Sidebar tree: disclosure column + gap so group labels & nested items share one text edge */
   --library-disclosure: 15px;
   --library-tree-gap: 4px;
@@ -718,7 +720,7 @@ button {
   align-items: center;
   gap: var(--space-sm);
   padding-top: calc(45px + var(--space-xs)); /* below traffic lights + soft control row */
-  padding-bottom: var(--space-xs);
+  padding-bottom: var(--library-sidebar-chrome-pad-bottom);
   padding-right: 10px;
 }
 
@@ -3630,7 +3632,7 @@ button {
   align-items: center;
   gap: var(--space-sm);
   align-self: stretch;
-  margin: 0 var(--space-md) var(--space-sm) 0;
+  margin: 0 var(--space-md) var(--space-sm);
   padding: var(--space-sm);
   border: 0.5px solid color-mix(in srgb, var(--border) 55%, transparent);
   border-radius: var(--radius-sm);

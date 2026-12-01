@@ -1418,8 +1418,12 @@ export function LibraryPage() {
 
   const showInFinder = (id: string) => {
     const trashed = rowsRef.current[id]?.trashed
-    if (trashed?.trashPath) {
-      void window.grabbit.historyRevealPath(trashed.trashPath)
+    if (trashed) {
+      // Re-resolve when trashPath was missing/stale (repeat trash conflict names).
+      void window.grabbit.historyRevealTrashed({
+        originalPath: trashed.record.path,
+        trashPath: trashed.trashPath
+      })
       return
     }
     void window.grabbit.historyReveal(id)
@@ -1489,6 +1493,27 @@ export function LibraryPage() {
     const entry = entriesRef.current.find((e) => e.id === id)
     if (!entry) return
 
+    // Optimistic tombstone first — same tick as To Tidy collapse, so we never flash
+    // the old collapsed thumbnail/name while Finder trash is still in flight.
+    if (renameTarget?.id === id) setRenameTarget(null)
+    cancelSuggestions([id])
+    updateRow(id, (r) => {
+      Object.assign(r, emptyRow(), {
+        trashed: { record: entry }
+      })
+    })
+    if (reviewIdsRef.current?.includes(id)) {
+      pinReviewEntry(entry)
+    }
+    const review = reviewIdsRef.current
+    if (review && review.length > 0) {
+      const sel = new Set(review)
+      prevSelectionRef.current = sel
+      commitSelection(sel, anchorRef.current && sel.has(anchorRef.current) ? undefined : review[0])
+    } else {
+      commitSelection(new Set([id]), id)
+    }
+
     // Drop cached preview bytes before Finder trash (avoids locked-file failures).
     if (entry.path) {
       for (const key of Array.from(dataUrlCache.keys())) {
@@ -1498,33 +1523,23 @@ export function LibraryPage() {
 
     const result = (await window.grabbit.historyDelete(id)) as DeleteCaptureResult
     if (!result?.ok) {
+      updateRow(id, (r) => {
+        Object.assign(r, emptyRow())
+      })
       scheduleReload()
       return
     }
 
-    if (renameTarget?.id === id) setRenameTarget(null)
-    cancelSuggestions([id])
     updateRow(id, (r) => {
-      Object.assign(r, emptyRow(), {
-        trashed: {
-          record: result.record,
-          trashPath: result.trashPath,
-          thumbnailTrashPath: result.thumbnailTrashPath
-        }
-      })
+      if (!r.trashed) return
+      r.trashed = {
+        record: result.record,
+        trashPath: result.trashPath,
+        thumbnailTrashPath: result.thumbnailTrashPath
+      }
     })
-    // Pin so reload/remap races can’t drop the undo tombstone from To Tidy.
     if (reviewIdsRef.current?.includes(id)) {
       pinReviewEntry(result.record)
-    }
-    // Keep selection locked to the review list (same as Accept) so Undo stays visible.
-    const review = reviewIdsRef.current
-    if (review && review.length > 0) {
-      const sel = new Set(review)
-      prevSelectionRef.current = sel
-      commitSelection(sel, anchorRef.current && sel.has(anchorRef.current) ? undefined : review[0])
-    } else {
-      commitSelection(new Set([id]), id)
     }
     scheduleReload()
   }
@@ -2225,7 +2240,6 @@ function SidebarRow({
   const skipCommit = useRef(false)
 
   if (row.trashed) {
-    const canReveal = Boolean(row.trashed.trashPath)
     return (
       <div
         className={['library-item', 'is-trashed', selected ? 'is-selected' : '', nested ? 'is-nested' : '']
@@ -2247,18 +2261,16 @@ function SidebarRow({
           >
             Undo
           </button>
-          {canReveal ? (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                onShowTrashedInFinder()
-              }}
-              onDoubleClick={(e) => e.stopPropagation()}
-            >
-              Show in Finder
-            </button>
-          ) : null}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              onShowTrashedInFinder()
+            }}
+            onDoubleClick={(e) => e.stopPropagation()}
+          >
+            Show in Finder
+          </button>
         </span>
       </div>
     )
@@ -3174,7 +3186,6 @@ function BulkSingleItem({
   const suggestText = `${suggestProject} / ${suggestName}`
 
   if (row.trashed) {
-    const canReveal = Boolean(row.trashed.trashPath)
     const trashedName = nameOf(row.trashed.record)
     return (
       <div className="library-bulk-single-item is-trashed" role="listitem">
@@ -3192,15 +3203,13 @@ function BulkSingleItem({
             >
               Undo
             </button>
-            {canReveal ? (
-              <button
-                type="button"
-                onClick={() => onShowTrashedInFinder(entry)}
-                onDoubleClick={(e) => e.stopPropagation()}
-              >
-                Show in Finder
-              </button>
-            ) : null}
+            <button
+              type="button"
+              onClick={() => onShowTrashedInFinder(entry)}
+              onDoubleClick={(e) => e.stopPropagation()}
+            >
+              Show in Finder
+            </button>
           </span>
         </div>
       </div>

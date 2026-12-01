@@ -25,6 +25,7 @@ import {
   renameCaptureFile,
   renameProject,
   restoreCapture,
+  revealTrashedCapture,
   updateCapture
 } from './storage/history'
 import { browseLibraryFolder, listProjectFolders, stableId } from './storage/libraryBrowser'
@@ -162,6 +163,14 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.historyRevealPath, (_e, filePath: string) => {
     if (typeof filePath === 'string' && filePath) revealInFinder(filePath)
   })
+  ipcMain.handle(
+    IPC.historyRevealTrashed,
+    async (_e, req: { originalPath?: string; trashPath?: string }) => {
+      if (!req || typeof req.originalPath !== 'string' || !req.originalPath) return false
+      const hint = typeof req.trashPath === 'string' ? req.trashPath : undefined
+      return revealTrashedCapture(req.originalPath, hint)
+    }
+  )
 
   ipcMain.handle(IPC.captureFullscreen, async () => takeScreenshot('fullscreen'))
   ipcMain.handle(IPC.captureRegion, async () => {

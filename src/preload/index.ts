@@ -20,6 +20,8 @@ const api = {
   historyRestore: (req: unknown) => ipcRenderer.invoke(IPC.historyRestore, req),
   historyReveal: (id: string) => ipcRenderer.invoke(IPC.historyReveal, id),
   historyRevealPath: (filePath: string) => ipcRenderer.invoke(IPC.historyRevealPath, filePath),
+  historyRevealTrashed: (req: { originalPath: string; trashPath?: string }) =>
+    ipcRenderer.invoke(IPC.historyRevealTrashed, req),
   captureFullscreen: () => ipcRenderer.invoke(IPC.captureFullscreen),
   captureRegion: () => ipcRenderer.invoke(IPC.captureRegion),
   captureWindow: () => ipcRenderer.invoke(IPC.captureWindow),
