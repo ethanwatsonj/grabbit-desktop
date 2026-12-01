@@ -1,4 +1,5 @@
 import {
+  forwardRef,
   useEffect,
   useId,
   useRef,
@@ -6,7 +7,7 @@ import {
   type CSSProperties,
   type ReactNode
 } from 'react'
-import { ChevronDownGlyph } from './Glyphs'
+import { ChevronDownIcon } from './Icons'
 
 export function SoftDropdownDivider() {
   return <div className="soft-dropdown__divider" role="separator" />
@@ -47,17 +48,17 @@ export function SoftDropdownRow({
   )
 }
 
-export function SoftDropdownPanel({
-  children,
-  style,
-  className = ''
-}: {
-  children: ReactNode
-  style?: CSSProperties
-  className?: string
-}) {
+export const SoftDropdownPanel = forwardRef<
+  HTMLDivElement,
+  {
+    children: ReactNode
+    style?: CSSProperties
+    className?: string
+  }
+>(function SoftDropdownPanel({ children, style, className = '' }, ref) {
   return (
     <div
+      ref={ref}
       className={`soft-dropdown__panel titlebar-no-drag ${className}`.trim()}
       style={style}
       role="menu"
@@ -65,7 +66,7 @@ export function SoftDropdownPanel({
       {children}
     </div>
   )
-}
+})
 
 type Align = 'leading' | 'trailing'
 
@@ -141,7 +142,7 @@ export function SoftDropdown({
             {label ? <span className="soft-control__label">{label}</span> : null}
             {value ? <span className="soft-control__value">{value}</span> : null}
             <span className="soft-control__chevron" aria-hidden>
-              <ChevronDownGlyph />
+              <ChevronDownIcon />
             </span>
           </>
         )}

@@ -1,11 +1,13 @@
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
 import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type MouseEvent,
-  type ReactElement
-} from 'react'
+  CheckIcon,
+  ChevronUpIcon,
+  Cross2Icon,
+  MicIcon,
+  ModeIcon,
+  SpeakerLoudIcon,
+  SpeakerOffIcon
+} from '../design/Icons'
 
 type CaptureMode =
   | 'screenshotRegion'
@@ -212,7 +214,7 @@ export function CaptureBarPage() {
         setOpenMenu(null)
       }}
     >
-      <ModeGlyph mode={m.id} />
+      <ModeIcon mode={m.id} />
     </button>
   )
 
@@ -240,7 +242,7 @@ export function CaptureBarPage() {
                   onClick={() => setOpenMenu((v) => (v === 'window' ? null : 'window'))}
                 >
                   <span className="capture-bar__picker-title">{pickerTitle}</span>
-                  <ChevronUpGlyph className="capture-bar__picker-chevron" />
+                  <ChevronUpIcon className="capture-bar__picker-chevron" />
                 </button>
                 {openMenu === 'window' ? (
                   <div className="capture-bar__menu" role="listbox">
@@ -262,7 +264,7 @@ export function CaptureBarPage() {
                           }}
                         >
                           <span className="capture-bar__menu-check">
-                            {w.id === selectedWindowId ? '✓' : ''}
+                            {w.id === selectedWindowId ? <CheckIcon /> : null}
                           </span>
                           <span>{w.name}</span>
                         </button>
@@ -287,8 +289,12 @@ export function CaptureBarPage() {
                     {...hoverProps(systemAudio ? 'System audio on' : 'System audio off')}
                     onClick={() => setOpenMenu((v) => (v === 'systemAudio' ? null : 'systemAudio'))}
                   >
-                    <ChevronUpGlyph className="media-chevron" />
-                    <SpeakerGlyph on={systemAudio} />
+                    <ChevronUpIcon className="media-chevron" />
+                    {systemAudio ? (
+                      <SpeakerLoudIcon className="media-icon" />
+                    ) : (
+                      <SpeakerOffIcon className="media-icon" />
+                    )}
                   </button>
                   {openMenu === 'systemAudio' ? (
                     <div className="capture-bar__menu is-anchored-media" role="menu">
@@ -300,7 +306,9 @@ export function CaptureBarPage() {
                           setOpenMenu(null)
                         }}
                       >
-                        <span className="capture-bar__menu-check">{!systemAudio ? '✓' : ''}</span>
+                        <span className="capture-bar__menu-check">
+                          {!systemAudio ? <CheckIcon /> : null}
+                        </span>
                         None
                       </button>
                       <button
@@ -311,7 +319,9 @@ export function CaptureBarPage() {
                           setOpenMenu(null)
                         }}
                       >
-                        <span className="capture-bar__menu-check">{systemAudio ? '✓' : ''}</span>
+                        <span className="capture-bar__menu-check">
+                          {systemAudio ? <CheckIcon /> : null}
+                        </span>
                         System Audio
                       </button>
                     </div>
@@ -328,8 +338,8 @@ export function CaptureBarPage() {
                     {...hoverProps(mic ? 'Microphone on' : 'Microphone off')}
                     onClick={() => setOpenMenu((v) => (v === 'mic' ? null : 'mic'))}
                   >
-                    <ChevronUpGlyph className="media-chevron" />
-                    <MicGlyph on={mic} />
+                    <ChevronUpIcon className="media-chevron" />
+                    <MicIcon on={mic} className="media-icon" />
                   </button>
                   {openMenu === 'mic' ? (
                     <div className="capture-bar__menu is-anchored-media" role="menu">
@@ -341,7 +351,9 @@ export function CaptureBarPage() {
                           setOpenMenu(null)
                         }}
                       >
-                        <span className="capture-bar__menu-check">{!mic ? '✓' : ''}</span>
+                        <span className="capture-bar__menu-check">
+                          {!mic ? <CheckIcon /> : null}
+                        </span>
                         None
                       </button>
                       <div className="capture-bar__menu-sep" />
@@ -353,7 +365,9 @@ export function CaptureBarPage() {
                           setOpenMenu(null)
                         }}
                       >
-                        <span className="capture-bar__menu-check">{mic ? '✓' : ''}</span>
+                        <span className="capture-bar__menu-check">
+                          {mic ? <CheckIcon /> : null}
+                        </span>
                         Microphone
                       </button>
                     </div>
@@ -373,7 +387,7 @@ export function CaptureBarPage() {
             {...hoverProps('Close')}
             onClick={() => window.close()}
           >
-            <CloseGlyph />
+            <Cross2Icon />
           </button>
 
           <div className="capture-bar__sep" />
@@ -407,112 +421,6 @@ export function CaptureBarPage() {
         </div>
       </div>
     </div>
-  )
-}
-
-/** SF Symbol approximations: rectangle.fill / macwindow / rectangle.dashed (+ rec badge). */
-function ModeGlyph({ mode }: { mode: CaptureMode }) {
-  const rec = isRecordMode(mode)
-  const maskId = `cut-${mode}`
-  let shape: ReactElement
-  switch (mode) {
-    case 'screenshotRegion':
-    case 'recordRegion':
-      // rectangle.dashed — corner brackets + light dashed body
-      shape = (
-        <>
-          <path
-            className="glyph-stroke"
-            d="M8 5.5H5.5V8M20 5.5h2.5V8M8 22.5H5.5V20M20 22.5h2.5V20"
-            strokeWidth={2}
-          />
-          <rect
-            className="glyph-stroke"
-            x="8.5"
-            y="8.5"
-            width="11"
-            height="11"
-            rx="1.5"
-            strokeDasharray="2.5 2"
-          />
-        </>
-      )
-      break
-    case 'screenshotWindow':
-    case 'recordWindow':
-      // macwindow
-      shape = (
-        <>
-          <rect className="glyph-stroke" x="4.5" y="6.5" width="19" height="15" rx="2.5" strokeWidth={1.7} />
-          <path className="glyph-stroke" d="M4.5 10.5h19" strokeWidth={1.7} />
-          <circle className="glyph-fill" cx="7.5" cy="8.5" r="0.85" />
-          <circle className="glyph-fill" cx="10.2" cy="8.5" r="0.85" />
-          <circle className="glyph-fill" cx="12.9" cy="8.5" r="0.85" />
-        </>
-      )
-      break
-    default:
-      // rectangle.fill
-      shape = <rect className="glyph-fill" x="4" y="6" width="20" height="14" rx="2.5" />
-  }
-  return (
-    <svg viewBox="0 0 28 28" aria-hidden>
-      {rec ? (
-        <defs>
-          <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="28" height="28">
-            <rect x="0" y="0" width="28" height="28" fill="white" />
-            {/* 2px knockout ring around 10pt record badge */}
-            <circle cx="23" cy="23" r="7" fill="black" />
-          </mask>
-        </defs>
-      ) : null}
-      <g mask={rec ? `url(#${maskId})` : undefined}>{shape}</g>
-      {rec ? <circle className="rec-dot" cx="23" cy="23" r="5" /> : null}
-    </svg>
-  )
-}
-
-function MicGlyph({ on }: { on: boolean }) {
-  return (
-    <svg className="media-icon" viewBox="0 0 18 18" aria-hidden>
-      <rect
-        x="6.5"
-        y="2.5"
-        width="5"
-        height="8"
-        rx="2.5"
-        className={on ? 'glyph-fill' : 'glyph-stroke'}
-      />
-      <path className="glyph-stroke" d="M4 9.5a5 5 0 0 0 10 0M9 14.5v2" />
-    </svg>
-  )
-}
-
-function SpeakerGlyph({ on }: { on: boolean }) {
-  return (
-    <svg className="media-icon" viewBox="0 0 18 18" aria-hidden>
-      <path
-        d="M3.5 7v4h2.8L10 14.2V3.8L6.3 7H3.5z"
-        className={on ? 'glyph-fill' : 'glyph-stroke'}
-      />
-      <path className="glyph-stroke" d="M12.2 7a2.8 2.8 0 0 1 0 4M14.2 5a5.2 5.2 0 0 1 0 8" />
-    </svg>
-  )
-}
-
-function ChevronUpGlyph({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 12 10" aria-hidden className={className}>
-      <path d="M2 7.5L6 3.5l4 4" />
-    </svg>
-  )
-}
-
-function CloseGlyph() {
-  return (
-    <svg viewBox="0 0 12 12" aria-hidden>
-      <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" />
-    </svg>
   )
 }
 

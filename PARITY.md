@@ -5,7 +5,7 @@ Reference: `archive/swiftui/` · branch `archive/swiftui` · tag `swiftui-archiv
 ## Design system
 - [x] Full Palette ramps + semantics (`global.css` / `design/tokens.ts` ← `DesignTokens.swift`)
 - [x] Kitchen Sink window (Settings → Debug) ← `KitchenSinkView`
-- [x] Rabbit hop loader + Auto Organize chrome
+- [x] Rabbit hop loader + Tidy chrome
 
 ## Shell & storage
 - [x] Menu bar / tray accessory app (`LSUIElement`)
@@ -13,6 +13,7 @@ Reference: `archive/swiftui/` · branch `archive/swiftui` · tag `swiftui-archiv
 - [x] Settings: destination, AI connect, shortcuts list, permissions
 - [x] History manifest under Application Support `Grabbit`
 - [x] Gemini key in encrypted local storage (safeStorage)
+- [x] OpenAI-compatible BYOK (OpenRouter / Ollama / Groq / …)
 - [x] Destination folder mirror file migration
 
 ## Capture & record
@@ -42,11 +43,13 @@ Reference: `archive/swiftui/` · branch `archive/swiftui` · tag `swiftui-archiv
 - [x] Intro modal
 - [x] Tray recents (3)
 
-## Auto Organize
+## Tidy
 - [x] Suggest → accept/dismiss only
 - [x] Gemini BYOK path
+- [x] OpenAI-compatible BYOK path (vision Chat Completions)
 - [x] Helper OCR + frontmost window signature
 - [x] Apple FM provider toggle + helper hook
+- [x] To Tidy — background pre-queue + sidebar entry (left of Settings)
 - [ ] Full FoundationModels content tagging on supported OS
 
 ## Hotkeys & packaging

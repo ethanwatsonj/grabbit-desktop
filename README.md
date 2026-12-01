@@ -1,6 +1,6 @@
 # grabbit-desktop (Electron)
 
-A free, native-feel macOS capture tool — screenshots, screen recording, annotations, Capture Library, and Auto Organize.
+A free, native-feel macOS capture tool — screenshots, screen recording, annotations, Capture Library, and Tidy.
 
 This repo’s **product on `main` is Electron** (Vite + React + TypeScript), with a **Swift/macOS helper** for ScreenCaptureKit, Vision OCR, and frontmost-window metadata.
 
@@ -48,8 +48,10 @@ The app is menu-bar only (`LSUIElement`) — look for the rabbit / tray icon.
 On first launch, onboarding walks through:
 
 1. **Screen Recording** — screenshots and recordings
-2. **Accessibility** — global keyboard shortcuts
+2. **Accessibility** — global keyboard shortcuts (grant **Grabbit**, not node / Electron / the helper)
 3. **Save folder** — where captures are written
+
+In local/dev, `npm run dev` / `make dev` rebrands Electron as `Grabbit.app` (bundle id `ewew.design.grabbit-desktop`) so System Settings lists **Grabbit**. Prefer that over a VS Code Node launch when granting Accessibility. If an old **node** or **Electron** toggle is still enabled, remove it, open Accessibility prefs from the app, and enable **Grabbit**.
 
 ## Default shortcuts
 
@@ -64,11 +66,13 @@ On first launch, onboarding walks through:
 
 ## Architecture
 
-- **Electron main** — tray, shortcuts, IPC, history, settings, Gemini BYOK (`safeStorage`)
+- **Electron main** — tray, shortcuts, IPC, history, settings, Gemini + OpenAI-compatible BYOK (`safeStorage`)
 - **React renderers** — library, settings, annotate, video annotate, capture bar, region/window overlays, toast, onboarding
 - **`grabbit-helper`** — ScreenCaptureKit screenshots, Vision OCR, frontmost window signature; Apple FM hook point
 
 History continues to use `~/Library/Application Support/Grabbit/` so existing manifests and destination mirrors migrate from the Swift app.
+
+Product roadmap, feature inventory, and stability backlog: [`grabbit-plan/PLAN.md`](grabbit-plan/PLAN.md).
 
 ## Distribution
 

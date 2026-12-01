@@ -9,12 +9,17 @@ const api = {
   libraryBrowse: (relativePath: string, view: string) =>
     ipcRenderer.invoke(IPC.libraryBrowse, relativePath, view),
   libraryListProjects: () => ipcRenderer.invoke(IPC.libraryListProjects),
+  libraryRenameProject: (from: string, to: string) =>
+    ipcRenderer.invoke(IPC.libraryRenameProject, from, to),
+  libraryDeleteProject: (name: string) => ipcRenderer.invoke(IPC.libraryDeleteProject, name),
   historyRename: (id: string, newBaseName: string) =>
     ipcRenderer.invoke(IPC.historyRename, id, newBaseName),
   historyGet: (id: string) => ipcRenderer.invoke(IPC.historyGet, id),
   historyUpdate: (id: string, patch: unknown) => ipcRenderer.invoke(IPC.historyUpdate, id, patch),
   historyDelete: (id: string) => ipcRenderer.invoke(IPC.historyDelete, id),
+  historyRestore: (req: unknown) => ipcRenderer.invoke(IPC.historyRestore, req),
   historyReveal: (id: string) => ipcRenderer.invoke(IPC.historyReveal, id),
+  historyRevealPath: (filePath: string) => ipcRenderer.invoke(IPC.historyRevealPath, filePath),
   captureFullscreen: () => ipcRenderer.invoke(IPC.captureFullscreen),
   captureRegion: () => ipcRenderer.invoke(IPC.captureRegion),
   captureWindow: () => ipcRenderer.invoke(IPC.captureWindow),
@@ -40,11 +45,26 @@ const api = {
   aiStatus: () => ipcRenderer.invoke(IPC.aiStatus),
   aiConnectGemini: (key: string) => ipcRenderer.invoke(IPC.aiConnectGemini, key),
   aiDisconnectGemini: () => ipcRenderer.invoke(IPC.aiDisconnectGemini),
+  aiConnectOpenAICompat: (key: string) => ipcRenderer.invoke(IPC.aiConnectOpenAICompat, key),
+  aiDisconnectOpenAICompat: () => ipcRenderer.invoke(IPC.aiDisconnectOpenAICompat),
   aiSetProvider: (provider: string) => ipcRenderer.invoke(IPC.aiSetProvider, provider),
   organizeSuggest: (id: string) => ipcRenderer.invoke(IPC.organizeSuggest, id),
   organizeApply: (suggestion: unknown) => ipcRenderer.invoke(IPC.organizeApply, suggestion),
   organizeDismiss: () => ipcRenderer.invoke(IPC.organizeDismiss),
   organizeRevert: (snapshot: unknown) => ipcRenderer.invoke(IPC.organizeRevert, snapshot),
+  organizeDescribeStyle: () => ipcRenderer.invoke(IPC.organizeDescribeStyle),
+  toTidyGet: () => ipcRenderer.invoke(IPC.toTidyGet),
+  toTidyDismiss: (id: string) => ipcRenderer.invoke(IPC.toTidyDismiss, id),
+  toTidyNudge: () => ipcRenderer.invoke(IPC.toTidyNudge),
+  toTidyRunNow: (ids: string[]) => ipcRenderer.invoke(IPC.toTidyRunNow, ids),
+  toTidyCancel: (ids: string[]) => ipcRenderer.invoke(IPC.toTidyCancel, ids),
+  onToTidyChanged: (cb: (snapshot: unknown) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, snapshot: unknown) => cb(snapshot)
+    ipcRenderer.on(IPC.toTidyChanged, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC.toTidyChanged, listener)
+    }
+  },
   toastOpenAnnotate: (id: string) => ipcRenderer.invoke(IPC.toastOpenAnnotate, id),
   toastDismiss: () => ipcRenderer.invoke(IPC.toastDismiss),
   regionSelected: (region: unknown) => ipcRenderer.send(IPC.regionSelected, region),
@@ -60,6 +80,13 @@ const api = {
     ipcRenderer.on('record:request-stop', listener)
     return () => {
       ipcRenderer.removeListener('record:request-stop', listener)
+    }
+  },
+  onRouteNavigate: (cb: (route: string) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, route: string) => cb(route)
+    ipcRenderer.on('route:navigate', listener)
+    return () => {
+      ipcRenderer.removeListener('route:navigate', listener)
     }
   }
 }

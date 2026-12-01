@@ -116,21 +116,20 @@ function bringLibraryFront(win: BrowserWindow): void {
   win.moveTop()
 }
 
-export function showLibrary(): BrowserWindow {
+/** Library window hosts both Capture Library and in-window Settings (same shell). */
+function ensureLibraryWindow(initialRoute: 'library' | 'settings' = 'library'): BrowserWindow {
   const settings = getSettings()
-  // Show All → appear in Dock like Swift AppDockPresentation.presentLibraryWindow()
   presentLibraryInDock()
 
   const existing = windows.get('library')
   if (existing && !existing.isDestroyed()) {
     bringLibraryFront(existing)
-    // Retries: status-menu untracking often reactivates the prior app (Swift parity)
     setTimeout(() => bringLibraryFront(existing), 50)
     setTimeout(() => bringLibraryFront(existing), 180)
     return existing
   }
 
-  const win = createWindow('library', 'library', {
+  const win = createWindow('library', initialRoute, {
     width: settings.libraryWidth || 1100,
     height: settings.libraryHeight || 740,
     minWidth: 800,
@@ -143,12 +142,10 @@ export function showLibrary(): BrowserWindow {
   })
 
   win.on('close', () => {
-    // Persist size like Swift windowWillClose
     const [width, height] = win.getSize()
     setSettings({ libraryWidth: width, libraryHeight: height })
   })
   win.on('closed', () => {
-    // Defer so the map entry is cleared first (createWindow already deletes on closed)
     setTimeout(() => hideFromDockIfNeeded(), 0)
   })
   win.once('ready-to-show', () => {
@@ -160,14 +157,39 @@ export function showLibrary(): BrowserWindow {
   return win
 }
 
+function navigateLibraryRoute(win: BrowserWindow, route: 'library' | 'settings'): void {
+  const send = () => {
+    if (!win.isDestroyed()) win.webContents.send('route:navigate', route)
+  }
+  if (win.webContents.isLoadingMainFrame()) {
+    win.webContents.once('did-finish-load', send)
+  } else {
+    send()
+  }
+}
+
+export function showLibrary(): BrowserWindow {
+  // Show All → appear in Dock like Swift AppDockPresentation.presentLibraryWindow()
+  const win = ensureLibraryWindow('library')
+  navigateLibraryRoute(win, 'library')
+  return win
+}
+
+/** Replace library content with Settings (no separate modal window). */
 export function showSettings(): BrowserWindow {
-  return createWindow('settings', 'settings', {
-    width: 520,
-    height: 640,
-    resizable: false,
-    titleBarStyle: 'hiddenInset',
-    backgroundColor: '#F5F5F5'
-  })
+  const orphan = windows.get('settings')
+  if (orphan && !orphan.isDestroyed()) orphan.close()
+
+  const existing = windows.get('library')
+  if (existing && !existing.isDestroyed()) {
+    bringLibraryFront(existing)
+    setTimeout(() => bringLibraryFront(existing), 50)
+    setTimeout(() => bringLibraryFront(existing), 180)
+    navigateLibraryRoute(existing, 'settings')
+    return existing
+  }
+
+  return ensureLibraryWindow('settings')
 }
 
 /** DEBUG design-system gallery — mirrors KitchenSinkWindow (780×640). */

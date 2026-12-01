@@ -108,8 +108,26 @@ export async function helperAppleFMSuggest(prompt: string): Promise<{
   const helperPath = resolveHelperPath()
   if (!helperPath) return null
   try {
-    const { stdout } = await execFileAsync(helperPath, ['apple-fm', prompt], { timeout: 20000 })
+    const { stdout } = await execFileAsync(helperPath, ['apple-fm', 'suggest', prompt], {
+      timeout: 20000
+    })
     return JSON.parse(stdout) as { name?: string; project?: string; rationale?: string }
+  } catch {
+    return null
+  }
+}
+
+/** Free-text Apple FM call — expects JSON `{ description }` from Foundation Models. */
+export async function helperAppleFMDescribe(prompt: string): Promise<string | null> {
+  const helperPath = resolveHelperPath()
+  if (!helperPath) return null
+  try {
+    const { stdout } = await execFileAsync(helperPath, ['apple-fm', 'describe', prompt], {
+      timeout: 30000
+    })
+    const parsed = JSON.parse(stdout) as { description?: string }
+    const description = typeof parsed.description === 'string' ? parsed.description.trim() : ''
+    return description || null
   } catch {
     return null
   }

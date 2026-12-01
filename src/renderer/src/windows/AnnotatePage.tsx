@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AnnotatePayload, CaptureRecord } from '../../../shared/types'
-import { ANNOTATION_PALETTE } from '../design/tokens'
+import { CopyIcon, ToolIcon } from '../design/Icons'
+import { ANNOTATION_PALETTE, Palette, RecordingGradients } from '../design/tokens'
 
 /**
  * Screenshot annotate window — mirrors AnnotationWindow.swift (screenshotTools):
@@ -75,10 +76,10 @@ const BACKGROUNDS: { id: Background; label: string }[] = [
 ]
 
 /* RecordingGradients (tokens.ts) as resolved hex pairs. */
-const GRADIENT_STOPS: Record<Exclude<Background, 'none'>, [string, string]> = {
-  warm: ['#FFAF66', '#F04E88'],
-  cool: ['#33CEED', '#3B66E0'],
-  midnight: ['#1E3785', '#171717']
+const GRADIENT_STOPS: Record<Exclude<Background, 'none'>, readonly [string, string]> = {
+  warm: RecordingGradients.warm,
+  cool: RecordingGradients.cool,
+  midnight: RecordingGradients.midnight
 }
 
 const SIDE_GAP = 16
@@ -132,7 +133,7 @@ function computeLayout(
     tiles.push({ img, x: 0, y: 0, w: cw, h: ch })
   }
   const pad = bg === 'none' ? 0 : Math.round(Math.max(cw, ch) * 0.06)
-  const radius = bg === 'none' ? 0 : Math.max(6, Math.round(pad * 0.28))
+  const radius = 0
   return { cw, ch, pad, radius, w: cw + pad * 2, h: ch + pad * 2, tiles }
 }
 
@@ -152,7 +153,7 @@ function rectOf(a: Point, b: Point) {
 }
 
 function textFont(size: number) {
-  return `600 ${size}px Geist, -apple-system, BlinkMacSystemFont, sans-serif`
+  return `600 ${size}px Switzer, -apple-system, BlinkMacSystemFont, sans-serif`
 }
 
 function emojiFont(size: number) {
@@ -351,7 +352,7 @@ function paintScene(ctx: CanvasRenderingContext2D, o: PaintOpts) {
       const b = strokeBounds(o.strokes[o.selected])
       const pad = 4 / zoom
       ctx.save()
-      ctx.strokeStyle = '#5080FF'
+      ctx.strokeStyle = Palette.blue[600]
       ctx.lineWidth = 1.5 / zoom
       ctx.setLineDash([5 / zoom, 3 / zoom])
       ctx.strokeRect(b.x - pad, b.y - pad, b.w + pad * 2, b.h + pad * 2)
@@ -1081,10 +1082,7 @@ export function AnnotatePage() {
             title="Copy"
             onClick={() => void onCopy()}
           >
-            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.3">
-              <rect x="4.5" y="4.5" width="7.5" height="7.5" rx="1.5" />
-              <path d="M9.5 2.8V2.5A1.5 1.5 0 0 0 8 1H3A1.5 1.5 0 0 0 1.5 2.5V8A1.5 1.5 0 0 0 3 9.5h.3" />
-            </svg>
+            <CopyIcon />
           </button>
           <button type="button" className="annotate-text-btn" onClick={() => void onOpenInGrabbit()}>
             Open in Grabbit
@@ -1175,7 +1173,7 @@ export function AnnotatePage() {
               aria-pressed={tool === t.id}
               onClick={() => chooseTool(t.id)}
             >
-              <ToolGlyph tool={t.id} />
+              <ToolIcon tool={t.id} />
             </button>
           ))}
 
@@ -1348,73 +1346,3 @@ export function AnnotatePage() {
   )
 }
 
-function ToolGlyph({ tool }: { tool: Tool }) {
-  const common = {
-    width: 16,
-    height: 16,
-    viewBox: '0 0 16 16',
-    fill: 'none',
-    stroke: 'currentColor',
-    strokeWidth: 1.5,
-    strokeLinecap: 'round' as const,
-    strokeLinejoin: 'round' as const,
-    'aria-hidden': true
-  }
-  switch (tool) {
-    case 'select':
-      return (
-        <svg {...common}>
-          <path d="M3.5 2.5l3.2 9.2 1.4-3.4 3.4-1.4L3.5 2.5z" />
-        </svg>
-      )
-    case 'draw':
-      return (
-        <svg {...common}>
-          <path d="M3 11c2-3 4-5 5.5-5.5S12 6 13 9" />
-          <path d="M10.5 4.5l1.5 1.5" />
-        </svg>
-      )
-    case 'arrow':
-      return (
-        <svg {...common}>
-          <path d="M4 12L12 4" />
-          <path d="M7 4h5v5" />
-        </svg>
-      )
-    case 'rect':
-      return (
-        <svg {...common}>
-          <rect x="3.5" y="4.5" width="9" height="7" rx="1" />
-        </svg>
-      )
-    case 'spotlight':
-      return (
-        <svg {...common}>
-          <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" strokeDasharray="2 1.5" />
-          <path d="M6 8h4M8 6v4" />
-        </svg>
-      )
-    case 'crop':
-      return (
-        <svg {...common}>
-          <path d="M5 2v9h9" />
-          <path d="M11 14V5H2" />
-        </svg>
-      )
-    case 'text':
-      return (
-        <svg {...common}>
-          <path d="M3.5 4.5h9" />
-          <path d="M8 4.5v7" />
-          <path d="M5.5 11.5h5" />
-        </svg>
-      )
-    case 'emoji':
-      return (
-        <svg {...common}>
-          <circle cx="8" cy="8" r="5" />
-          <path d="M5.8 7h.1M10.1 7h.1M5.8 9.5c.8 1 2.2 1 3.2 0" />
-        </svg>
-      )
-  }
-}

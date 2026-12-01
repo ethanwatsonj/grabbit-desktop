@@ -61,7 +61,7 @@ export function ShimmerText({
     <span
       className={`shimmer-text is-active ${className}`.trim()}
       style={{ position: 'relative', display: 'inline-block', maxWidth: '100%', ...style }}
-      aria-label={typeof children === 'string' ? `${children}, auto-organizing` : undefined}
+      aria-label={typeof children === 'string' ? `${children}, tidying` : undefined}
     >
       <span style={{ color: baseColor }}>{children}</span>
       <span

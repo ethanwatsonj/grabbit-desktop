@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 /**
- * Dev-only branding for macOS Dock / application menu.
+ * Dev-only branding for macOS Dock / application menu / TCC.
  *
  * Dock tooltip uses the .app bundle filename, not CFBundleDisplayName —
  * so Electron.app must become Grabbit.app (and the Mach-O + path.txt
- * must match). Packaged builds get the name from electron-builder productName.
+ * must match). Also align CFBundleIdentifier with electron-builder appId
+ * so Accessibility / Screen Recording list Grabbit instead of Electron/node.
+ * Packaged builds get the name from electron-builder productName.
  */
 const { execFileSync } = require('child_process')
 const fs = require('fs')
@@ -13,6 +15,7 @@ const path = require('path')
 if (process.platform !== 'darwin') process.exit(0)
 
 const NAME = 'Grabbit'
+const BUNDLE_ID = 'ewew.design.grabbit-desktop'
 const dist = path.join(__dirname, '../node_modules/electron/dist')
 const electronApp = path.join(dist, 'Electron.app')
 const grabbitApp = path.join(dist, `${NAME}.app`)
@@ -35,6 +38,7 @@ for (const key of ['CFBundleName', 'CFBundleDisplayName']) {
   execFileSync('plutil', ['-replace', key, '-string', NAME, plist])
 }
 execFileSync('plutil', ['-replace', 'CFBundleExecutable', '-string', NAME, plist])
+execFileSync('plutil', ['-replace', 'CFBundleIdentifier', '-string', BUNDLE_ID, plist])
 
 if (fs.existsSync(exeElectron) && !fs.existsSync(exeGrabbit)) {
   fs.renameSync(exeElectron, exeGrabbit)

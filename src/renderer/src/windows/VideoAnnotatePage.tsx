@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import type { AnnotatePayload } from '../../../shared/types'
+import { PauseIcon, PlayIcon, ToolIcon } from '../design/Icons'
 import { ANNOTATION_PALETTE } from '../design/tokens'
 
 /**
@@ -74,37 +75,9 @@ function zoomOrigin(m: ZoomMarker): { left: number; top: number } {
 }
 
 const TOOL_DEFS: { id: VideoTool; label: string; shortcut: string; icon: ReactNode }[] = [
-  {
-    id: 'select',
-    label: 'Select',
-    shortcut: 'S',
-    icon: (
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-        <path d="M3.2 1.6a.6.6 0 0 1 .98-.46l8.4 6.9a.6.6 0 0 1-.34 1.06l-3.6.3 2.1 4.2a.6.6 0 0 1-.27.8l-1.2.6a.6.6 0 0 1-.8-.27l-2.1-4.2-2.4 2.7a.6.6 0 0 1-1.05-.4V1.6z" />
-      </svg>
-    )
-  },
-  {
-    id: 'zoom',
-    label: 'Zoom',
-    shortcut: 'Z',
-    icon: (
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden>
-        <circle cx="6.8" cy="6.8" r="4.6" />
-        <path d="M10.3 10.3L14 14M6.8 4.7v4.2M4.7 6.8h4.2" />
-      </svg>
-    )
-  },
-  {
-    id: 'text',
-    label: 'Text',
-    shortcut: 'T',
-    icon: (
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden>
-        <path d="M2.5 4.5V3h11v1.5M8 3v10M6 13h4" />
-      </svg>
-    )
-  }
+  { id: 'select', label: 'Select', shortcut: 'S', icon: <ToolIcon tool="select" /> },
+  { id: 'zoom', label: 'Zoom', shortcut: 'Z', icon: <ToolIcon tool="zoom" /> },
+  { id: 'text', label: 'Text', shortcut: 'T', icon: <ToolIcon tool="text" /> }
 ]
 
 export function VideoAnnotatePage() {
@@ -520,16 +493,7 @@ export function VideoAnnotatePage() {
           onClick={togglePlayPause}
           disabled={!src}
         >
-          {playing ? (
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-              <rect x="3.5" y="2.5" width="3" height="11" rx="0.8" />
-              <rect x="9.5" y="2.5" width="3" height="11" rx="0.8" />
-            </svg>
-          ) : (
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
-              <path d="M4.5 2.7a.8.8 0 0 1 1.2-.7l7.6 4.9a.8.8 0 0 1 0 1.4L5.7 13a.8.8 0 0 1-1.2-.7V2.7z" />
-            </svg>
-          )}
+          {playing ? <PauseIcon /> : <PlayIcon />}
         </button>
 
         <div

@@ -2,13 +2,16 @@
   "version": "0.2.0",
   "configurations": [
     {
+      // Brands Electron as Grabbit.app before launch so macOS Accessibility
+      // lists Grabbit (not Electron). Prefer `npm run dev` when granting TCC.
       "name": "Electron: Main",
       "type": "node",
       "request": "launch",
       "cwd": "${workspaceFolder}",
       "runtimeExecutable": "${workspaceFolder}/node_modules/.bin/electron-vite",
       "runtimeArgs": ["dev"],
-      "console": "integratedTerminal"
+      "console": "integratedTerminal",
+      "preLaunchTask": "fix-electron-name"
     }
   ]
 }

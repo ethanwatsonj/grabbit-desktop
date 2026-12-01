@@ -15,13 +15,14 @@ import {
   type TypeStyle
 } from '../design/tokens'
 import { RabbitHopLoader, RabbitIcon } from '../design/RabbitHopLoader'
+import { SuggestedNameField, TagKindDropdown } from '../design/TagControls'
 
 type Appearance = 'system' | 'light' | 'dark'
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="ks-section">
-      <h2 className="section-label">{title}</h2>
+      <h2 className="section-heading">{title}</h2>
       <hr className="divider" />
       <div className="ks-section__body">{children}</div>
     </section>
@@ -85,7 +86,7 @@ function TypeRow({ style }: { style: TypeStyle }) {
   )
 }
 
-export function KitchenSinkPage() {
+export function KitchenSinkPage({ embedded = false }: { embedded?: boolean }) {
   const [appearance, setAppearance] = useState<Appearance>('system')
   const [bgStyle, setBgStyle] = useState<RecordingBackgroundStyle>('warm')
   const [paletteIndex, setPaletteIndex] = useState(0)
@@ -97,6 +98,13 @@ export function KitchenSinkPage() {
   ])
   const [tool, setTool] = useState('select')
   const [aoLoading, setAoLoading] = useState(false)
+  const [projectOptions, setProjectOptions] = useState(['Apple', 'Grabbit', 'Autumn'])
+  const [committedProject, setCommittedProject] = useState('Apple')
+  const [committedName, setCommittedName] = useState('autumn')
+  const [suggestedProject, setSuggestedProject] = useState('Apple')
+  const [suggestedName, setSuggestedName] = useState('Autumn Scene')
+  const [renaming, setRenaming] = useState(false)
+  const [renameDraft, setRenameDraft] = useState('autumn')
 
   useEffect(() => {
     const root = document.documentElement
@@ -106,12 +114,12 @@ export function KitchenSinkPage() {
   }, [appearance])
 
   return (
-    <div className="app-surface kitchen-sink">
-      <div className="titlebar-drag kitchen-sink__drag" />
+    <div className={`kitchen-sink${embedded ? ' is-embedded' : ' app-surface'}`}>
+      {embedded ? null : <div className="titlebar-drag kitchen-sink__drag" />}
       <div className="kitchen-sink__scroll">
         <header className="kitchen-sink__header">
           <div>
-            <h1>Kitchen Sink</h1>
+            {embedded ? null : <h1>Kitchen Sink</h1>}
             <p className="muted">Design tokens and reusable UI building blocks.</p>
           </div>
           <div className="ks-segmented titlebar-no-drag" role="group" aria-label="Appearance">
@@ -272,7 +280,7 @@ export function KitchenSinkPage() {
             </span>
             <span className="meta-chip">
               <span className="meta-chip__label">Tag</span>
-              <span className="meta-chip__value">Organized</span>
+              <span className="meta-chip__value">Tidied</span>
             </span>
           </div>
         </Section>
@@ -425,9 +433,9 @@ export function KitchenSinkPage() {
             </button>
             <button type="button" className="btn">
               <RabbitIcon width={18} />
-              Auto Organize
+              Tidy
             </button>
-            <button type="button" className="btn" disabled title="Auto-organizing…">
+            <button type="button" className="btn" disabled title="Tidying…">
               <RabbitHopLoader size="compact" isAnimating />
             </button>
           </div>
@@ -452,7 +460,101 @@ export function KitchenSinkPage() {
           </div>
         </Section>
 
-        <Section title="Auto Organize">
+        <Section title="Library Path Controls">
+          <p className="ks-sublabel">Committed path · TagKindDropdown + name cell</p>
+          <div className="library-preview__row" style={{ maxWidth: 420 }}>
+            <TagKindDropdown
+              selected={committedProject}
+              options={projectOptions}
+              onRemove={() => setCommittedProject('')}
+              onSelect={setCommittedProject}
+              onCreateNew={() => {
+                const name = `Project ${projectOptions.length + 1}`
+                setProjectOptions((opts) => [...opts, name])
+                setCommittedProject(name)
+              }}
+            />
+            <span className="library-slash">/</span>
+            <div
+              className={[
+                'library-name-cell',
+                renaming ? 'is-renaming' : 'is-editable'
+              ]
+                .filter(Boolean)
+                .join(' ')}
+              title={renaming ? undefined : 'Rename'}
+              onClick={() => {
+                if (renaming) return
+                setRenameDraft(committedName)
+                setRenaming(true)
+              }}
+            >
+              {renaming ? (
+                <input
+                  className="library-name-cell__input"
+                  autoFocus
+                  value={renameDraft}
+                  spellCheck={false}
+                  onFocus={(e) => e.target.select()}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  onBlur={() => {
+                    const next = renameDraft.trim() || committedName
+                    setCommittedName(next)
+                    setRenaming(false)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      ;(e.target as HTMLInputElement).blur()
+                    } else if (e.key === 'Escape') {
+                      setRenaming(false)
+                    }
+                  }}
+                />
+              ) : (
+                <span className="library-name-cell__text">{committedName}</span>
+              )}
+            </div>
+          </div>
+
+          <p className="ks-sublabel" style={{ marginTop: Spacing.md }}>
+            Tidy suggestion · TagKindDropdown + SuggestedNameField
+          </p>
+          <div className="library-preview__row" style={{ maxWidth: 420 }}>
+            <TagKindDropdown
+              selected={suggestedProject}
+              options={projectOptions}
+              onRemove={() => setSuggestedProject('')}
+              onSelect={setSuggestedProject}
+              onCreateNew={() => {
+                const name = `Project ${projectOptions.length + 1}`
+                setProjectOptions((opts) => [...opts, name])
+                setSuggestedProject(name)
+              }}
+            />
+            <span className="library-slash">/</span>
+            <SuggestedNameField name={suggestedName} onCommit={setSuggestedName} />
+          </div>
+
+          <p className="ks-sublabel" style={{ marginTop: Spacing.md }}>
+            Read-only / loading
+          </p>
+          <div className="library-preview__row" style={{ maxWidth: 420 }}>
+            <TagKindDropdown
+              selected=""
+              options={projectOptions}
+              isReadOnly
+              onSelect={() => undefined}
+              onCreateNew={() => undefined}
+            />
+            <span className="library-slash">/</span>
+            <div className="library-name-cell is-secondary">
+              <span className="library-name-cell__text">autumn</span>
+            </div>
+          </div>
+        </Section>
+
+        <Section title="Tidy">
           <button
             type="button"
             className="ks-ao-demo"
@@ -462,7 +564,7 @@ export function KitchenSinkPage() {
               setAoLoading(true)
               window.setTimeout(() => setAoLoading(false), 3000)
             }}
-            title={aoLoading ? 'Auto-organizing…' : 'Auto Organize'}
+            title={aoLoading ? 'Tidying…' : 'Tidy'}
           >
             <span className="ks-ao-demo__inner">
               <span className="ks-ao-demo__slot">
@@ -474,7 +576,7 @@ export function KitchenSinkPage() {
                 />
               </span>
               <span className="ks-ao-demo__label" style={{ opacity: aoLoading ? 0 : 1 }}>
-                Auto Organize
+                Tidy
               </span>
             </span>
           </button>

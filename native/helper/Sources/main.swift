@@ -8,7 +8,10 @@ struct GrabbitHelperMain {
     static func main() async {
         let args = Array(CommandLine.arguments.dropFirst())
         guard let command = args.first else {
-            fputs("usage: grabbit-helper <status|frontmost-window|ocr|screenshot|apple-fm> ...\n", stderr)
+            fputs(
+                "usage: grabbit-helper <status|frontmost-window|ocr|screenshot|apple-fm> ...\n",
+                stderr
+            )
             exit(2)
         }
 
@@ -32,9 +35,20 @@ struct GrabbitHelperMain {
                     throw HelperError.captureFailed
                 }
             case "apple-fm":
-                // Placeholder until FoundationModels wiring is filled in on supported OS versions.
-                // Returns null-ish empty suggestion so Electron falls back to Gemini/heuristic.
-                try printJSON([:] as [String: String])
+                let rest = Array(args.dropFirst())
+                guard let first = rest.first else { throw HelperError.usage }
+                let mode: String
+                let prompt: String
+                if first == "describe" || first == "suggest" {
+                    mode = first
+                    prompt = rest.dropFirst().joined(separator: " ")
+                } else {
+                    // Legacy: treat remaining args as suggest prompt
+                    mode = "suggest"
+                    prompt = rest.joined(separator: " ")
+                }
+                let result = try await appleFMRun(mode: mode, prompt: prompt)
+                try printJSON(result)
             default:
                 throw HelperError.unknownCommand(command)
             }
@@ -68,14 +82,6 @@ func printJSON(_ value: Any) throws {
     if let str = String(data: data, encoding: .utf8) {
         print(str)
     }
-}
-
-func appleFMAvailable() -> Bool {
-    if #available(macOS 26.0, *) {
-        // FoundationModels availability is probed lightly; keep false until fully wired.
-        return false
-    }
-    return false
 }
 
 func frontmostWindow() -> [String: String] {

@@ -21,7 +21,7 @@ export function AutoOrganizeButton({
       className={`btn ao-btn titlebar-no-drag ${className}`.trim()}
       disabled={disabled && !isLoading}
       onClick={onClick}
-      title={isLoading ? 'Auto-organizing…' : 'Auto Organize'}
+      title={isLoading ? 'Tidying…' : 'Tidy'}
     >
       <span className={`ao-btn__inner ${isLoading ? 'is-loading' : ''}`}>
         <span className="ao-btn__rabbit">
@@ -31,7 +31,7 @@ export function AutoOrganizeButton({
             <RabbitIcon width={18} />
           )}
         </span>
-        <span className="ao-btn__label">Auto Organize</span>
+        <span className="ao-btn__label">Tidy</span>
       </span>
     </button>
   )

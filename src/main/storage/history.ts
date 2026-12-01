@@ -1,11 +1,23 @@
+import { execFile } from 'child_process'
 import fs from 'fs'
+import os from 'os'
 import path from 'path'
+import { promisify } from 'util'
 import { shell } from 'electron'
 import { v4 as uuidv4 } from 'uuid'
-import type { CaptureKind, CaptureRecord, HistoryManifest, WindowSignature } from '../../shared/types'
+import type {
+  CaptureKind,
+  CaptureRecord,
+  DeleteCaptureResult,
+  HistoryManifest,
+  RestoreCaptureRequest,
+  WindowSignature
+} from '../../shared/types'
 import { formatCaptureFilename, manifestPath, thumbsDir } from './paths'
 import { resolveDestination } from './destination'
-import { listFilesInDestination } from './libraryBrowser'
+import { listFilesInDestination, stableId } from './libraryBrowser'
+
+const execFileAsync = promisify(execFile)
 
 const MAX_ITEMS = 500
 
@@ -161,50 +173,461 @@ export function listCaptures(): CaptureRecord[] {
   return existing.slice(0, MAX_ITEMS)
 }
 
+/**
+ * Library file ids are path hashes (`stableId`). Manifest rows may still carry
+ * older UUID ids — match by id, path-hash of the stored path, or exact path.
+ */
+function findManifestIndex(manifest: HistoryManifest, id: string, filePath?: string): number {
+  const byId = manifest.items.findIndex((c) => c.id === id)
+  if (byId >= 0) return byId
+  const byHash = manifest.items.findIndex((c) => stableId(c.path) === id)
+  if (byHash >= 0) return byHash
+  if (filePath) {
+    const byPath = manifest.items.findIndex((c) => c.path === filePath)
+    if (byPath >= 0) return byPath
+  }
+  return -1
+}
+
+function mergeDiskWithManifest(disk: CaptureRecord): CaptureRecord {
+  const manifest = loadManifest()
+  const idx = findManifestIndex(manifest, disk.id, disk.path)
+  if (idx < 0) return disk
+  const meta = manifest.items[idx]
+  return {
+    ...disk,
+    // Disk path/project win; keep classifier metadata from the manifest.
+    windowSignature: disk.windowSignature ?? meta.windowSignature,
+    thumbnailPath: disk.thumbnailPath ?? meta.thumbnailPath,
+    customTags: disk.customTags?.length ? disk.customTags : meta.customTags,
+    displayName: meta.displayName || disk.displayName,
+    createdAt: meta.createdAt || disk.createdAt
+  }
+}
+
 export function getCapture(id: string): CaptureRecord | undefined {
   const fromDisk = listCaptures().find((c) => c.id === id)
-  if (fromDisk) return fromDisk
-  return loadManifest().items.find((c) => c.id === id)
+  if (fromDisk) return mergeDiskWithManifest(fromDisk)
+
+  const manifest = loadManifest()
+  const idx = findManifestIndex(manifest, id)
+  if (idx < 0) return undefined
+  const item = manifest.items[idx]
+  // Prefer live disk row when the file still exists (ids are path hashes).
+  if (fs.existsSync(item.path)) {
+    const liveId = stableId(item.path)
+    const live = listCaptures().find((c) => c.id === liveId || c.path === item.path)
+    if (live) return mergeDiskWithManifest(live)
+  }
+  return item
+}
+
+/**
+ * Persist a capture after rename/move. Always remaps `id` to `stableId(path)` so
+ * callers that use folder-scan ids stay consistent. Does not re-lookup by the
+ * pre-move id (that id disappears from disk the moment the file is renamed).
+ */
+function writeCaptureRecord(previous: CaptureRecord, patch: Partial<CaptureRecord>): CaptureRecord {
+  const destRoot = resolveDestination()
+  const nextPath = patch.path ?? previous.path
+  const nextId = stableId(nextPath)
+  const record: CaptureRecord = {
+    ...normalizeRecord({ ...previous, ...patch, id: nextId, path: nextPath }, destRoot)!,
+    ...patch,
+    path: nextPath,
+    id: nextId
+  }
+
+  const manifest = loadManifest()
+  const dropIds = new Set([previous.id, stableId(previous.path), nextId])
+  const dropPaths = new Set([previous.path, nextPath])
+  manifest.items = [
+    record,
+    ...manifest.items.filter((c) => !dropIds.has(c.id) && !dropPaths.has(c.path) && stableId(c.path) !== previous.id)
+  ].slice(0, MAX_ITEMS)
+  saveManifest(manifest)
+  return record
 }
 
 export function updateCapture(id: string, patch: Partial<CaptureRecord>): CaptureRecord | undefined {
-  const destRoot = resolveDestination()
-  const manifest = loadManifest()
-  let idx = manifest.items.findIndex((c) => c.id === id)
-  if (idx < 0) {
-    // Item may have come from folder scan — append then update
-    const fromList = listCaptures().find((c) => c.id === id)
-    if (!fromList) return undefined
-    manifest.items = [fromList, ...manifest.items]
-    idx = 0
-  }
-  manifest.items[idx] = {
-    ...normalizeRecord({ ...manifest.items[idx], ...patch, id }, destRoot)!,
-    ...patch,
-    id
-  }
-  saveManifest(manifest)
-  return manifest.items[idx]
+  const previous = getCapture(id)
+  if (!previous) return undefined
+  return writeCaptureRecord(previous, patch)
 }
 
-async function moveToTrash(filePath: string): Promise<void> {
-  if (!fs.existsSync(filePath)) return
-  await shell.trashItem(filePath)
+/**
+ * Trash folders that may hold a just-trashed file.
+ * iCloud Drive uses `Mobile Documents/.Trash`, not `~/.Trash` — looking only at
+ * the home Trash makes the 2nd trash/undo lose Show in Finder + Undo.
+ */
+function trashDirsFor(originalPath: string): string[] {
+  const homeTrash = path.join(os.homedir(), '.Trash')
+  const dirs: string[] = []
+  const resolved = path.resolve(originalPath)
+  const mobileMarker = `${path.sep}Mobile Documents${path.sep}`
+  const mobileIdx = resolved.indexOf(mobileMarker)
+  if (mobileIdx >= 0) {
+    dirs.push(path.join(resolved.slice(0, mobileIdx), 'Mobile Documents', '.Trash'))
+  }
+  // Volume-local trash (external disks, some network volumes).
+  const root = path.parse(resolved).root
+  if (root && root !== '/') {
+    dirs.push(path.join(root, '.Trashes', String(process.getuid?.() ?? '')))
+  }
+  dirs.push(homeTrash)
+  return [...new Set(dirs)]
 }
 
-export async function deleteCapture(id: string): Promise<boolean> {
-  const item = getCapture(id)
-  if (!item) return false
-  const manifest = loadManifest()
-  manifest.items = manifest.items.filter((c) => c.id !== id && c.path !== item.path)
-  saveManifest(manifest)
+/** Snapshot Trash dir names so we can find where a file landed after trashItem. */
+function trashDirSnapshot(originalPath: string): Set<string> | null {
+  const names = new Set<string>()
+  let any = false
+  for (const trashDir of trashDirsFor(originalPath)) {
+    try {
+      for (const name of fs.readdirSync(trashDir)) names.add(`${trashDir}::${name}`)
+      any = true
+    } catch {
+      /* try next */
+    }
+  }
+  return any ? names : null
+}
+
+function resolveTrashedPath(
+  originalPath: string,
+  before: Set<string> | null
+): string | undefined {
+  const base = path.basename(originalPath)
+  const stem = path.parse(base).name
+  const matchesName = (name: string) =>
+    name === base || name === stem || name.startsWith(`${stem} `) || name.startsWith(`${stem}.`)
+
+  const dirs = trashDirsFor(originalPath)
+
+  if (before) {
+    for (const trashDir of dirs) {
+      try {
+        const added = fs
+          .readdirSync(trashDir)
+          .filter((name) => !before.has(`${trashDir}::${name}`))
+        const match =
+          added.find((n) => n === base) ??
+          (added.length === 1 ? added[0] : undefined) ??
+          added.find(matchesName)
+        if (match) return path.join(trashDir, match)
+      } catch {
+        /* try next dir */
+      }
+    }
+  }
+
+  // Snapshot miss / delayed iCloud trash — pick the newest matching Trash item.
+  const matches: { full: string; mtime: number }[] = []
+  for (const trashDir of dirs) {
+    try {
+      for (const name of fs.readdirSync(trashDir)) {
+        if (!matchesName(name)) continue
+        const full = path.join(trashDir, name)
+        try {
+          matches.push({ full, mtime: fs.statSync(full).mtimeMs })
+        } catch {
+          /* skip */
+        }
+      }
+    } catch {
+      /* try next */
+    }
+  }
+  matches.sort((a, b) => b.mtime - a.mtime)
+  if (matches[0]) return matches[0].full
+
+  for (const trashDir of dirs) {
+    const guess = path.join(trashDir, base)
+    if (fs.existsSync(guess)) return guess
+  }
+  return undefined
+}
+
+async function sleep(ms: number): Promise<void> {
+  await new Promise((r) => setTimeout(r, ms))
+}
+
+/**
+ * Ask Finder for a just-trashed item path when ~/.Trash listing is incomplete.
+ * Prefer the newest match — repeat trash/undo leaves older same-stem leftovers.
+ */
+async function findTrashedPathViaFinder(originalPath: string): Promise<string | undefined> {
+  const base = path.basename(originalPath)
+  const stem = path.parse(base).name
   try {
-    await moveToTrash(item.path)
-    if (item.thumbnailPath) await moveToTrash(item.thumbnailPath)
+    const { stdout } = await execFileAsync('osascript', [
+      '-e',
+      [
+        'tell application "Finder"',
+        `set hits to every item of trash whose name is ${JSON.stringify(base)} or name starts with ${JSON.stringify(`${stem} `)} or name starts with ${JSON.stringify(`${stem}.`)}`,
+        'set hitCount to count of hits',
+        'if hitCount is 0 then return ""',
+        'if hitCount is 1 then return POSIX path of (item 1 of hits as alias)',
+        'set best to item 1 of hits',
+        'set bestDate to modification date of best',
+        'repeat with i from 2 to hitCount',
+        '  set candidate to item i of hits',
+        '  set candidateDate to modification date of candidate',
+        '  if candidateDate > bestDate then',
+        '    set best to candidate',
+        '    set bestDate to candidateDate',
+        '  end if',
+        'end repeat',
+        'return POSIX path of (best as alias)',
+        'end tell'
+      ].join('\n')
+    ])
+    const found = stdout.trim()
+    if (found && fs.existsSync(found)) return found
   } catch {
     /* ignore */
   }
-  return true
+  return undefined
+}
+
+/** Resolve Trash path for undo — newest same-stem match wins over stale leftovers. */
+async function resolveTrashPathForRestore(
+  originalPath: string,
+  hintedPath?: string
+): Promise<string | undefined> {
+  const newest =
+    resolveTrashedPath(originalPath, null) ?? (await findTrashedPathViaFinder(originalPath))
+  if (hintedPath && fs.existsSync(hintedPath)) {
+    if (!newest || newest === hintedPath) return hintedPath
+    // Prior copy-restore can leave an older Trash twin; prefer the just-trashed file.
+    try {
+      const hintM = fs.statSync(hintedPath).mtimeMs
+      const newM = fs.statSync(newest).mtimeMs
+      return newM >= hintM ? newest : hintedPath
+    } catch {
+      return hintedPath
+    }
+  }
+  return newest
+}
+
+/**
+ * Finder delete returns the Trash item URL. Prefer this over shell.trashItem —
+ * repeat undo/trash leaves same-stem leftovers, and basename guessing then misses
+ * the just-trashed "name 6.33.35 PM.ext" file (no Show in Finder / Undo fails).
+ */
+async function trashViaFinder(resolved: string): Promise<string | undefined> {
+  const { stdout } = await execFileAsync('osascript', [
+    '-e',
+    `tell application "Finder" to return POSIX path of ((delete (POSIX file ${JSON.stringify(resolved)} as alias)) as alias)`
+  ])
+  const fromFinder = stdout.trim()
+  if (fromFinder && fs.existsSync(fromFinder)) return fromFinder
+  return fromFinder || undefined
+}
+
+/** Permanently remove a Trash item (delete of something already in Trash). */
+async function permanentlyDeleteTrashItem(trashPath: string): Promise<void> {
+  if (!trashPath || !fs.existsSync(trashPath)) return
+  try {
+    await execFileAsync('osascript', [
+      '-e',
+      `tell application "Finder" to delete (POSIX file ${JSON.stringify(trashPath)} as alias)`
+    ])
+  } catch {
+    try {
+      fs.unlinkSync(trashPath)
+    } catch {
+      /* leftover can remain */
+    }
+  }
+}
+
+/** Move a Trash item back to dest via Finder (avoids TCC rename failures). */
+async function restoreViaFinder(trashPath: string, dest: string): Promise<boolean> {
+  const destDir = path.dirname(dest)
+  const landed = path.join(destDir, path.basename(trashPath))
+  try {
+    await execFileAsync('osascript', [
+      '-e',
+      [
+        'tell application "Finder"',
+        `move (POSIX file ${JSON.stringify(trashPath)} as alias) to (POSIX file ${JSON.stringify(destDir)} as alias)`,
+        'end tell'
+      ].join('\n')
+    ])
+  } catch {
+    return false
+  }
+  if (fs.existsSync(dest)) return true
+  if (landed !== dest && fs.existsSync(landed)) {
+    try {
+      fs.renameSync(landed, dest)
+      return true
+    } catch {
+      try {
+        fs.copyFileSync(landed, dest)
+        fs.unlinkSync(landed)
+        return fs.existsSync(dest)
+      } catch {
+        return false
+      }
+    }
+  }
+  return false
+}
+
+/**
+ * Move a file to Finder Trash. Never unlink.
+ * Returns the path inside Trash when we can resolve it (for undo / reveal).
+ */
+async function moveToTrash(filePath: string): Promise<string | undefined> {
+  const resolved = path.resolve(filePath)
+  if (!fs.existsSync(resolved)) return undefined
+
+  // Primary: Finder returns the exact Trash URL (handles "name 2.ext" conflict names).
+  try {
+    const fromFinder = await trashViaFinder(resolved)
+    if (!fs.existsSync(resolved)) {
+      if (fromFinder && fs.existsSync(fromFinder)) return fromFinder
+      // Finder reported a path we can't stat yet — retry briefly, then search.
+      for (let attempt = 0; attempt < 4; attempt++) {
+        if (fromFinder && fs.existsSync(fromFinder)) return fromFinder
+        const hit = await findTrashedPathViaFinder(resolved)
+        if (hit) return hit
+        await sleep(40 * (attempt + 1))
+      }
+      return fromFinder || (await findTrashedPathViaFinder(resolved))
+    }
+  } catch {
+    /* fall through to Electron trashItem */
+  }
+
+  const before = trashDirSnapshot(resolved)
+  await shell.trashItem(resolved)
+
+  if (fs.existsSync(resolved)) {
+    throw new Error(`File still present after trash: ${resolved}`)
+  }
+
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const hit = resolveTrashedPath(resolved, before)
+    if (hit) return hit
+    await sleep(40 * (attempt + 1))
+  }
+  return (await findTrashedPathViaFinder(resolved)) ?? resolveTrashedPath(resolved, before)
+}
+
+export async function deleteCapture(id: string): Promise<DeleteCaptureResult> {
+  const item = getCapture(id)
+  if (!item) return { ok: false }
+  let trashPath: string | undefined
+  let thumbnailTrashPath: string | undefined
+  try {
+    trashPath = await moveToTrash(item.path)
+    if (item.thumbnailPath) {
+      try {
+        thumbnailTrashPath = await moveToTrash(item.thumbnailPath)
+      } catch {
+        /* thumbnail is disposable cache — ignore */
+      }
+    }
+  } catch (err) {
+    console.error('[grabbit] move to trash failed', item.path, err)
+    return { ok: false }
+  }
+  const manifest = loadManifest()
+  manifest.items = manifest.items.filter((c) => c.id !== id && c.path !== item.path)
+  saveManifest(manifest)
+  return { ok: true, record: item, trashPath, thumbnailTrashPath }
+}
+
+function commitRestoredCapture(record: CaptureRecord, thumbnailPath?: string): CaptureRecord {
+  const dest = path.resolve(record.path)
+  const restored: CaptureRecord = {
+    ...record,
+    id: stableId(dest),
+    path: dest,
+    thumbnailPath
+  }
+  const manifest = loadManifest()
+  manifest.items = [
+    restored,
+    ...manifest.items.filter((c) => c.id !== restored.id && c.path !== restored.path)
+  ].slice(0, MAX_ITEMS)
+  saveManifest(manifest)
+  return restored
+}
+
+/** Put a trashed capture back at its original path and re-add to the manifest. */
+export async function restoreCapture(req: RestoreCaptureRequest): Promise<CaptureRecord | null> {
+  const { record, thumbnailTrashPath } = req
+  const dest = path.resolve(record.path)
+  fs.mkdirSync(path.dirname(dest), { recursive: true })
+
+  const trashPath = await resolveTrashPathForRestore(record.path, req.trashPath)
+
+  // Already back on disk (iCloud race, prior copy-restore, or Put Back) — treat as
+  // success so Undo isn't a silent no-op. Leave any Trash twin alone.
+  if (fs.existsSync(dest)) {
+    let thumbnailPath = record.thumbnailPath
+    if (thumbnailPath && !fs.existsSync(thumbnailPath)) thumbnailPath = undefined
+    return commitRestoredCapture(record, thumbnailPath)
+  }
+
+  if (!trashPath || !fs.existsSync(trashPath)) return null
+
+  let restoredOk = false
+  try {
+    fs.renameSync(trashPath, dest)
+    restoredOk = fs.existsSync(dest)
+  } catch {
+    // Trash often blocks rename/unlink (TCC). Prefer Finder move; else copy + permanent delete.
+    restoredOk = await restoreViaFinder(trashPath, dest)
+    if (!restoredOk) {
+      try {
+        fs.copyFileSync(trashPath, dest)
+        restoredOk = fs.existsSync(dest)
+        if (restoredOk) await permanentlyDeleteTrashItem(trashPath)
+      } catch {
+        restoredOk = false
+      }
+    }
+  }
+
+  if (!restoredOk) return null
+
+  let thumbnailPath = record.thumbnailPath
+  if (thumbnailTrashPath && record.thumbnailPath && fs.existsSync(thumbnailTrashPath)) {
+    try {
+      fs.mkdirSync(path.dirname(record.thumbnailPath), { recursive: true })
+      if (!fs.existsSync(record.thumbnailPath)) {
+        const thumbOk =
+          (await restoreViaFinder(thumbnailTrashPath, record.thumbnailPath)) ||
+          (() => {
+            try {
+              fs.renameSync(thumbnailTrashPath, record.thumbnailPath)
+              return true
+            } catch {
+              try {
+                fs.copyFileSync(thumbnailTrashPath, record.thumbnailPath)
+                void permanentlyDeleteTrashItem(thumbnailTrashPath)
+                return fs.existsSync(record.thumbnailPath)
+              } catch {
+                return false
+              }
+            }
+          })()
+        if (!thumbOk) thumbnailPath = undefined
+      }
+    } catch {
+      thumbnailPath = undefined
+    }
+  } else if (record.thumbnailPath && !fs.existsSync(record.thumbnailPath)) {
+    thumbnailPath = undefined
+  }
+
+  return commitRestoredCapture(record, thumbnailPath)
 }
 
 export { resolveDestination }
@@ -215,6 +638,8 @@ export function addCaptureFile(opts: {
   windowSignature?: WindowSignature
   projectTag?: string
   displayName?: string
+  /** Optional still (PNG) used as the recording cover / To Tidy thumb. */
+  thumbnailSourcePath?: string
 }): CaptureRecord {
   const destRoot = resolveDestination()
   const projectDir = opts.projectTag ? path.join(destRoot, opts.projectTag) : destRoot
@@ -232,10 +657,22 @@ export function addCaptureFile(opts: {
     } catch {
       thumbnailPath = undefined
     }
+  } else if (
+    opts.kind === 'recording' &&
+    opts.thumbnailSourcePath &&
+    fs.existsSync(opts.thumbnailSourcePath)
+  ) {
+    thumbnailPath = path.join(thumbsDir(), `${path.parse(filename).name}.png`)
+    try {
+      fs.mkdirSync(thumbsDir(), { recursive: true })
+      fs.copyFileSync(opts.thumbnailSourcePath, thumbnailPath)
+    } catch {
+      thumbnailPath = undefined
+    }
   }
 
   const record: CaptureRecord = {
-    id: uuidv4(),
+    id: stableId(destPath),
     kind: opts.kind,
     path: destPath,
     createdAt: new Date().toISOString(),
@@ -247,7 +684,10 @@ export function addCaptureFile(opts: {
   }
 
   const manifest = loadManifest()
-  manifest.items = [record, ...manifest.items].slice(0, MAX_ITEMS)
+  manifest.items = [
+    record,
+    ...manifest.items.filter((c) => c.id !== record.id && c.path !== record.path)
+  ].slice(0, MAX_ITEMS)
   saveManifest(manifest)
   return record
 }
@@ -263,7 +703,8 @@ export function moveCaptureToProject(id: string, projectTag: string | undefined)
   if (item.path !== newPath) {
     fs.renameSync(item.path, newPath)
   }
-  return updateCapture(id, { path: newPath, projectTag })
+  // Write from the known pre-move record — do not re-query by the old path-hash id.
+  return writeCaptureRecord(item, { path: newPath, projectTag })
 }
 
 export function renameCaptureFile(id: string, newBaseName: string): CaptureRecord | undefined {
@@ -275,5 +716,153 @@ export function renameCaptureFile(id: string, newBaseName: string): CaptureRecor
   if (item.path !== newPath) {
     fs.renameSync(item.path, newPath)
   }
-  return updateCapture(id, { path: newPath, displayName: safe })
+  return writeCaptureRecord(item, { path: newPath, displayName: safe })
+}
+
+function sanitizeProjectFolderName(raw: string): string | null {
+  const cleaned = raw.replace(/[\\/:]+/g, '-').replace(/\s+/g, ' ').trim()
+  if (!cleaned || cleaned.startsWith('.') || cleaned.toLowerCase() === 'none') return null
+  return cleaned.slice(0, 120)
+}
+
+function sameFolderName(a: string, b: string): boolean {
+  return a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0
+}
+
+function collectMediaPaths(dir: string, depth = 0): string[] {
+  if (depth > 8) return []
+  let entries: fs.Dirent[]
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  const out: string[] = []
+  for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      out.push(...collectMediaPaths(full, depth + 1))
+      continue
+    }
+    if (entry.isFile()) out.push(full)
+  }
+  return out
+}
+
+export type RenameProjectResult =
+  | { ok: false }
+  | { ok: true; from: string; to: string; remaps: Array<{ fromId: string; toId: string }> }
+
+/** Rename a project folder under the destination root and rewrite matching paths/tags. */
+export function renameProject(fromName: string, toRawName: string): RenameProjectResult {
+  const from = sanitizeProjectFolderName(fromName)
+  const to = sanitizeProjectFolderName(toRawName)
+  if (!from || !to) return { ok: false }
+  if (from === to) return { ok: true, from, to, remaps: [] }
+
+  const destRoot = resolveDestination()
+  const oldDir = path.join(destRoot, from)
+  const newDir = path.join(destRoot, to)
+  const caseOnly = sameFolderName(from, to)
+  const oldExists = fs.existsSync(oldDir)
+  const newExists = fs.existsSync(newDir)
+
+  if (oldExists) {
+    if (newExists && !caseOnly) return { ok: false }
+    try {
+      if (caseOnly) {
+        const tempDir = path.join(destRoot, `.${uuidv4()}`)
+        fs.renameSync(oldDir, tempDir)
+        fs.renameSync(tempDir, newDir)
+      } else {
+        fs.renameSync(oldDir, newDir)
+      }
+    } catch {
+      return { ok: false }
+    }
+  } else if (newExists && !caseOnly) {
+    return { ok: false }
+  }
+
+  const remaps: Array<{ fromId: string; toId: string }> = []
+  const oldResolved = path.resolve(oldDir)
+  const newResolved = path.resolve(newDir)
+  const oldPrefix = oldResolved + path.sep
+
+  if (fs.existsSync(newDir)) {
+    for (const newPath of collectMediaPaths(newDir)) {
+      const rel = path.relative(newResolved, newPath)
+      const oldPath = path.join(oldResolved, rel)
+      const fromId = stableId(oldPath)
+      const toId = stableId(newPath)
+      if (fromId !== toId) remaps.push({ fromId, toId })
+    }
+  }
+
+  const manifest = loadManifest()
+  let changed = false
+  for (let i = 0; i < manifest.items.length; i++) {
+    const item = manifest.items[i]
+    const itemPath = path.resolve(item.path)
+    const underOld =
+      itemPath === oldResolved ||
+      itemPath.startsWith(oldPrefix) ||
+      (item.projectTag != null && sameFolderName(item.projectTag, from))
+    if (!underOld) continue
+    const nextPath =
+      itemPath === oldResolved || itemPath.startsWith(oldPrefix)
+        ? newResolved + itemPath.slice(oldResolved.length)
+        : item.path
+    manifest.items[i] = {
+      ...item,
+      path: nextPath,
+      projectTag: to,
+      id: stableId(nextPath)
+    }
+    changed = true
+  }
+  if (changed) saveManifest(manifest)
+
+  return { ok: true, from, to, remaps }
+}
+
+export type DeleteProjectResult =
+  | { ok: false }
+  | { ok: true; name: string; removedIds: string[] }
+
+/** Move a project folder (and its captures) to Finder Trash. */
+export async function deleteProject(name: string): Promise<DeleteProjectResult> {
+  const project = sanitizeProjectFolderName(name)
+  if (!project) return { ok: false }
+
+  const destRoot = resolveDestination()
+  const projectDir = path.join(destRoot, project)
+  if (!fs.existsSync(projectDir)) {
+    // Folder already gone — still drop any tag-only leftovers from the options list.
+    return { ok: true, name: project, removedIds: [] }
+  }
+
+  const mediaPaths = collectMediaPaths(projectDir)
+  const removedIds = mediaPaths.map((p) => stableId(p))
+  const pathSet = new Set(mediaPaths.map((p) => path.resolve(p)))
+
+  try {
+    await moveToTrash(projectDir)
+  } catch (err) {
+    console.error('[grabbit] delete project failed', projectDir, err)
+    return { ok: false }
+  }
+
+  const manifest = loadManifest()
+  const next = manifest.items.filter((item) => {
+    if (pathSet.has(path.resolve(item.path))) return false
+    if (item.projectTag && sameFolderName(item.projectTag, project)) return false
+    return true
+  })
+  if (next.length !== manifest.items.length) {
+    saveManifest({ ...manifest, items: next })
+  }
+
+  return { ok: true, name: project, removedIds }
 }

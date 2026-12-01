@@ -1,0 +1,533 @@
+/**
+ * Background “To Tidy” queue — suggests names/projects for unorganized
+ * captures so the Library can open a pre-filled review list.
+ *
+ * Background: one at a time with a short gap, continuously until every
+ * candidate has been attempted (ready or empty). A slower interval only
+ * re-syncs the library for newly added captures.
+ * Run-now (Tidy click): user-scheduled ids start immediately with no
+ * concurrency cap (alongside the single background slot).
+ */
+import { BrowserWindow } from 'electron'
+import fs from 'fs'
+import type { OrganizeSuggestion, ToTidyDraft, ToTidySnapshot } from '../../shared/types'
+import { needsTidying } from '../../shared/needsTidying'
+import { IPC } from '../../shared/ipc'
+import { listCaptures, getCapture } from '../storage/history'
+import { getSettings } from '../storage/settings'
+import { getApiKey } from '../storage/secrets'
+import { getHelperStatus } from '../helper/nativeHelper'
+import { appSupportDir } from '../storage/paths'
+import { suggestOrganize } from './organizeService'
+import { scrubOrganizeFields } from './shared'
+
+export type { ToTidyDraft, ToTidySnapshot }
+
+interface PersistedQueue {
+  version: 1
+  drafts: ToTidyDraft[]
+  dismissedIds: string[]
+}
+
+/** Idle re-sync — pick up new captures when the drain is quiet. */
+const INTERVAL_MS = 90_000
+const STARTUP_DELAY_MS = 12_000
+/** Pause between background suggestions so the worker stays lightweight. */
+const BACKGROUND_GAP_MS = 2_500
+/** Background never runs more than one suggestion at a time. */
+const BACKGROUND_CONCURRENCY = 1
+
+let timer: ReturnType<typeof setInterval> | null = null
+let startupTimer: ReturnType<typeof setTimeout> | null = null
+let backgroundDrainTimer: ReturnType<typeof setTimeout> | null = null
+let backgroundInflight = 0
+let runNowInflight = 0
+/** Capture ids the user asked to process now (waiting + about to start). */
+let runNowQueue: string[] = []
+/** Bumped to ignore stale in-flight results after cancel. */
+const runGenerations = new Map<string, number>()
+let drafts: ToTidyDraft[] = []
+let dismissedIds = new Set<string>()
+
+function queuePath(): string {
+  return `${appSupportDir()}/toTidyQueue.json`
+}
+
+function usable(s: OrganizeSuggestion | null | undefined): boolean {
+  return Boolean(s?.suggestedName?.trim() || s?.suggestedProject?.trim())
+}
+
+/** Drop catalog IDs / prompt-echo junk / ungrounded library attractors. */
+function scrubSuggestion(s: OrganizeSuggestion | null | undefined): OrganizeSuggestion | null {
+  if (!s) return null
+  const capture = getCapture(s.captureId)
+  const scrubbed = scrubOrganizeFields({
+    name: s.suggestedName,
+    project: s.suggestedProject,
+    signals: capture
+      ? {
+          ocr: '',
+          windowTitle: capture.windowSignature?.windowTitle,
+          url: capture.windowSignature?.url,
+          appName: capture.windowSignature?.appName,
+          displayName: capture.displayName || undefined,
+          existingProjects: [] // load-time: still drop catalog names; full grounding on next Tidy
+        }
+      : undefined
+  })
+  if (!scrubbed) return null
+  return {
+    ...s,
+    suggestedName: scrubbed.name,
+    suggestedProject: scrubbed.project
+  }
+}
+
+function bumpGeneration(captureId: string): number {
+  const next = (runGenerations.get(captureId) ?? 0) + 1
+  runGenerations.set(captureId, next)
+  return next
+}
+
+function generationOf(captureId: string): number {
+  return runGenerations.get(captureId) ?? 0
+}
+
+function load(): void {
+  try {
+    const raw = fs.readFileSync(queuePath(), 'utf8')
+    const parsed = JSON.parse(raw) as PersistedQueue
+    if (parsed?.version !== 1 || !Array.isArray(parsed.drafts)) return
+    drafts = parsed.drafts
+      .filter((d) => d && typeof d.captureId === 'string')
+      .map((d) => {
+        const suggestion = scrubSuggestion(d.suggestion)
+        const phase =
+          d.phase === 'ready' || d.phase === 'empty' || d.phase === 'pending' ? d.phase : 'pending'
+        return {
+          captureId: d.captureId,
+          // Junk from older builds → empty so UI does not re-show DP233702 / Auto Organize Capture
+          phase: phase === 'ready' && !suggestion ? ('empty' as const) : phase,
+          suggestion,
+          updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : new Date().toISOString(),
+          userRequested: Boolean(d.userRequested)
+        }
+      })
+    dismissedIds = new Set(
+      (parsed.dismissedIds || []).filter((id): id is string => typeof id === 'string')
+    )
+  } catch {
+    drafts = []
+    dismissedIds = new Set()
+  }
+}
+
+function save(): void {
+  const payload: PersistedQueue = {
+    version: 1,
+    drafts: drafts.map((d) => ({
+      ...d,
+      // Don't persist in-flight loading across relaunches.
+      phase: d.phase === 'loading' ? 'pending' : d.phase
+    })),
+    dismissedIds: Array.from(dismissedIds)
+  }
+  try {
+    fs.writeFileSync(queuePath(), JSON.stringify(payload, null, 2), 'utf8')
+  } catch (err) {
+    console.warn('toTidyQueue save failed', err)
+  }
+}
+
+function broadcast(): void {
+  const snapshot = getToTidySnapshot()
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send(IPC.toTidyChanged, snapshot)
+  }
+}
+
+async function aiConfigured(): Promise<boolean> {
+  const settings = getSettings()
+  if (settings.organizeProvider === 'gemini' && getApiKey('gemini')) return true
+  if (settings.organizeProvider === 'openAICompat' && getApiKey('openAICompat')) return true
+  if (getApiKey('gemini') || getApiKey('openAICompat')) return true
+  if (settings.organizeProvider === 'appleFM') {
+    const helper = await getHelperStatus()
+    return Boolean(helper.appleFMAvailable)
+  }
+  // Heuristic-only still useful when window signatures exist — allow tick.
+  return true
+}
+
+function syncFromLibrary(): boolean {
+  const allCaptures = listCaptures().filter(
+    (c) => c.kind === 'screenshot' || c.kind === 'recording'
+  )
+  const captures = allCaptures.filter((c) => needsTidying(c))
+  const liveIds = new Set(captures.map((c) => c.id))
+  const existingIds = new Set(allCaptures.map((c) => c.id))
+  const runNow = new Set(runNowQueue)
+  let changed = false
+
+  // Drop dismissals for captures that no longer exist / no longer need tidy.
+  for (const id of Array.from(dismissedIds)) {
+    if (!liveIds.has(id)) {
+      dismissedIds.delete(id)
+      changed = true
+    }
+  }
+
+  const before = drafts.length
+  // Background pending only tracks needs-tidying captures. After accept, an
+  // organized capture must leave the queue — otherwise hydrate re-applies the
+  // ready suggestion. Keep only in-flight / explicit preview-Tidy drafts.
+  drafts = drafts.filter((d) => {
+    if (dismissedIds.has(d.captureId)) return false
+    if (!existingIds.has(d.captureId)) return false
+    if (liveIds.has(d.captureId)) return true
+    if (runNow.has(d.captureId) || d.phase === 'loading') return true
+    if (d.userRequested && (d.phase === 'ready' || d.phase === 'empty')) return true
+    return false
+  })
+  if (drafts.length !== before) changed = true
+
+  const runBefore = runNowQueue.length
+  runNowQueue = runNowQueue.filter((id) => existingIds.has(id) && !dismissedIds.has(id))
+  if (runNowQueue.length !== runBefore) changed = true
+
+  const queued = new Set(drafts.map((d) => d.captureId))
+  for (const capture of captures) {
+    if (dismissedIds.has(capture.id) || queued.has(capture.id)) continue
+    drafts.push({
+      captureId: capture.id,
+      phase: 'pending',
+      suggestion: null,
+      updatedAt: new Date().toISOString(),
+      userRequested: false
+    })
+    changed = true
+  }
+
+  // Keep library order (newest-first typical of listCaptures).
+  const order = new Map(captures.map((c, i) => [c.id, i]))
+  drafts.sort((a, b) => (order.get(a.captureId) ?? 0) - (order.get(b.captureId) ?? 0))
+
+  return changed
+}
+
+function ensureDraft(captureId: string): ToTidyDraft | null {
+  const existing = drafts.find((d) => d.captureId === captureId)
+  if (existing) return existing
+  const live = getCapture(captureId)
+  if (!live || (live.kind !== 'screenshot' && live.kind !== 'recording')) return null
+  const draft: ToTidyDraft = {
+    captureId,
+    phase: 'pending',
+    suggestion: null,
+    updatedAt: new Date().toISOString(),
+    userRequested: false
+  }
+  drafts.push(draft)
+  return draft
+}
+
+/** True when background still has pending work (not run-now / loading). */
+function hasBackgroundPending(): boolean {
+  const runNow = new Set(runNowQueue)
+  return drafts.some(
+    (d) => d.phase === 'pending' && !runNow.has(d.captureId) && !dismissedIds.has(d.captureId)
+  )
+}
+
+/** Next idle draft for the background worker (skips run-now queue). */
+function pickNextBackground(): ToTidyDraft | null {
+  const runNow = new Set(runNowQueue)
+  const pending = drafts.filter(
+    (d) => d.phase === 'pending' && !runNow.has(d.captureId) && !dismissedIds.has(d.captureId)
+  )
+  if (pending.length === 0) return null
+
+  const preferImage = (id: string) => getCapture(id)?.kind === 'screenshot'
+  const screenshots = pending.filter((d) => preferImage(d.captureId))
+  const pool = screenshots.length > 0 ? screenshots : pending
+  return pool[0] ?? null
+}
+
+/** Keep draining pending drafts until every candidate has been attempted. */
+function scheduleBackgroundDrain(): void {
+  if (backgroundDrainTimer || backgroundInflight >= BACKGROUND_CONCURRENCY) return
+  if (!hasBackgroundPending()) return
+  backgroundDrainTimer = setTimeout(() => {
+    backgroundDrainTimer = null
+    void pumpBackground()
+  }, BACKGROUND_GAP_MS)
+}
+
+async function processDraft(draft: ToTidyDraft): Promise<void> {
+  const gen = bumpGeneration(draft.captureId)
+  draft.phase = 'loading'
+  draft.suggestion = null
+  draft.updatedAt = new Date().toISOString()
+  broadcast()
+
+  let suggestion: OrganizeSuggestion | null = null
+  try {
+    suggestion = await suggestOrganize(draft.captureId)
+  } catch (err) {
+    console.warn('toTidy suggest failed', err)
+    suggestion = null
+  }
+
+  if (generationOf(draft.captureId) !== gen) return
+
+  const stillQueued = drafts.find((d) => d.captureId === draft.captureId)
+  if (!stillQueued) return
+
+  const live = getCapture(draft.captureId)
+  // Always surface run-now / in-flight results — preview Tidy may re-organize
+  // captures that already have a project + custom name. Only drop if gone/dismissed.
+  if (!live || dismissedIds.has(draft.captureId)) {
+    drafts = drafts.filter((d) => d.captureId !== draft.captureId)
+    save()
+    broadcast()
+    return
+  }
+
+  const cleaned = scrubSuggestion(
+    suggestion ? { ...suggestion, captureId: draft.captureId } : null
+  )
+  if (usable(cleaned)) {
+    stillQueued.phase = 'ready'
+    stillQueued.suggestion = cleaned
+  } else {
+    stillQueued.phase = 'empty'
+    stillQueued.suggestion = null
+  }
+  stillQueued.updatedAt = new Date().toISOString()
+  save()
+  broadcast()
+}
+
+async function pumpRunNow(): Promise<void> {
+  if (!(await aiConfigured())) return
+
+  // User-scheduled Tidy always starts immediately — no concurrency cap.
+  // (Background stays single-flight via BACKGROUND_CONCURRENCY.)
+  while (runNowQueue.length > 0) {
+    const captureId = runNowQueue.shift() as string
+    const draft = drafts.find((d) => d.captureId === captureId)
+    if (!draft || draft.phase === 'loading') continue
+    if (draft.phase === 'ready' && usable(draft.suggestion)) continue
+
+    runNowInflight += 1
+    void processDraft(draft)
+      .catch((err) => console.warn('toTidy run-now failed', err))
+      .finally(() => {
+        runNowInflight = Math.max(0, runNowInflight - 1)
+        void pumpRunNow()
+      })
+  }
+}
+
+async function pumpBackground(): Promise<void> {
+  if (!(await aiConfigured())) return
+  if (backgroundInflight >= BACKGROUND_CONCURRENCY) return
+
+  const draft = pickNextBackground()
+  if (!draft) {
+    broadcast()
+    return
+  }
+
+  backgroundInflight += 1
+  broadcast()
+  try {
+    await processDraft(draft)
+  } catch (err) {
+    console.warn('toTidy background failed', err)
+  } finally {
+    backgroundInflight = Math.max(0, backgroundInflight - 1)
+    broadcast()
+    // Continue immediately (after a short gap) while pending remain.
+    scheduleBackgroundDrain()
+  }
+}
+
+async function tick(): Promise<void> {
+  const synced = syncFromLibrary()
+  if (synced) {
+    save()
+    broadcast()
+  }
+
+  if (!(await aiConfigured())) return
+
+  // Keep draining any user-scheduled work.
+  void pumpRunNow()
+  // Resume / start background drain for anything still pending.
+  void pumpBackground()
+}
+
+export function getToTidySnapshot(): ToTidySnapshot {
+  const candidateCount = drafts.filter((d) => !dismissedIds.has(d.captureId)).length
+  const readyCount = drafts.filter((d) => d.phase === 'ready' && usable(d.suggestion)).length
+  return {
+    drafts: drafts.map((d) => ({ ...d, suggestion: d.suggestion ? { ...d.suggestion } : null })),
+    candidateCount,
+    readyCount,
+    isWorking:
+      backgroundInflight > 0 ||
+      runNowInflight > 0 ||
+      runNowQueue.length > 0 ||
+      backgroundDrainTimer != null
+  }
+}
+
+/**
+ * Schedule captures to tidy immediately. User clicks start right away
+ * (no concurrency cap) and do not wait for the slow background interval.
+ */
+export function runNowToTidy(captureIds: string[]): ToTidySnapshot {
+  syncFromLibrary()
+  let changed = false
+
+  for (const captureId of captureIds) {
+    if (!captureId) continue
+    dismissedIds.delete(captureId)
+    const draft = ensureDraft(captureId)
+    if (!draft) continue
+
+    if (!draft.userRequested) {
+      draft.userRequested = true
+      changed = true
+    }
+
+    if (draft.phase === 'loading') {
+      // Already running — leave it; still counts as scheduled.
+      continue
+    }
+
+    // Explicit retry: clear a prior empty/ready so run-now regenerates.
+    if (draft.phase === 'ready' || draft.phase === 'empty') {
+      draft.phase = 'pending'
+      draft.suggestion = null
+      draft.updatedAt = new Date().toISOString()
+      changed = true
+    }
+
+    if (!runNowQueue.includes(captureId)) {
+      runNowQueue.push(captureId)
+      changed = true
+    }
+  }
+
+  if (changed) {
+    save()
+    broadcast()
+  }
+  void pumpRunNow()
+  return getToTidySnapshot()
+}
+
+/** Cancel user-scheduled / in-flight run-now work for the given ids. */
+export function cancelToTidyRuns(captureIds: string[]): ToTidySnapshot {
+  const want = new Set(captureIds.filter(Boolean))
+  if (want.size === 0) return getToTidySnapshot()
+
+  runNowQueue = runNowQueue.filter((id) => !want.has(id))
+
+  for (const captureId of Array.from(want)) {
+    bumpGeneration(captureId)
+    const draft = drafts.find((d) => d.captureId === captureId)
+    if (draft && draft.phase === 'loading') {
+      draft.phase = 'pending'
+      draft.suggestion = null
+      draft.updatedAt = new Date().toISOString()
+    }
+  }
+
+  save()
+  const snap = getToTidySnapshot()
+  broadcast()
+  return snap
+}
+
+export function dismissToTidy(captureId: string): ToTidySnapshot {
+  dismissedIds.add(captureId)
+  bumpGeneration(captureId)
+  runNowQueue = runNowQueue.filter((id) => id !== captureId)
+  drafts = drafts.filter((d) => d.captureId !== captureId)
+  save()
+  const snap = getToTidySnapshot()
+  broadcast()
+  // Keep filling the queue after a dismiss.
+  void tick()
+  return snap
+}
+
+/** Drop a capture from the queue after accept / tidy / delete (not a dismiss). */
+export function removeFromToTidy(captureId: string): void {
+  if (!captureId) return
+  bumpGeneration(captureId)
+  const runBefore = runNowQueue.length
+  runNowQueue = runNowQueue.filter((id) => id !== captureId)
+  const before = drafts.length
+  drafts = drafts.filter((d) => d.captureId !== captureId)
+  const hadDismiss = dismissedIds.delete(captureId)
+  if (drafts.length !== before || runNowQueue.length !== runBefore || hadDismiss) {
+    save()
+    broadcast()
+  }
+}
+
+/** Remap queue ids when a capture path-hash id changes (rename/move). */
+export function remapToTidyId(fromId: string, toId: string): void {
+  if (fromId === toId) return
+  let changed = false
+  for (const d of drafts) {
+    if (d.captureId === fromId) {
+      d.captureId = toId
+      if (d.suggestion) d.suggestion = { ...d.suggestion, captureId: toId }
+      changed = true
+    }
+  }
+  runNowQueue = runNowQueue.map((id) => (id === fromId ? toId : id))
+  const gen = runGenerations.get(fromId)
+  if (gen !== undefined) {
+    runGenerations.delete(fromId)
+    runGenerations.set(toId, gen)
+  }
+  if (dismissedIds.delete(fromId)) {
+    dismissedIds.add(toId)
+    changed = true
+  }
+  if (changed) {
+    save()
+    broadcast()
+  }
+}
+
+export function startToTidyQueue(): void {
+  load()
+  syncFromLibrary()
+  save()
+
+  if (backgroundDrainTimer) {
+    clearTimeout(backgroundDrainTimer)
+    backgroundDrainTimer = null
+  }
+  if (startupTimer) clearTimeout(startupTimer)
+  startupTimer = setTimeout(() => {
+    void tick()
+  }, STARTUP_DELAY_MS)
+
+  if (timer) clearInterval(timer)
+  timer = setInterval(() => {
+    void tick()
+  }, INTERVAL_MS)
+}
+
+/** Nudge the worker after new captures or settings changes. */
+export function nudgeToTidyQueue(): void {
+  void tick()
+}

@@ -1,12 +1,13 @@
 /**
- * Auto Organize pipeline — mirrors CaptureClassifier.swift order:
- * preferred AI (Gemini vision when connected+selected, else Apple FM)
+ * Tidy pipeline — mirrors CaptureClassifier.swift order:
+ * preferred AI (Gemini / OpenAI-compat vision when connected+selected, else Apple FM)
  * → remaining AI fallback → strong window/OCR signals only (no weak app-name heuristic).
  */
 import type {
   CaptureLocationSnapshot,
   CaptureRecord,
   OrganizeApplyResult,
+  OrganizeProvider,
   OrganizeSuggestion
 } from '../../shared/types'
 import {
@@ -16,9 +17,11 @@ import {
   updateCapture
 } from '../storage/history'
 import { getSettings } from '../storage/settings'
-import { getGeminiApiKey } from '../storage/secrets'
+import { getApiKey } from '../storage/secrets'
 import { helperAppleFMSuggest, helperOcr, getHelperStatus } from '../helper/nativeHelper'
 import { geminiOrganize } from './gemini'
+import { openAICompatOrganize } from './openaiCompat'
+import { scrubOrganizeFields } from './shared'
 import { listProjectFolders, stableId } from '../storage/libraryBrowser'
 import fs from 'fs'
 import path from 'path'
@@ -36,6 +39,12 @@ function emptySuggestion(captureId: string, provider: OrganizeSuggestion['provid
 
 function usable(s: OrganizeSuggestion): boolean {
   return Boolean(s.suggestedName?.trim() || s.suggestedProject?.trim())
+}
+
+function cloudKeyReady(provider: OrganizeProvider): boolean {
+  if (provider === 'gemini') return Boolean(getApiKey('gemini'))
+  if (provider === 'openAICompat') return Boolean(getApiKey('openAICompat'))
+  return false
 }
 
 /** Deterministic fallback when AI unavailable — only strong window/title signals. */
@@ -62,6 +71,7 @@ function strongSignalSuggestion(captureId: string): OrganizeSuggestion | null {
     name = title.replace(/[\\/?:*|"<>]/g, '-').slice(0, 80)
   }
 
+  // Grounding applied in suggestOrganize via finalize when used as fallback.
   if (!name && !project) return null
   return {
     captureId,
@@ -88,10 +98,44 @@ export async function suggestOrganize(captureId: string): Promise<OrganizeSugges
 
   const ocr = capture.kind === 'screenshot' ? await helperOcr(capture.path) : ''
   const sig = capture.windowSignature
-  const preferCloud = settings.organizeProvider === 'gemini' && Boolean(getGeminiApiKey())
+  const preferred = settings.organizeProvider
+  const preferCloud =
+    (preferred === 'gemini' || preferred === 'openAICompat') && cloudKeyReady(preferred)
+
+  const signals = {
+    ocr,
+    windowTitle: sig?.windowTitle,
+    url: sig?.url,
+    appName: sig?.appName,
+    displayName: capture.displayName || path.parse(capture.path).name,
+    existingProjects
+  }
+
+  const finalize = (
+    raw: { name?: string | null; project?: string | null; confidence: number; rationale?: string },
+    provider: OrganizeSuggestion['provider'],
+    requireGroundedProject = false
+  ): OrganizeSuggestion | null => {
+    const scrubbed = scrubOrganizeFields({
+      name: raw.name,
+      project: raw.project,
+      signals,
+      requireGroundedProject
+    })
+    if (!scrubbed) return null
+    const suggestion: OrganizeSuggestion = {
+      captureId,
+      suggestedName: scrubbed.name,
+      suggestedProject: scrubbed.project,
+      confidence: raw.confidence,
+      rationale: raw.rationale,
+      provider
+    }
+    return usable(suggestion) ? suggestion : null
+  }
 
   const fromGemini = async (): Promise<OrganizeSuggestion | null> => {
-    if (!getGeminiApiKey()) return null
+    if (!getApiKey('gemini')) return null
     try {
       const result = await geminiOrganize({
         imagePath,
@@ -100,23 +144,38 @@ export async function suggestOrganize(captureId: string): Promise<OrganizeSugges
         existingProjects
       })
       if (!result) return null
-      const suggestion: OrganizeSuggestion = {
-        captureId,
-        suggestedName: result.name ?? null,
-        suggestedProject: result.project ?? null,
-        confidence: result.confidence,
-        rationale: result.rationale,
-        provider: 'gemini'
-      }
-      return usable(suggestion) ? suggestion : null
+      return finalize(result, 'gemini')
     } catch (err) {
       console.warn('Gemini organize failed', err)
       return null
     }
   }
 
+  const fromOpenAICompat = async (): Promise<OrganizeSuggestion | null> => {
+    if (!getApiKey('openAICompat')) return null
+    try {
+      const result = await openAICompatOrganize({
+        imagePath,
+        ocrText: ocr,
+        windowInfo: sig,
+        existingProjects
+      })
+      if (!result) return null
+      return finalize(result, 'openAICompat')
+    } catch (err) {
+      console.warn('OpenAI-compat organize failed', err)
+      return null
+    }
+  }
+
+  const fromPreferredCloud = async (): Promise<OrganizeSuggestion | null> => {
+    if (preferred === 'openAICompat') return fromOpenAICompat()
+    if (preferred === 'gemini') return fromGemini()
+    return null
+  }
+
   if (preferCloud) {
-    const cloud = await fromGemini()
+    const cloud = await fromPreferredCloud()
     if (cloud) return cloud
   }
 
@@ -132,29 +191,51 @@ export async function suggestOrganize(captureId: string): Promise<OrganizeSugges
     })
     const fm = await helperAppleFMSuggest(prompt)
     if (fm?.name || fm?.project) {
-      const suggestion: OrganizeSuggestion = {
-        captureId,
-        suggestedName: fm.name || null,
-        suggestedProject: fm.project || null,
-        confidence: 0.75,
-        rationale: fm.rationale,
-        provider: 'appleFM'
-      }
-      if (usable(suggestion)) return suggestion
+      // Require grounded projects so SIMnet-style library attractors fall through to vision.
+      const suggestion = finalize(
+        {
+          name: fm.name || null,
+          project: fm.project || null,
+          confidence: 0.75,
+          rationale: fm.rationale
+        },
+        'appleFM',
+        true
+      )
+      if (suggestion) return suggestion
     }
   }
 
-  // Gemini as fallback when Apple FM path failed / unavailable but key exists
-  if (!preferCloud && getGeminiApiKey()) {
-    const cloud = await fromGemini()
-    if (cloud) return cloud
+  // Cloud fallbacks when preferred path failed / unavailable but a key exists
+  if (!preferCloud || preferred !== 'gemini') {
+    const gemini = await fromGemini()
+    if (gemini) return gemini
+  }
+  if (!preferCloud || preferred !== 'openAICompat') {
+    const open = await fromOpenAICompat()
+    if (open) return open
   }
 
   const signal = strongSignalSuggestion(captureId)
-  if (signal) return signal
+  if (signal) {
+    const scrubbed = finalize(
+      {
+        name: signal.suggestedName,
+        project: signal.suggestedProject,
+        confidence: signal.confidence,
+        rationale: signal.rationale
+      },
+      'heuristic',
+      true
+    )
+    if (scrubbed) return scrubbed
+  }
 
   // Swift returns nil when unclear — surface empty so UI shows “No suggestions”
-  return emptySuggestion(captureId, settings.organizeProvider === 'appleFM' ? 'appleFM' : 'heuristic')
+  return emptySuggestion(
+    captureId,
+    settings.organizeProvider === 'appleFM' ? 'appleFM' : 'heuristic'
+  )
 }
 
 function pathExists(p: string): boolean {
@@ -191,13 +272,16 @@ export function applyOrganize(suggestion: OrganizeSuggestion): OrganizeApplyResu
   if (!latest) return null
   const name = suggestion.suggestedName?.trim()
   if (name) {
-    const renamed = renameCaptureFile(suggestion.captureId, name)
+    // Prefer the live record id (path hash) — suggestion.captureId can lag after remaps.
+    const renamed = renameCaptureFile(latest.id, name)
     if (!renamed) return null
     latest = renamed
   }
   if (suggestion.suggestedProject !== undefined && suggestion.suggestedProject !== null) {
     const project = suggestion.suggestedProject.trim()
-    latest = moveCaptureToProject(latest.id, project || undefined) ?? latest
+    const moved = moveCaptureToProject(latest.id, project || undefined)
+    if (!moved) return null
+    latest = moved
   }
   return toApplyResult(latest)
 }

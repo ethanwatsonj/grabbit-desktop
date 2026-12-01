@@ -1,5 +1,7 @@
 import { app, BrowserWindow } from 'electron'
+import { setupAppMenu } from './appMenu'
 import { registerIpc } from './ipc'
+import { startToTidyQueue } from './organize/toTidyQueue'
 import { createTray, refreshTrayMenu } from './tray'
 import { ensureOnboarding, registerShortcuts } from './shortcuts'
 import { getSettings } from './storage/settings'
@@ -15,10 +17,12 @@ app.whenReady().then(() => {
     app.dock?.hide()
   }
 
+  setupAppMenu()
   registerIpc()
   createTray()
   registerShortcuts()
   refreshTrayMenu()
+  startToTidyQueue()
 
   const settings = getSettings()
   if (!settings.onboardingComplete) {

@@ -4,9 +4,9 @@
  */
 
 export const Radius = {
-  sm: 4,
-  md: 8,
-  lg: 12
+  sm: 0,
+  md: 0,
+  lg: 0
 } as const
 
 export const Spacing = {
@@ -47,17 +47,18 @@ export const Palette: Record<PaletteName, Record<ColorTint, string>> = {
     900: '#2A2A2A',
     1000: '#171717'
   },
+  /** Grabbit blue — solid 600 is brand primary `#9BCAF6`; 700 is AA for on-primary text. */
   blue: {
-    100: '#EEF3FF',
-    200: '#D9E4FF',
-    300: '#B8CCFF',
-    400: '#8FABFF',
-    500: '#6E95FF',
-    600: '#5080FF',
-    700: '#3B66E0',
-    800: '#2C4FB5',
-    900: '#1E3785',
-    1000: '#122152'
+    100: '#ECF7FE',
+    200: '#DCEEFC',
+    300: '#C7E3FA',
+    400: '#B2D8F8',
+    500: '#A6D1F7',
+    600: '#9BCAF6',
+    700: '#0870B5',
+    800: '#00558A',
+    900: '#003C61',
+    1000: '#00243D'
   },
   tomato: {
     100: '#FFF1F0',
@@ -178,13 +179,13 @@ export const RecordingGradients = {
 export type RecordingBackgroundStyle = 'none' | 'warm' | 'cool' | 'midnight' | 'custom'
 
 export const Typography = {
-  caption: { size: 13, weight: 400, label: 'Geist Regular' },
-  label: { size: 14, weight: 500, label: 'Geist Medium' },
-  body: { size: 14, weight: 500, label: 'Geist Medium' },
-  bodyEmphasized: { size: 14, weight: 600, label: 'Geist Semibold' },
-  title: { size: 14, weight: 600, label: 'Geist Semibold' },
-  windowTitle: { size: 12, weight: 600, label: 'Geist Semibold' },
-  panelTitle: { size: 18, weight: 600, label: 'Geist Semibold' }
+  caption: { size: 13, weight: 400, label: 'Switzer Regular' },
+  label: { size: 14, weight: 500, label: 'Switzer Medium' },
+  body: { size: 14, weight: 500, label: 'Switzer Medium' },
+  bodyEmphasized: { size: 14, weight: 600, label: 'Switzer Semibold' },
+  title: { size: 14, weight: 600, label: 'Switzer Semibold' },
+  windowTitle: { size: 12, weight: 600, label: 'Switzer Semibold' },
+  panelTitle: { size: 18, weight: 600, label: 'Switzer Semibold' }
 } as const
 
 export type TypeStyle = keyof typeof Typography
@@ -209,7 +210,11 @@ export const SEMANTIC_SWATCHES = [
   { name: 'Text Secondary', varName: '--text-secondary' },
   { name: 'Text Tertiary', varName: '--text-tertiary' },
   { name: 'Soft Control', varName: '--soft-fill' },
-  { name: 'Soft Hover', varName: '--soft-fill-hovered' }
+  { name: 'Soft Hover', varName: '--soft-fill-hovered' },
+  { name: 'Status OK', varName: '--status-ok-bg' },
+  { name: 'Status Off', varName: '--status-off-bg' },
+  { name: 'Status Warn', varName: '--status-warn-bg' },
+  { name: 'Status Info', varName: '--status-info-bg' }
 ] as const
 
 export const SCREENSHOT_TOOLS = [

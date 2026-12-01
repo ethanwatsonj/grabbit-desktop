@@ -5,20 +5,31 @@ import type {
   AppSettings,
   CaptureLocationSnapshot,
   CaptureRecord,
-  OrganizeSuggestion
+  OrganizeProvider,
+  OrganizeSuggestion,
+  RestoreCaptureRequest
 } from '../shared/types'
-import { getSettings, setSettings, setOrganizeProvider } from './storage/settings'
+import {
+  getSettings,
+  setSettings,
+  setOrganizeProvider,
+  ORGANIZING_STYLE_KEYS
+} from './storage/settings'
+import { describeOrganizingStyle } from './organize/organizingStyle'
 import {
   deleteCapture,
+  deleteProject,
   getCapture,
   listCaptures,
   moveCaptureToProject,
   renameCaptureFile,
+  renameProject,
+  restoreCapture,
   updateCapture
 } from './storage/history'
 import { browseLibraryFolder, listProjectFolders, stableId } from './storage/libraryBrowser'
 import type { LibraryPrimaryView } from '../shared/types'
-import { getGeminiApiKey, setGeminiApiKey } from './storage/secrets'
+import { getApiKey, setApiKey } from './storage/secrets'
 import { takeScreenshot, listWindowsForPicker } from './capture/captureService'
 import {
   beginRecording,
@@ -33,6 +44,15 @@ import {
   openScreenRecordingPrefs
 } from './helper/nativeHelper'
 import { applyOrganize, revertOrganize, suggestOrganize } from './organize/organizeService'
+import {
+  cancelToTidyRuns,
+  dismissToTidy,
+  getToTidySnapshot,
+  nudgeToTidyQueue,
+  remapToTidyId,
+  removeFromToTidy,
+  runNowToTidy
+} from './organize/toTidyQueue'
 import {
   closeWindowByKey,
   getRoutePayload,
@@ -54,7 +74,11 @@ import { reregisterShortcuts } from './shortcuts'
 export function registerIpc(): void {
   ipcMain.handle(IPC.settingsGet, () => getSettings())
   ipcMain.handle(IPC.settingsSet, (_e, partial: Partial<AppSettings>) => {
-    const next = setSettings(partial)
+    const sanitized = { ...partial }
+    for (const key of ORGANIZING_STYLE_KEYS) {
+      delete sanitized[key]
+    }
+    const next = setSettings(sanitized)
     if (partial.shortcuts !== undefined) {
       reregisterShortcuts()
     }
@@ -74,11 +98,32 @@ export function registerIpc(): void {
     browseLibraryFolder(relativePath || '', view || 'all')
   )
   ipcMain.handle(IPC.libraryListProjects, () => listProjectFolders())
+  ipcMain.handle(IPC.libraryRenameProject, (_e, from: string, to: string) => {
+    const result = renameProject(from, to)
+    if (result.ok) {
+      for (const { fromId, toId } of result.remaps) remapToTidyId(fromId, toId)
+      nudgeToTidyQueue()
+      refreshTrayMenu()
+    }
+    return result
+  })
+  ipcMain.handle(IPC.libraryDeleteProject, async (_e, name: string) => {
+    const result = await deleteProject(name)
+    if (result.ok) {
+      for (const id of result.removedIds) removeFromToTidy(id)
+      nudgeToTidyQueue()
+      refreshTrayMenu()
+    }
+    return result
+  })
   ipcMain.handle(IPC.historyRename, (_e, id: string, newBaseName: string) => {
     const record = renameCaptureFile(id, newBaseName)
     if (!record) return null
+    const nextId = stableId(record.path)
+    if (nextId !== id) remapToTidyId(id, nextId)
+    nudgeToTidyQueue()
     refreshTrayMenu()
-    return { ...record, id: stableId(record.path) }
+    return { ...record, id: nextId }
   })
   ipcMain.handle(IPC.historyGet, (_e, id: string) => {
     return getCapture(id) || listCaptures().find((c) => c.id === id)
@@ -88,17 +133,34 @@ export function registerIpc(): void {
       patch.projectTag !== undefined
         ? moveCaptureToProject(id, patch.projectTag || undefined)
         : updateCapture(id, patch)
-    // File ids are path hashes — hand back the id the library list will use next.
-    return record ? { ...record, id: stableId(record.path) } : record
+    if (record) {
+      const nextId = stableId(record.path)
+      if (nextId !== id) remapToTidyId(id, nextId)
+      // Manual project/name edits may clear needsTidying — resync on next tick.
+      nudgeToTidyQueue()
+      return { ...record, id: nextId }
+    }
+    return record
   })
   ipcMain.handle(IPC.historyDelete, async (_e, id: string) => {
-    const ok = await deleteCapture(id)
+    const result = await deleteCapture(id)
+    removeFromToTidy(id)
     refreshTrayMenu()
-    return ok
+    return result
+  })
+  ipcMain.handle(IPC.historyRestore, async (_e, req: RestoreCaptureRequest) => {
+    const record = await restoreCapture(req)
+    // Restored captures may need tidying again — rejoin the background queue.
+    nudgeToTidyQueue()
+    refreshTrayMenu()
+    return record ? { ...record, id: stableId(record.path) } : null
   })
   ipcMain.handle(IPC.historyReveal, (_e, id: string) => {
     const item = getCapture(id)
     if (item) revealInFinder(item.path)
+  })
+  ipcMain.handle(IPC.historyRevealPath, (_e, filePath: string) => {
+    if (typeof filePath === 'string' && filePath) revealInFinder(filePath)
   })
 
   ipcMain.handle(IPC.captureFullscreen, async () => takeScreenshot('fullscreen'))
@@ -192,28 +254,49 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.aiStatus, async () => {
     const helper = await getHelperStatus()
     return {
-      geminiConnected: Boolean(getGeminiApiKey()),
+      geminiConnected: Boolean(getApiKey('gemini')),
+      openAICompatConnected: Boolean(getApiKey('openAICompat')),
       appleFMAvailable: helper.appleFMAvailable,
       provider: getSettings().organizeProvider,
       helper
     }
   })
   ipcMain.handle(IPC.aiConnectGemini, (_e, apiKey: string) => {
-    setGeminiApiKey(apiKey)
-    return { geminiConnected: Boolean(getGeminiApiKey()) }
+    setApiKey('gemini', apiKey)
+    return { geminiConnected: Boolean(getApiKey('gemini')) }
   })
   ipcMain.handle(IPC.aiDisconnectGemini, () => {
-    setGeminiApiKey(null)
+    setApiKey('gemini', null)
     return { geminiConnected: false }
   })
-  ipcMain.handle(IPC.aiSetProvider, (_e, provider: 'appleFM' | 'gemini') => {
+  ipcMain.handle(IPC.aiConnectOpenAICompat, (_e, apiKey: string) => {
+    setApiKey('openAICompat', apiKey)
+    return { openAICompatConnected: Boolean(getApiKey('openAICompat')) }
+  })
+  ipcMain.handle(IPC.aiDisconnectOpenAICompat, () => {
+    setApiKey('openAICompat', null)
+    return { openAICompatConnected: false }
+  })
+  ipcMain.handle(IPC.aiSetProvider, (_e, provider: OrganizeProvider) => {
     setOrganizeProvider(provider)
     return getSettings()
   })
 
   ipcMain.handle(IPC.organizeSuggest, async (_e, captureId: string) => suggestOrganize(captureId))
   ipcMain.handle(IPC.organizeApply, (_e, suggestion: OrganizeSuggestion) => {
+    const fromId = suggestion.captureId
     const result = applyOrganize(suggestion)
+    if (result) {
+      // Drop the queue entry under both pre- and post-rename ids — path-hash
+      // ids change on rename/move, and a missed remove leaves a ready draft
+      // that hydrate will slap back onto the preview.
+      removeFromToTidy(fromId)
+      if (result.captureId !== fromId) {
+        remapToTidyId(fromId, result.captureId)
+        removeFromToTidy(result.captureId)
+      }
+      nudgeToTidyQueue()
+    }
     refreshTrayMenu()
     return result
   })
@@ -222,9 +305,24 @@ export function registerIpc(): void {
     IPC.organizeRevert,
     (_e, snapshot: CaptureLocationSnapshot & { captureId: string }) => {
       const result = revertOrganize(snapshot)
+      if (result) nudgeToTidyQueue()
       refreshTrayMenu()
       return result
     }
+  )
+  ipcMain.handle(IPC.organizeDescribeStyle, () => describeOrganizingStyle())
+
+  ipcMain.handle(IPC.toTidyGet, () => getToTidySnapshot())
+  ipcMain.handle(IPC.toTidyDismiss, (_e, captureId: string) => dismissToTidy(captureId))
+  ipcMain.handle(IPC.toTidyNudge, () => {
+    nudgeToTidyQueue()
+    return getToTidySnapshot()
+  })
+  ipcMain.handle(IPC.toTidyRunNow, (_e, captureIds: string[]) =>
+    runNowToTidy(Array.isArray(captureIds) ? captureIds : [])
+  )
+  ipcMain.handle(IPC.toTidyCancel, (_e, captureIds: string[]) =>
+    cancelToTidyRuns(Array.isArray(captureIds) ? captureIds : [])
   )
 
   ipcMain.handle(IPC.toastOpenAnnotate, (_e, captureId: string) => {

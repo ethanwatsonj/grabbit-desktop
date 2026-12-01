@@ -2,26 +2,19 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "Dev grabbit-desktop",
+      "label": "fix-electron-name",
       "type": "shell",
-      "command": "npm run dev",
-      "group": {
-        "kind": "build",
-        "isDefault": true
+      "command": "node scripts/fix-electron-name.js",
+      "options": {
+        "cwd": "${workspaceFolder}"
       },
-      "problemMatcher": []
-    },
-    {
-      "label": "Build helper",
-      "type": "shell",
-      "command": "make helper",
-      "problemMatcher": []
-    },
-    {
-      "label": "Dist DMG",
-      "type": "shell",
-      "command": "make dist",
-      "problemMatcher": []
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "silent",
+        "panel": "shared",
+        "showReuseMessage": false,
+        "clear": false
+      }
     }
   ]
 }

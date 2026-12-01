@@ -79,7 +79,7 @@ export function RabbitHopLoader({
   return (
     <img
       src={src}
-      alt={isAnimating ? 'Auto-organizing' : 'Auto Organize'}
+      alt={isAnimating ? 'Tidying' : 'Tidy'}
       width={w}
       height={h}
       style={{

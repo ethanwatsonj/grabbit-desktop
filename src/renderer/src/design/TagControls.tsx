@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronDownGlyph, FolderGlyph, NoneGlyph, PlusGlyph } from './Glyphs'
+import { createPortal } from 'react-dom'
+import { ChevronDownIcon, CircleBackslashIcon, FolderIcon, PlusIcon } from './Icons'
 import { ShimmerText } from './Shimmer'
 import { SlideUpReplace } from './SlideUpReplace'
 import { SoftDropdownDivider, SoftDropdownPanel, SoftDropdownRow } from './SoftDropdown'
@@ -42,6 +43,7 @@ export function TagKindDropdown({
   const [menuOpen, setMenuOpen] = useState(false)
   const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
   const chevronRef = useRef<HTMLButtonElement>(null)
   const skipCommitRef = useRef(false)
 
@@ -58,27 +60,37 @@ export function TagKindDropdown({
 
   useLayoutEffect(() => {
     if (!menuOpen) return
-    const rect = rootRef.current?.getBoundingClientRect()
-    if (rect) setMenuPos({ top: rect.bottom + 4, left: rect.left })
+    const place = () => {
+      const rect = rootRef.current?.getBoundingClientRect()
+      if (rect) setMenuPos({ top: rect.bottom + 4, left: rect.left })
+    }
+    place()
+    // Capture scroll so overflow containers (e.g. To Tidy list) keep the menu anchored.
+    window.addEventListener('scroll', place, true)
+    window.addEventListener('resize', place)
+    return () => {
+      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('resize', place)
+    }
   }, [menuOpen])
 
   useEffect(() => {
     if (!menuOpen) return
     const close = () => setMenuOpen(false)
     const onDoc = (e: MouseEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) close()
+      const t = e.target as Node
+      if (rootRef.current?.contains(t) || menuRef.current?.contains(t)) return
+      close()
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') close()
     }
     document.addEventListener('mousedown', onDoc)
     document.addEventListener('keydown', onKey)
-    window.addEventListener('resize', close)
     window.addEventListener('blur', close)
     return () => {
       document.removeEventListener('mousedown', onDoc)
       document.removeEventListener('keydown', onKey)
-      window.removeEventListener('resize', close)
       window.removeEventListener('blur', close)
     }
   }, [menuOpen])
@@ -132,11 +144,11 @@ export function TagKindDropdown({
       ]
         .filter(Boolean)
         .join(' ')}
-      title={isLoading ? 'Auto-organizing…' : undefined}
+      title={isLoading ? 'Tidying…' : undefined}
     >
       <div className="tag-dd__field">
         <span className="tag-dd__icon">
-          <FolderGlyph size={11} filled />
+          <FolderIcon />
         </span>
         {isLoading ? (
           <ShimmerText active className={`tag-dd__text ${textTone}`} style={fieldWidth}>
@@ -186,7 +198,7 @@ export function TagKindDropdown({
       <span className="tag-dd__divider" />
       {blocksEditing ? (
         <span className="tag-dd__chevron" aria-hidden>
-          <ChevronDownGlyph />
+          <ChevronDownIcon />
         </span>
       ) : (
         <button
@@ -197,43 +209,50 @@ export function TagKindDropdown({
           title="Choose project folder"
           onClick={() => setMenuOpen((v) => !v)}
         >
-          <ChevronDownGlyph />
+          <ChevronDownIcon />
         </button>
       )}
-      {menuOpen && menuPos ? (
-        <SoftDropdownPanel style={{ position: 'fixed', top: menuPos.top, left: menuPos.left, zIndex: 80 }}>
-          {options.map((name) => (
-            <SoftDropdownRow
-              key={name}
-              title={name}
-              icon={<FolderGlyph size={12} />}
-              isSelected={name.toLowerCase() === selected.toLowerCase()}
-              onSelect={() => applySelection(name)}
-              onRequestClose={() => setMenuOpen(false)}
-            />
-          ))}
-          {options.length > 0 ? <SoftDropdownDivider /> : null}
-          {onRemove && !emptySelection ? (
-            <SoftDropdownRow
-              title="None"
-              icon={<NoneGlyph />}
-              onSelect={() => onRemove()}
-              onRequestClose={() => setMenuOpen(false)}
-            />
-          ) : null}
-          <SoftDropdownRow
-            title="Custom…"
-            icon={<PlusGlyph />}
-            onSelect={() => onCreateNew()}
-            onRequestClose={() => setMenuOpen(false)}
-          />
-        </SoftDropdownPanel>
-      ) : null}
+      {menuOpen && menuPos
+        ? createPortal(
+            <SoftDropdownPanel
+              // Portal escapes transform/filter ancestors that break position:fixed.
+              ref={menuRef}
+              style={{ position: 'fixed', top: menuPos.top, left: menuPos.left, zIndex: 80 }}
+            >
+              {options.map((name) => (
+                <SoftDropdownRow
+                  key={name}
+                  title={name}
+                  icon={<FolderIcon />}
+                  isSelected={name.toLowerCase() === selected.toLowerCase()}
+                  onSelect={() => applySelection(name)}
+                  onRequestClose={() => setMenuOpen(false)}
+                />
+              ))}
+              {options.length > 0 ? <SoftDropdownDivider /> : null}
+              {onRemove && !emptySelection ? (
+                <SoftDropdownRow
+                  title="None"
+                  icon={<CircleBackslashIcon />}
+                  onSelect={() => onRemove()}
+                  onRequestClose={() => setMenuOpen(false)}
+                />
+              ) : null}
+              <SoftDropdownRow
+                title="Custom…"
+                icon={<PlusIcon />}
+                onSelect={() => onCreateNew()}
+                onRequestClose={() => setMenuOpen(false)}
+              />
+            </SoftDropdownPanel>,
+            document.body
+          )
+        : null}
     </div>
   )
 }
 
-/** Auto Organize rename suggestion: neutral soft-control name field. */
+/** Tidy rename suggestion: neutral soft-control name field. */
 export function SuggestedNameField({
   name,
   onCommit,

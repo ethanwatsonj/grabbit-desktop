@@ -24,6 +24,17 @@ export function App() {
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
 
+  useEffect(() => {
+    return window.grabbit.onRouteNavigate((next) => {
+      const hash = `#/${next}`
+      if (window.location.hash === hash) {
+        setRoute(next)
+        return
+      }
+      window.location.hash = hash
+    })
+  }, [])
+
   switch (route) {
     case 'settings':
       return <SettingsPage />

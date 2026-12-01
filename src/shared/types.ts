@@ -19,7 +19,16 @@ export interface LibraryBrowseResult {
 
 export type CaptureMode = 'fullscreen' | 'region' | 'window'
 
-export type OrganizeProvider = 'appleFM' | 'gemini'
+export type OrganizeProvider = 'appleFM' | 'gemini' | 'openAICompat'
+
+/** Providers that can write the organize-style Settings summary. */
+export type OrganizingStyleProvider = 'appleFM' | 'gemini'
+
+/** Defaults for OpenAI-compatible BYOK (OpenRouter / Groq / Ollama / …). */
+export const OPENAI_COMPAT_DEFAULTS = {
+  baseUrl: 'https://openrouter.ai/api/v1',
+  model: 'qwen/qwen2.5-vl-72b-instruct'
+} as const
 
 export interface WindowSignature {
   bundleID?: string
@@ -47,13 +56,16 @@ export interface HistoryManifest {
 
 export type LibraryGroupBy = 'none' | 'project'
 export type LibraryMediaKind = 'image' | 'video'
-export type MultiSelectLayout = 'cards' | 'list'
 
 export interface AppSettings {
   destinationFolder: string | null
   onboardingComplete: boolean
   libraryIntroSeen: boolean
   organizeProvider: OrganizeProvider
+  /** OpenAI-compatible base URL (OpenRouter, Groq, Ollama, LM Studio, …). */
+  openAICompatBaseUrl: string
+  /** Vision-capable model id for the OpenAI-compatible endpoint. */
+  openAICompatModel: string
   libraryWidth: number
   libraryHeight: number
   recordingBackground: 'none' | 'warm' | 'cool' | 'midnight' | 'custom'
@@ -61,13 +73,16 @@ export interface AppSettings {
   libraryGroupBy: LibraryGroupBy
   /** Empty = show all media kinds (image + video). */
   libraryMediaFilter: LibraryMediaKind[]
-  libraryMultiSelectLayout: MultiSelectLayout
   librarySidebarWidth: number
   /**
    * Global hotkeys. `null` disables that action.
    * Defaults mirror macOS screenshot chords (⌘⇧3/4/5); remapping frees the system shortcut.
    */
   shortcuts: ShortcutMap
+  /** AI-written summary of how this library is organized; Settings shows read-only. */
+  organizingStyle: string | null
+  organizingStyleUpdatedAt: string | null
+  organizingStyleProvider: OrganizingStyleProvider | null
 }
 
 export interface OrganizeSuggestion {
@@ -77,6 +92,29 @@ export interface OrganizeSuggestion {
   confidence: number
   rationale?: string
   provider: OrganizeProvider | 'heuristic'
+}
+
+/** Pre-queued To Tidy draft (mirrors iOS DailyQueueDraft phases). */
+export type ToTidyPhase = 'pending' | 'loading' | 'ready' | 'empty'
+
+export interface ToTidyDraft {
+  captureId: string
+  phase: ToTidyPhase
+  suggestion: OrganizeSuggestion | null
+  updatedAt: string
+  /**
+   * Set when the user explicitly clicked Tidy / Run now. Kept even after the
+   * capture is organized so preview re-tidy can surface a ready suggestion.
+   * Background queue drafts omit this and are dropped once organized.
+   */
+  userRequested?: boolean
+}
+
+export interface ToTidySnapshot {
+  drafts: ToTidyDraft[]
+  candidateCount: number
+  readyCount: number
+  isWorking: boolean
 }
 
 /** Result of applying / reverting an organize action. File ids are path hashes, so `captureId` is the id after the move/rename. */
@@ -91,6 +129,24 @@ export interface CaptureLocationSnapshot {
   name: string
   directoryPath: string
   projectTag?: string
+}
+
+/** Result of moving a capture to Finder Trash (for undo / reveal). */
+export type DeleteCaptureResult =
+  | { ok: false }
+  | {
+      ok: true
+      record: CaptureRecord
+      /** Path inside Trash when known — required for undo / reveal. */
+      trashPath?: string
+      thumbnailTrashPath?: string
+    }
+
+export interface RestoreCaptureRequest {
+  record: CaptureRecord
+  /** Path inside Trash when known; main can re-resolve by basename if empty/stale. */
+  trashPath?: string
+  thumbnailTrashPath?: string
 }
 
 export interface CaptureResult {

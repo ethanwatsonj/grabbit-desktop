@@ -1,13 +1,13 @@
 {
   "name": "grabbit-desktop",
   "version": "0.1.0",
-  "description": "Native-feel macOS capture tool — screenshots, recording, annotations, Capture Library, Auto Organize (Electron)",
+  "description": "Native-feel macOS capture tool — screenshots, recording, annotations, Capture Library, Tidy (Electron)",
   "main": "./out/main/index.js",
   "author": "Ethan Watson",
   "license": "UNLICENSED",
   "homepage": "https://github.com/ethanwatsonj/grabbit-desktop",
   "scripts": {
-    "dev": "electron-vite dev",
+    "dev": "node scripts/fix-electron-name.js && electron-vite dev",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "dist": "npm run build && electron-builder --mac",
@@ -17,6 +17,7 @@
     "postinstall": "electron-builder install-app-deps && node scripts/fix-electron-name.js"
   },
   "dependencies": {
+    "@radix-ui/react-icons": "^1.3.2",
     "electron-store": "^8.2.0",
     "uuid": "^11.1.0"
   },
@@ -69,7 +70,7 @@
         "CFBundleDisplayName": "Grabbit",
         "LSUIElement": true,
         "NSMicrophoneUsageDescription": "Grabbit records your microphone when you enable the mic toggle during screen recordings.",
-        "NSScreenCaptureUsageDescription": "Grabbit needs screen access to capture screenshots and recordings. Captures stay on your Mac unless you connect AI in Settings and run Auto Organize."
+        "NSScreenCaptureUsageDescription": "Grabbit needs screen access to capture screenshots and recordings. Captures stay on your Mac unless you connect AI in Settings and run Tidy."
       }
     },
     "dmg": {

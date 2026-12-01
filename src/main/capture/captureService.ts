@@ -3,6 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import type { CaptureMode, CaptureResult, WindowSignature } from '../../shared/types'
+import { nudgeToTidyQueue } from '../organize/toTidyQueue'
 import { addCaptureFile } from '../storage/history'
 import { helperCaptureWindowSignature, helperScreenshot } from '../helper/nativeHelper'
 import { showToast } from '../windows/windowManager'
@@ -116,6 +117,8 @@ export async function takeScreenshot(
   } catch {
     /* ignore */
   }
+
+  nudgeToTidyQueue()
 
   const result: CaptureResult = { record, openAnnotate: true }
   showToast({

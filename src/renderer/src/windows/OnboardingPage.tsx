@@ -26,7 +26,7 @@ export function OnboardingPage() {
       <div className="titlebar-drag" style={{ height: 16 }} />
       <h1>Welcome to Grabbit</h1>
       <p className="muted" style={{ margin: 0, fontSize: 14, fontWeight: 500 }}>
-        A few permissions so capture, hotkeys, and Auto Organize work.
+        A few permissions so capture, hotkeys, and Tidy work.
       </p>
 
       {step === 'screen' && (
@@ -53,7 +53,8 @@ export function OnboardingPage() {
           <h2 className="section-label">2. Accessibility</h2>
           <hr className="divider" />
           <p className="muted" style={{ margin: 0 }}>
-            Needed for global keyboard shortcuts from any app.
+            Enable <strong>Grabbit</strong> in System Settings → Accessibility for global
+            keyboard shortcuts from any app (not node or Electron).
           </p>
           <p style={{ margin: 0, fontWeight: 500 }}>{axOk ? 'Granted' : 'Not granted yet'}</p>
           <div style={{ display: 'flex', gap: 8 }}>
