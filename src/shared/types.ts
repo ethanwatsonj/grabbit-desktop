@@ -85,10 +85,18 @@ export interface AppSettings {
   organizingStyleProvider: OrganizingStyleProvider | null
 }
 
+/** Alternate project destination from Tidy vision, with a short why. */
+export interface ProjectRecommendation {
+  project: string
+  reason: string
+}
+
 export interface OrganizeSuggestion {
   captureId: string
   suggestedName?: string | null
   suggestedProject?: string | null
+  /** AI alternate project fits (variable count; primary usually first). */
+  projectRecommendations?: ProjectRecommendation[]
   confidence: number
   rationale?: string
   provider: OrganizeProvider | 'heuristic'

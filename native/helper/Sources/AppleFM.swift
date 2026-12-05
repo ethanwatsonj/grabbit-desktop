@@ -57,10 +57,10 @@ struct FMStyleDescription {
 @Generable
 struct FMOrganizeSuggestion {
     @Guide(description: """
-        3–7 word filename describing what the capture shows (product/context \
-        + panel, or for fine art a scene description). Empty only when truly \
+        3–7 word filename describing what the capture shows (visible brand/screen, \
+        or for fine art a scene description). Empty only when truly \
         unusable. Never output filename/name/title alone, catalog IDs, or \
-        prompt-echo phrases like Auto Organize Capture.
+        prompt-echo phrases like Auto Organize, Product Workspace, or Capture Signals.
         """)
     var name: String
 
@@ -197,9 +197,14 @@ private func isPlaceholder(_ raw: String) -> Bool {
         "project", "suggestedproject", "suggested project", "folder", "product",
         "none", "null", "nil", "n/a", "na", "unknown", "untitled", "empty",
         "string", "undefined", "screenshot", "screen recording", "grabbit",
-        "auto organize", "auto organize capture", "capture signals", "tidy"
+        "auto organize", "auto organize capture", "capture signals", "product workspace",
+        "tidy"
     ]
-    if placeholders.contains(raw.lowercased()) { return true }
+    let lowered = raw.lowercased()
+    if placeholders.contains(lowered) { return true }
+    // Substring prompt-echo (e.g. "Auto Organize - Product Workspace").
+    let echoes = ["auto organize", "product workspace", "capture signals", "suggested name", "suggested project"]
+    if echoes.contains(where: { lowered.contains($0) }) { return true }
     return isCatalogId(raw)
 }
 

@@ -14,6 +14,8 @@ import {
 export type GeminiOrganizeResult = VisionOrganizeResult
 
 const MODEL_CANDIDATES = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']
+/** Keep the To Tidy background drain moving when a model stalls. */
+const FETCH_TIMEOUT_MS = 45_000
 
 async function jpegBase64FromPath(filePath: string): Promise<string | null> {
   try {
@@ -39,6 +41,7 @@ async function requestModel(
       'Content-Type': 'application/json',
       'x-goog-api-key': apiKey
     },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     body: JSON.stringify({
       contents: [
         {
@@ -57,20 +60,39 @@ async function requestModel(
             suggestedName: {
               type: 'STRING',
               description:
-                '3–7 word filename from visible image content (art: scene description; not IDE chrome or catalog IDs)'
+                '3–7 word filename from visible image content (art: scene description; not IDE chrome, catalog IDs, or prompt-echo phrases like Auto Organize / Product Workspace)'
             },
             suggestedProject: {
               type: 'STRING',
               description:
-                'In-image product/brand when clear; "Artwork" for paintings/drawings/sculptures; "People" for real faces; else "" — never unrelated existing folders or accession IDs'
+                'Short folder name only (1–4 words, ~40 chars) invented from visible image content (product/brand/site title), or "Artwork"/"People" when those apply — never "New Project", sentences, or thinking aloud'
             },
             confidence: {
               type: 'NUMBER',
               description: 'Confidence from 0 to 1'
+            },
+            projectRecommendations: {
+              type: 'ARRAY',
+              description:
+                '2–3 {project, reason} items: primary first, another genuine alternate when available, and a new project name option',
+              items: {
+                type: 'OBJECT',
+                properties: {
+                  project: {
+                    type: 'STRING',
+                    description:
+                      'Short folder name only (1–4 words). No sentences, commas, or reasoning — put that in reason'
+                  },
+                  reason: {
+                    type: 'STRING',
+                    description: 'One short sentence explaining why this folder fits'
+                  }
+                },
+                required: ['project', 'reason']
+              }
             }
           },
-          // suggestedProject optional so fine-art / unclear captures are not forced into a random existing folder
-          required: ['suggestedName', 'confidence']
+          required: ['suggestedName', 'suggestedProject', 'confidence']
         }
       }
     })
@@ -79,6 +101,10 @@ async function requestModel(
   if (!res.ok) {
     const text = await res.text()
     console.warn(`Gemini ${modelID} HTTP ${res.status}: ${text.slice(0, 200)}`)
+    // High demand / rate limit — don't burn the rest of the candidate list.
+    if (res.status === 429 || res.status === 503) {
+      throw new Error(`Gemini ${modelID} HTTP ${res.status}`)
+    }
     return null
   }
 
@@ -118,6 +144,9 @@ export async function geminiOrganize(opts: {
       if (suggestion) return suggestion
     } catch (err) {
       console.warn(`Gemini ${modelID} failed`, err)
+      const msg = err instanceof Error ? err.message : String(err)
+      // Capacity / rate-limit — stop burning sibling models on the same outage.
+      if (/\bHTTP 429\b|\bHTTP 503\b/.test(msg)) return null
     }
   }
   return null

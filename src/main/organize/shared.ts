@@ -1,14 +1,20 @@
 /**
  * Shared Tidy prompt + suggestion parsing for BYOK vision providers.
  */
-import type { WindowSignature } from '../../shared/types'
+import type { ProjectRecommendation, WindowSignature } from '../../shared/types'
 
 export interface VisionOrganizeResult {
   name?: string | null
   project?: string | null
   confidence: number
   rationale?: string
+  projectRecommendations?: ProjectRecommendation[]
 }
+
+const MAX_PROJECT_RECOMMENDATIONS = 5
+/** Folder-style project labels — never sentences or model chatter. */
+const MAX_PROJECT_NAME_CHARS = 40
+const MAX_PROJECT_NAME_WORDS = 4
 
 const PLACEHOLDER_VALUES = new Set([
   'filename',
@@ -76,7 +82,20 @@ const PLACEHOLDER_VALUES = new Set([
   'auto organize',
   'auto organize capture',
   'capture signals',
-  'tidy'
+  'product workspace',
+  'tidy',
+  // Generic create-folder placeholders — never show these as the suggestion.
+  'new project',
+  'new folder',
+  'new folder name',
+  'create project',
+  'create new project',
+  'untitled project',
+  'untitled folder',
+  'my project',
+  'my folder',
+  'project name',
+  'folder name'
 ])
 
 const REJECTED_LABELS = new Set([
@@ -93,8 +112,26 @@ const REJECTED_LABELS = new Set([
   'auto organize',
   'auto organize capture',
   'capture signals',
-  'tidy'
+  'product workspace',
+  'tidy',
+  'new project',
+  'new folder',
+  'create project',
+  'create new project',
+  'untitled project',
+  'my project'
 ])
+
+/**
+ * Feature / instruction phrases models parrot instead of describing the image
+ * (e.g. "Auto Organize - Product Workspace").
+ */
+const PROMPT_ECHO =
+  /\b(auto[\s_-]*organize|product[\s_-]*workspace|capture[\s_-]*signals|suggested[\s_-]*(name|project)|project[\s_-]*recommendations)\b/i
+
+export function looksLikePromptEcho(raw: string): boolean {
+  return PROMPT_ECHO.test(raw.trim())
+}
 
 const SPECIAL_PROJECTS = new Set(['artwork', 'people'])
 
@@ -157,7 +194,11 @@ export function sanitized(raw: string | null | undefined): string | null {
   if (!trimmed) return null
   if (PLACEHOLDER_VALUES.has(trimmed.toLowerCase())) return null
   if (REJECTED_LABELS.has(trimmed.toLowerCase())) return null
+  if (looksLikePromptEcho(trimmed)) return null
   if (isCatalogId(trimmed)) return null
+  // Structured-output bleed (e.g. "SnipsnapprojectRecommendations\"-[{")
+  if (/[{}\[\]"`]/.test(trimmed)) return null
+  if (/projectrecommendations|suggestedproject|suggestedname/i.test(trimmed)) return null
   const cleaned = trimmed
     .split(/[:/\\]/)
     .map((p) => p.trim())
@@ -166,8 +207,62 @@ export function sanitized(raw: string | null | undefined): string | null {
   if (!cleaned) return null
   if (PLACEHOLDER_VALUES.has(cleaned.toLowerCase())) return null
   if (REJECTED_LABELS.has(cleaned.toLowerCase())) return null
+  if (looksLikePromptEcho(cleaned)) return null
   if (isCatalogId(cleaned)) return null
+  if (/[{}\[\]"`]/.test(cleaned)) return null
+  if (/projectrecommendations|suggestedproject|suggestedname/i.test(cleaned)) return null
   return cleaned.slice(0, 120)
+}
+
+/**
+ * True for short folder-style labels. Rejects sentences, descriptions,
+ * and leaked model reasoning ("Wait, let's keep it simple…").
+ */
+export function isFolderStyleProjectName(raw: string): boolean {
+  const text = raw.trim()
+  if (!text) return false
+  if (text.length > MAX_PROJECT_NAME_CHARS) return false
+  if (/[.!?;,]/.test(text)) return false
+  if (/[—–]/.test(text)) return false
+  // Conversational / reasoning bleed into the project field.
+  if (
+    /\b(wait|let'?s|keep it simple|i think|maybe|actually|hmm|okay|alright|instead|better|rename|call it|something like)\b/i.test(
+      text
+    )
+  ) {
+    return false
+  }
+  // Sentence-y descriptions, not folder names.
+  if (
+    /\b(in .+ context|preview in|showing|featuring|with the|for the|based on|this (is|capture|image|window))\b/i.test(
+      text
+    )
+  ) {
+    return false
+  }
+  const words = text.split(/\s+/).filter(Boolean)
+  if (words.length === 0 || words.length > MAX_PROJECT_NAME_WORDS) return false
+  return true
+}
+
+/**
+ * Sanitize a project / folder name — stricter than filename scrubbing.
+ * Exact matches to an existing library folder keep that canonical name
+ * even when longer than the invent-new limit.
+ */
+export function sanitizedProject(
+  raw: string | null | undefined,
+  existingProjects?: string[]
+): string | null {
+  const cleaned = sanitized(raw)
+  if (!cleaned) return null
+  if (SPECIAL_PROJECTS.has(cleaned.toLowerCase())) return cleaned
+  const existing = (existingProjects ?? []).find(
+    (p) => p.trim().toLowerCase() === cleaned.toLowerCase()
+  )
+  if (existing) return existing.trim()
+  if (!isFolderStyleProjectName(cleaned)) return null
+  return cleaned
 }
 
 export function isStrongFilename(raw: string): boolean {
@@ -175,6 +270,7 @@ export function isStrongFilename(raw: string): boolean {
   if (words.length < 2) return false
   if (REJECTED_LABELS.has(raw.trim().toLowerCase())) return false
   if (PLACEHOLDER_VALUES.has(raw.trim().toLowerCase())) return false
+  if (looksLikePromptEcho(raw)) return false
   return true
 }
 
@@ -213,10 +309,10 @@ export function scrubOrganizeFields(input: {
   /** When true, ungrounded projects are always cleared (Apple FM / heuristic). */
   requireGroundedProject?: boolean
 }): { name: string | null; project: string | null } | null {
-  let project = sanitized(input.project)
+  const signals = input.signals
+  let project = sanitizedProject(input.project, signals?.existingProjects)
   const name = sanitized(input.name)
   const strongRename = name ? isStrongFilename(name) : false
-  const signals = input.signals
   const artCatalog = artCatalogSignals(signals)
 
   if (project && signals) {
@@ -253,6 +349,266 @@ export function scrubOrganizeFields(input: {
   }
 }
 
+function isExistingProject(project: string, signals?: OrganizeSignalContext): boolean {
+  const needle = project.trim().toLowerCase()
+  if (!needle) return false
+  return (signals?.existingProjects ?? []).some((p) => p.trim().toLowerCase() === needle)
+}
+
+/**
+ * Trim / dedupe / cap alternate project fits.
+ * Existing library folders may stay as thematic alternatives even when not
+ * OCR-grounded. Brand-new (not-in-library) names are kept as create options;
+ * ungrounded *existing* folders are still dropped (SIMnet-style attractors).
+ */
+export function scrubProjectRecommendations(opts: {
+  recommendations?: Array<{ project?: string | null; reason?: string | null }> | null
+  primaryProject?: string | null
+  suggestedName?: string | null
+  signals?: OrganizeSignalContext
+  requireGroundedProject?: boolean
+  max?: number
+}): ProjectRecommendation[] {
+  const max = opts.max ?? MAX_PROJECT_RECOMMENDATIONS
+  const existing = opts.signals?.existingProjects
+  const primary = sanitizedProject(opts.primaryProject, existing)
+  const name = sanitized(opts.suggestedName)
+  const raw = Array.isArray(opts.recommendations) ? opts.recommendations : []
+  // Don’t invent a list when the model omitted recommendations (Apple FM / heuristic).
+  if (raw.length === 0) return []
+
+  const out: ProjectRecommendation[] = []
+  const seen = new Set<string>()
+
+  const push = (project: string, reason: string) => {
+    const key = project.toLowerCase()
+    if (seen.has(key)) return
+    const why = reason.replace(/\s+/g, ' ').trim().slice(0, 160)
+    if (!why) return
+    seen.add(key)
+    out.push({ project, reason: why })
+  }
+
+  if (primary) {
+    const primaryRec = raw.find(
+      (r) => sanitizedProject(r?.project, existing)?.toLowerCase() === primary.toLowerCase()
+    )
+    push(
+      primary,
+      (typeof primaryRec?.reason === 'string' && primaryRec.reason.trim()) ||
+        "Best match for what's visible"
+    )
+  }
+
+  for (const item of raw) {
+    if (out.length >= max) break
+    const project = sanitizedProject(item?.project, existing)
+    if (!project) continue
+    if (primary && project.toLowerCase() === primary.toLowerCase()) continue
+
+    const reason = typeof item?.reason === 'string' ? item.reason : ''
+    const signals = opts.signals
+    if (signals) {
+      const grounded =
+        isProjectGrounded(project, signals) || nameMentionsProject(name, project)
+      const isSpecial = SPECIAL_PROJECTS.has(project.toLowerCase())
+      const inLibrary = isExistingProject(project, signals)
+      // Keep new (not-in-library) names as create options; drop ungrounded
+      // existing-folder attractors only.
+      if (!grounded && !isSpecial && inLibrary) {
+        continue
+      }
+      if (artCatalogSignals(signals) && !isSpecial && !grounded) {
+        // Don’t let courseware attractors sneak in as alts on art captures.
+        if (inLibrary) continue
+      }
+    }
+
+    push(project, reason)
+  }
+
+  return out.slice(0, max)
+}
+
+const CHROME_TITLE = /agents|chat session|new chat|untitled/i
+/** Host apps that are rarely the project identity themselves. */
+const GENERIC_APP =
+  /^(cursor|code|visual studio code|vs code|xcode|terminal|iterm2?|safari|chrome|google chrome|firefox|arc|brave|finder|electron|grabbit|preview|notes|textedit|messages|mail|slack|discord|zoom|microsoft edge|edge)$/i
+
+function titleCaseWords(raw: string): string {
+  return raw
+    .split(/[\s._-]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+    .join(' ')
+    .trim()
+}
+
+/** Drop greeting / chrome prefixes so OCR like "Welcome To My Playground" → "Playground". */
+function stripInventFiller(raw: string): string {
+  return raw
+    .replace(
+      /^(welcome(\s+to(\s+(my|our|the))?)?|hello(\s+(from|to))?|introducing|home\s+to(\s+(all\s+of\s+)?(my|our|the))?|this\s+is|check\s+out)\s+/i,
+      ''
+    )
+    .replace(/^(my|our|the)\s+/i, '')
+    .trim()
+}
+
+/**
+ * Invent a concise new project name from capture signals when the model
+ * returned nothing usable (or scrubbing cleared attractors).
+ * Prefer visible image/OCR/window content — never a generic "New Project".
+ */
+export function inventProjectFromSignals(
+  signals: OrganizeSignalContext,
+  opts?: { suggestedName?: string | null }
+): string | null {
+  if (artCatalogSignals(signals)) return 'Artwork'
+
+  const candidates: string[] = []
+
+  // OCR first — strongest signal for "what's in the image" when inventing.
+  const ocr = signals.ocr?.trim()
+  if (ocr) {
+    const firstLine = ocr.split(/\n/).map((l) => l.trim()).find(Boolean)
+    if (firstLine && !isCatalogId(firstLine)) {
+      const stripped = stripInventFiller(firstLine)
+      const source = stripped || firstLine
+      if (source.length <= 48) {
+        candidates.push(source)
+      } else {
+        const words = source.split(/\s+/).filter(Boolean).slice(0, 3)
+        if (words.length >= 1) candidates.push(words.join(' '))
+      }
+      // Also try a tighter brand-like take from the end of a greeting line.
+      if (stripped && stripped !== firstLine) {
+        const tail = stripped.split(/\s+/).filter(Boolean).slice(-2).join(' ')
+        if (tail) candidates.push(tail)
+      }
+    }
+  }
+
+  const title = signals.windowTitle?.trim()
+  if (title && !CHROME_TITLE.test(title)) {
+    candidates.push(stripInventFiller(title) || title)
+  }
+
+  if (signals.url) {
+    try {
+      const host = new URL(signals.url).hostname.replace(/^www\./, '')
+      const brand = host.split('.')[0]
+      if (brand) candidates.push(brand)
+    } catch {
+      /* ignore */
+    }
+  }
+
+  const suggested = opts?.suggestedName?.trim()
+  if (suggested && !isCatalogId(suggested) && !CHROME_TITLE.test(suggested)) {
+    // Filename often encodes the subject — take a short project-sized slice.
+    const words = suggested.split(/\s+/).filter(Boolean)
+    if (words.length >= 1) {
+      candidates.push(words.slice(0, Math.min(3, words.length)).join(' '))
+    }
+  }
+
+  const display = signals.displayName?.trim()
+  if (display && !isCatalogId(display) && !CHROME_TITLE.test(display)) {
+    // Strip common screenshot date suffixes: "Name 2026-07-31 09-..."
+    const withoutDate = display
+      .replace(/\s+\d{4}[-_.]\d{2}[-_.]\d{2}.*$/i, '')
+      .replace(/\s+\d{8}[-_]\d{6}.*$/i, '')
+      .replace(/\s+at\s+\d{1,2}[.:]\d{2}.*$/i, '')
+      .trim()
+    if (withoutDate) candidates.push(withoutDate)
+  }
+
+  const app = signals.appName?.trim()
+  if (app && !GENERIC_APP.test(app)) candidates.push(app)
+  // Generic host app only as a weak last candidate before giving up.
+  if (app) candidates.push(app)
+
+  for (const raw of candidates) {
+    const titled = titleCaseWords(raw.replace(/[\\/?:*|"<>]/g, ' '))
+    let words = titled.split(/\s+/).filter(Boolean)
+    if (words.length === 0) continue
+    if (words.length > MAX_PROJECT_NAME_WORDS) {
+      words = words.slice(0, 3)
+    }
+    let cleaned = sanitizedProject(words.join(' '))
+    if (!cleaned) continue
+    words = cleaned.split(/\s+/).filter(Boolean)
+    if (isExistingProject(cleaned, signals)) {
+      // Existing folder without grounding — skip; try a slightly more specific new name
+      if (words.length >= 2) {
+        const asNew = sanitizedProject(words.slice(0, Math.min(3, words.length)).join(' '))
+        if (asNew && !isExistingProject(asNew, signals)) return asNew
+      }
+      continue
+    }
+    return cleaned
+  }
+
+  return null
+}
+
+/**
+ * Ensure recommendations include the primary and, when primary is an existing
+ * folder, at least one new-project create option invented from signals.
+ */
+export function ensureProjectRecommendations(opts: {
+  recommendations?: ProjectRecommendation[] | null
+  primaryProject?: string | null
+  suggestedName?: string | null
+  signals?: OrganizeSignalContext
+  max?: number
+}): ProjectRecommendation[] {
+  const max = opts.max ?? MAX_PROJECT_RECOMMENDATIONS
+  const library = opts.signals?.existingProjects
+  const primary = sanitizedProject(opts.primaryProject, library)
+  const out: ProjectRecommendation[] = []
+  const seen = new Set<string>()
+
+  const push = (project: string, reason: string) => {
+    const key = project.toLowerCase()
+    if (seen.has(key)) return
+    const why = reason.replace(/\s+/g, ' ').trim().slice(0, 160)
+    if (!why) return
+    seen.add(key)
+    out.push({ project, reason: why })
+  }
+
+  if (primary) {
+    const existing = (opts.recommendations ?? []).find(
+      (r) => sanitizedProject(r.project, library)?.toLowerCase() === primary.toLowerCase()
+    )
+    push(primary, existing?.reason || "Best match for what's visible")
+  }
+
+  for (const rec of opts.recommendations ?? []) {
+    if (out.length >= max) break
+    const project = sanitizedProject(rec.project, library)
+    if (!project) continue
+    push(project, rec.reason)
+  }
+
+  const primaryInLibrary = primary ? isExistingProject(primary, opts.signals) : false
+  const hasNewOption = out.some(
+    (r) => !SPECIAL_PROJECTS.has(r.project.toLowerCase()) && !isExistingProject(r.project, opts.signals)
+  )
+  if (opts.signals && out.length < max && (!hasNewOption || (primaryInLibrary && out.length < 2))) {
+    const invented = inventProjectFromSignals(opts.signals, {
+      suggestedName: opts.suggestedName
+    })
+    if (invented && (!primary || invented.toLowerCase() !== primary.toLowerCase())) {
+      push(invented, 'New project based on what’s in this capture')
+    }
+  }
+
+  return out.slice(0, max)
+}
+
 export function buildOrganizePrompt(opts: {
   windowInfo?: WindowSignature | null
   ocrText: string
@@ -261,29 +617,45 @@ export function buildOrganizePrompt(opts: {
   const lines: string[] = [
     `You help organize screenshots and screen recordings on macOS.
 Look at the attached image first. OCR below is only a secondary hint.
-Return JSON only with suggestedName, suggestedProject, and confidence.
+Return JSON only with suggestedName, suggestedProject, confidence, and projectRecommendations.
 
-suggestedProject (when clear):
-- Name the product, client, brand, codebase, or workspace identity visible IN THE IMAGE.
+suggestedProject (required for usable captures):
+- This is a FOLDER name, not a description. Keep it short: 1–4 words, Title Case, max ~40 characters. Examples: "Snipsnap", "Handwerk Center", "Maritime Art", "Creative Playground".
+- NEVER write a sentence, clause, or explanation as suggestedProject. No periods, commas, "Wait…", "let's keep it simple", or thinking aloud.
+- NEVER use placeholders like "New Project", "New Folder", "Untitled", or "My Project". Always invent a real name from what is visible.
+- Name the product, client, brand, site title, codebase, or workspace identity visible IN THE IMAGE (e.g. a page saying "Welcome To My Playground" → "Playground" or "Creative Playground").
 - If the image shows a clear product brand (large logo, CLI welcome, product name + version), that brand IS the project — even when Captured app / Window title is Cursor, VS Code, Xcode, Terminal, or another host IDE.
 - Prefer the ACTIVE / selected browser or app tab when that tab names the pictured product. Ignore inactive sibling tabs.
-- Match an existing project folder ONLY when that same product/workspace is visibly the subject of the image. If unsure, propose a NEW name from the image or leave suggestedProject as "". Never default to an unrelated existing folder (SIMnet, Cursor, courseware, etc.).
+- Match an existing project folder ONLY when that same product/workspace is visibly the subject of the image. If no existing folder fits, propose a NEW concise name from the image — never leave suggestedProject empty for a usable capture. Never default to an unrelated existing folder (SIMnet, Cursor, courseware, etc.).
 - People project — ONLY when the image clearly shows real people: faces, portraits, video-call / meeting participants, or on-screen name overlays. Do NOT use People for product UIs, app directories, marketplaces, dashboards, code, company logos, or fine art.
 - Artwork project — ONLY when the image is clearly a painting, drawing, sculpture, illustration, or other fine-art piece (including photos of art). suggestedProject MUST be "Artwork" (or an existing art-related folder that clearly means the same). Do NOT use Artwork for product UIs, IDE/browser chrome, or ordinary photos of real-world scenes that are not art.
 - CRITICAL: If the pixels show a painting/drawing/sculpture, NEVER assign a software, course, or product folder from the existing list — use "Artwork".
 - Never use sidebar/nav chrome or host IDE chrome (Agents, Chat Session, New Chat) as the project when the pixels show a different product.
-- Never use OCR inventory/accession/catalog IDs (e.g. DP233702, ap08.237.3) as suggestedProject or suggestedName. Empty string is allowed when unclear.
+- Never use OCR inventory/accession/catalog IDs (e.g. DP233702, ap08.237.3) as suggestedProject or suggestedName.
+
+projectRecommendations (aim for 2–3):
+- Include suggestedProject as the first item. Every "project" value must obey the same short folder-name rules (1–4 words, no sentences).
+- Add another genuine alternate when one fits (existing thematic folder or second grounded product/brand).
+- When no existing folder fits, the primary MUST be a newly invented name from the image (not "New Project").
+- Include a NEW project name (not already in the library) when inventing, or as an extra create option when the primary is an existing folder.
+- Each item: { "project": string, "reason": string } where project is the short folder label and reason is one short plain sentence (why this folder). Put explanation ONLY in reason, never in project.
+- Do NOT invent weak alternatives. Never recommend unrelated existing folders.
 
 suggestedName (filename, no extension):
-- Describe what is VISIBLE in the image (content / how-to / panel), not host IDE chrome when that chrome is not the subject.
-- Short descriptive name: product/workspace context plus the main panel, selection, or subject (about 3–7 words, Title Case).
+- Describe what is VISIBLE in the image (UI panel, subject, or scene), not host IDE chrome when that chrome is not the subject.
+- Short descriptive name from the pixels (about 3–7 words, Title Case). For product UIs, name the visible brand/screen (e.g. "Playground Welcome Screen").
 - Artwork captures: describe the depicted scene or subject (e.g. "Storm Shipwreck Survivors On Rocks"), not artist catalog codes, accession numbers, museum labels, or page chrome.
+- NEVER echo product, feature, or instruction phrases such as "Auto Organize", "Product Workspace", "Capture Signals", "Suggested Name", or "Suggested Project".
 - MUST differ from suggestedProject when both are filled. Never copy only one OCR line.
-- Leave fields empty only when the capture is truly unusable.
+- Leave suggestedName empty only when the capture is truly unusable; suggestedProject should still be filled whenever possible.
 
 Example for a painting of a stormy shipwreck:
 suggestedProject = "Artwork"
-suggestedName = "Storm Shipwreck Survivors On Rocks"`
+suggestedName = "Storm Shipwreck Survivors On Rocks"
+projectRecommendations = [
+  { "project": "Artwork", "reason": "The image is a painting of a shipwreck scene." },
+  { "project": "Maritime Art", "reason": "New folder for paintings of ships and sea scenes." }
+]`
   ]
 
   const sig = opts.windowInfo
@@ -340,11 +712,21 @@ export function parseOrganizeJson(text: string): VisionOrganizeResult | null {
     if (Number.isFinite(n)) confidence = n
   }
 
+  const rawRecs = json.projectRecommendations
+  const projectRecommendations = scrubProjectRecommendations({
+    recommendations: Array.isArray(rawRecs)
+      ? (rawRecs as Array<{ project?: string | null; reason?: string | null }>)
+      : null,
+    primaryProject: scrubbed.project,
+    suggestedName: scrubbed.name
+  })
+
   return {
     name: scrubbed.name,
     project: scrubbed.project,
     confidence: Math.min(Math.max(confidence, 0), 1),
-    rationale: typeof json.rationale === 'string' ? json.rationale : undefined
+    rationale: typeof json.rationale === 'string' ? json.rationale : undefined,
+    projectRecommendations: projectRecommendations.length ? projectRecommendations : undefined
   }
 }
 
