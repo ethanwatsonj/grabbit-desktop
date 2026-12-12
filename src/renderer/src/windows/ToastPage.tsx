@@ -10,8 +10,8 @@ export function ToastPage() {
       const p = (await window.grabbit.getRoutePayload()) as ToastPayload | null
       setPayload(p)
       if (p?.path && p.kind === 'screenshot') {
-        const url = (await window.grabbit.readFileDataUrl(p.path)) as string | null
-        setThumb(url)
+        const raw = await window.grabbit.readFileDataUrl(p.path, { allowDownload: false })
+        setThumb(typeof raw === 'string' ? raw : null)
       }
       const t = setTimeout(() => window.grabbit.toastDismiss(), 6000)
       return () => clearTimeout(t)

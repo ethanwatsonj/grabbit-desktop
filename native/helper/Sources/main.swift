@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 import ScreenCaptureKit
 import Vision
@@ -9,7 +10,7 @@ struct GrabbitHelperMain {
         let args = Array(CommandLine.arguments.dropFirst())
         guard let command = args.first else {
             fputs(
-                "usage: grabbit-helper <status|frontmost-window|ocr|screenshot|apple-fm> ...\n",
+                "usage: grabbit-helper <status|frontmost-window|ocr|screenshot|apple-fm|cloud-status|start-download> ...\n",
                 stderr
             )
             exit(2)
@@ -49,6 +50,12 @@ struct GrabbitHelperMain {
                 }
                 let result = try await appleFMRun(mode: mode, prompt: prompt)
                 try printJSON(result)
+            case "cloud-status":
+                guard args.count >= 2 else { throw HelperError.usage }
+                try printJSON(cloudStatus(path: args[1]))
+            case "start-download":
+                guard args.count >= 2 else { throw HelperError.usage }
+                try printJSON(await startDownload(path: args[1]))
             default:
                 throw HelperError.unknownCommand(command)
             }
@@ -65,6 +72,8 @@ enum HelperError: Error, CustomStringConvertible {
     case captureFailed
     case missingOutput
     case invalidRegion
+    case downloadFailed
+    case downloadTimeout
 
     var description: String {
         switch self {
@@ -73,6 +82,8 @@ enum HelperError: Error, CustomStringConvertible {
         case .captureFailed: return "capture failed"
         case .missingOutput: return "missing --out"
         case .invalidRegion: return "invalid region"
+        case .downloadFailed: return "download failed"
+        case .downloadTimeout: return "download timed out"
         }
     }
 }
@@ -110,6 +121,100 @@ func ocr(path: String) async throws -> String {
     try handler.perform([request])
     let observations = request.results ?? []
     return observations.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+}
+
+/// Metadata-only iCloud / APFS dataless probe — does not open file contents (TN3150).
+func cloudStatus(path: String) -> [String: Any] {
+    let url = URL(fileURLWithPath: path)
+    let fm = FileManager.default
+    let isUbiquitous = fm.isUbiquitousItem(at: url)
+
+    var downloadingStatus = "unknown"
+    var isDownloading = false
+    var fileSize: Int64 = 0
+    var fileAllocatedSize: Int64 = 0
+
+    let keys: Set<URLResourceKey> = [
+        .ubiquitousItemDownloadingStatusKey,
+        .ubiquitousItemIsDownloadingKey,
+        .fileSizeKey,
+        .fileAllocatedSizeKey
+    ]
+    if let values = try? url.resourceValues(forKeys: keys) {
+        if let status = values.ubiquitousItemDownloadingStatus {
+            switch status {
+            case .notDownloaded: downloadingStatus = "notDownloaded"
+            case .downloaded: downloadingStatus = "downloaded"
+            case .current: downloadingStatus = "current"
+            default: downloadingStatus = "unknown"
+            }
+        }
+        isDownloading = values.ubiquitousItemIsDownloading ?? false
+        if let size = values.fileSize { fileSize = Int64(size) }
+        if let allocated = values.fileAllocatedSize { fileAllocatedSize = Int64(allocated) }
+    }
+
+    var isDataless = false
+    // APFS SF_DATALESS (0x40000000) — works for File Provider / Desktop&Documents too.
+    var st = stat()
+    if stat(path, &st) == 0 {
+        let sfDataless: UInt32 = 0x4000_0000
+        if (st.st_flags & sfDataless) != 0 {
+            isDataless = true
+        }
+    }
+    if downloadingStatus == "notDownloaded" {
+        isDataless = true
+    }
+    if fileSize > 0, fileAllocatedSize == 0 {
+        isDataless = true
+    }
+
+    return [
+        "isUbiquitous": isUbiquitous,
+        "downloadingStatus": downloadingStatus,
+        "isDataless": isDataless,
+        "isDownloading": isDownloading,
+        "fileSize": fileSize,
+        "fileAllocatedSize": fileAllocatedSize
+    ]
+}
+
+func startDownload(path: String) async throws -> [String: Any] {
+    let url = URL(fileURLWithPath: path)
+    let fm = FileManager.default
+    var status = cloudStatus(path: path)
+
+    if !(status["isDataless"] as? Bool ?? false),
+       !(status["isDownloading"] as? Bool ?? false) {
+        return status
+    }
+
+    if fm.isUbiquitousItem(at: url) {
+        do {
+            try fm.startDownloadingUbiquitousItem(at: url)
+        } catch {
+            throw HelperError.downloadFailed
+        }
+    }
+
+    // Poll until materialized or timeout (~60s). APFS extents jump to full size on completion.
+    let deadline = Date().addingTimeInterval(60)
+    while Date() < deadline {
+        try await Task.sleep(nanoseconds: 250_000_000)
+        status = cloudStatus(path: path)
+        let dataless = status["isDataless"] as? Bool ?? false
+        let downloading = status["isDownloading"] as? Bool ?? false
+        if !dataless, !downloading {
+            return status
+        }
+    }
+
+    status = cloudStatus(path: path)
+    if status["isDataless"] as? Bool ?? false {
+        throw HelperError.downloadTimeout
+    }
+    return status
 }
 
 @available(macOS 14.0, *)

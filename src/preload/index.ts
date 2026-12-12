@@ -6,6 +6,13 @@ const api = {
   settingsSet: (partial: unknown) => ipcRenderer.invoke(IPC.settingsSet, partial),
   settingsPickFolder: () => ipcRenderer.invoke(IPC.settingsPickFolder),
   historyList: () => ipcRenderer.invoke(IPC.historyList),
+  onHistoryChanged: (cb: () => void): (() => void) => {
+    const listener = () => cb()
+    ipcRenderer.on(IPC.historyChanged, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC.historyChanged, listener)
+    }
+  },
   libraryBrowse: (relativePath: string, view: string) =>
     ipcRenderer.invoke(IPC.libraryBrowse, relativePath, view),
   libraryListProjects: () => ipcRenderer.invoke(IPC.libraryListProjects),
@@ -76,7 +83,10 @@ const api = {
   windowCancel: () => ipcRenderer.send(IPC.windowCancel),
   helperStatus: () => ipcRenderer.invoke(IPC.helperStatus),
   getRoutePayload: () => ipcRenderer.invoke(IPC.getRoutePayload),
-  readFileDataUrl: (filePath: string) => ipcRenderer.invoke('file:read-data-url', filePath),
+  readFileDataUrl: (filePath: string, opts?: { allowDownload?: boolean }) =>
+    ipcRenderer.invoke(IPC.fileReadDataUrl, filePath, opts),
+  cloudStatus: (filePath: string) => ipcRenderer.invoke(IPC.fileCloudStatus, filePath),
+  ensureLocal: (filePath: string) => ipcRenderer.invoke(IPC.fileEnsureLocal, filePath),
   quit: () => ipcRenderer.invoke(IPC.appQuit),
   onRecordRequestStop: (cb: () => void): (() => void) => {
     const listener = () => cb()

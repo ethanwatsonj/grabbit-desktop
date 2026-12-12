@@ -2,6 +2,7 @@ import { app, BrowserWindow } from 'electron'
 import { setupAppMenu } from './appMenu'
 import { registerIpc } from './ipc'
 import { startToTidyQueue } from './organize/toTidyQueue'
+import { startLibraryWatch } from './storage/libraryWatch'
 import { createTray, refreshTrayMenu } from './tray'
 import { ensureOnboarding, registerShortcuts } from './shortcuts'
 import { getSettings } from './storage/settings'
@@ -23,6 +24,7 @@ app.whenReady().then(() => {
   registerShortcuts()
   refreshTrayMenu()
   startToTidyQueue()
+  startLibraryWatch()
 
   const settings = getSettings()
   if (!settings.onboardingComplete) {

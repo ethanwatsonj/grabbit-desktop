@@ -2,9 +2,10 @@
  * Background “To Tidy” queue — suggests names/projects for unorganized
  * captures so the Library can open a pre-filled review list.
  *
- * Background: one at a time with a short gap, continuously until every
- * candidate has been attempted (ready or empty). A slower interval only
- * re-syncs the library for newly added captures.
+ * Background: one at a time with a short gap, continuously while pending
+ * candidates remain. Empty (no usable suggestion) is retried after a
+ * cooldown so transient AI failures don’t strand the queue. A slower
+ * interval re-syncs the library for newly added captures.
  * Run-now (Tidy click): user-scheduled ids start immediately with no
  * concurrency cap (alongside the single background slot).
  */
@@ -19,7 +20,12 @@ import { getApiKey } from '../storage/secrets'
 import { getHelperStatus } from '../helper/nativeHelper'
 import { appSupportDir } from '../storage/paths'
 import { suggestOrganize } from './organizeService'
-import { scrubOrganizeFields } from './shared'
+import {
+  ensureProjectRecommendations,
+  inventProjectFromSignals,
+  scrubOrganizeFields,
+  scrubProjectRecommendations
+} from './shared'
 
 export type { ToTidyDraft, ToTidySnapshot }
 
@@ -36,6 +42,11 @@ const STARTUP_DELAY_MS = 12_000
 const BACKGROUND_GAP_MS = 2_500
 /** Background never runs more than one suggestion at a time. */
 const BACKGROUND_CONCURRENCY = 1
+/**
+ * Re-attempt empty drafts after this age. Transient provider/network
+ * failures otherwise leave candidates visible with isWorking=false forever.
+ */
+const EMPTY_RETRY_MS = 5 * 60 * 1000
 
 let timer: ReturnType<typeof setInterval> | null = null
 let startupTimer: ReturnType<typeof setTimeout> | null = null
@@ -61,25 +72,52 @@ function usable(s: OrganizeSuggestion | null | undefined): boolean {
 function scrubSuggestion(s: OrganizeSuggestion | null | undefined): OrganizeSuggestion | null {
   if (!s) return null
   const capture = getCapture(s.captureId)
-  const scrubbed = scrubOrganizeFields({
+  const signals = capture
+    ? {
+        ocr: '',
+        windowTitle: capture.windowSignature?.windowTitle,
+        url: capture.windowSignature?.url,
+        appName: capture.windowSignature?.appName,
+        displayName: capture.displayName || undefined,
+        // load-time: still drop catalog names; full grounding on next Tidy
+        existingProjects: [] as string[]
+      }
+    : undefined
+  let scrubbed = scrubOrganizeFields({
     name: s.suggestedName,
     project: s.suggestedProject,
-    signals: capture
-      ? {
-          ocr: '',
-          windowTitle: capture.windowSignature?.windowTitle,
-          url: capture.windowSignature?.url,
-          appName: capture.windowSignature?.appName,
-          displayName: capture.displayName || undefined,
-          existingProjects: [] // load-time: still drop catalog names; full grounding on next Tidy
-        }
-      : undefined
+    signals
   })
-  if (!scrubbed) return null
+  // Don't strand the UI on empty — invent a real name from capture signals.
+  if (!scrubbed) {
+    const invented = signals
+      ? inventProjectFromSignals(signals, { suggestedName: s.suggestedName })
+      : null
+    if (!invented) return null
+    scrubbed = { name: null, project: invented }
+  } else if (!scrubbed.project) {
+    const invented = signals
+      ? inventProjectFromSignals(signals, { suggestedName: scrubbed.name ?? s.suggestedName })
+      : null
+    if (!invented) return scrubbed.name ? scrubbed : null
+    scrubbed = { ...scrubbed, project: invented }
+  }
+  let projectRecommendations = scrubProjectRecommendations({
+    recommendations: s.projectRecommendations,
+    primaryProject: scrubbed.project,
+    suggestedName: scrubbed.name
+  })
+  projectRecommendations = ensureProjectRecommendations({
+    recommendations: projectRecommendations,
+    primaryProject: scrubbed.project,
+    suggestedName: scrubbed.name ?? s.suggestedName,
+    signals
+  })
   return {
     ...s,
     suggestedName: scrubbed.name,
-    suggestedProject: scrubbed.project
+    suggestedProject: scrubbed.project,
+    projectRecommendations: projectRecommendations.length ? projectRecommendations : undefined
   }
 }
 
@@ -215,6 +253,29 @@ function syncFromLibrary(): boolean {
   return changed
 }
 
+/**
+ * Flip stale empty → pending for captures that still need tidying.
+ * Ready drafts stay put (suggestion waiting for review). Preview-only
+ * empties on already-organized captures are left alone.
+ */
+function requeueStaleEmpties(): boolean {
+  const now = Date.now()
+  let changed = false
+  for (const d of drafts) {
+    if (d.phase !== 'empty') continue
+    if (dismissedIds.has(d.captureId)) continue
+    const capture = getCapture(d.captureId)
+    if (!capture || !needsTidying(capture)) continue
+    const updated = Date.parse(d.updatedAt)
+    if (Number.isFinite(updated) && now - updated < EMPTY_RETRY_MS) continue
+    d.phase = 'pending'
+    d.suggestion = null
+    d.updatedAt = new Date().toISOString()
+    changed = true
+  }
+  return changed
+}
+
 function ensureDraft(captureId: string): ToTidyDraft | null {
   const existing = drafts.find((d) => d.captureId === captureId)
   if (existing) return existing
@@ -272,7 +333,8 @@ async function processDraft(draft: ToTidyDraft): Promise<void> {
 
   let suggestion: OrganizeSuggestion | null = null
   try {
-    suggestion = await suggestOrganize(draft.captureId)
+    // Batch drain never materializes iCloud originals — thumbs / heuristics only.
+    suggestion = await suggestOrganize(draft.captureId, { allowDownload: false })
   } catch (err) {
     console.warn('toTidy suggest failed', err)
     suggestion = null
@@ -355,7 +417,8 @@ async function pumpBackground(): Promise<void> {
 
 async function tick(): Promise<void> {
   const synced = syncFromLibrary()
-  if (synced) {
+  const requeued = requeueStaleEmpties()
+  if (synced || requeued) {
     save()
     broadcast()
   }

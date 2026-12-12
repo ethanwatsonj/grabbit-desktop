@@ -115,8 +115,8 @@ export function VideoAnnotatePage() {
       if (cancelled) return
       setPayload(p)
       if (p?.path) {
-        const url = (await window.grabbit.readFileDataUrl(p.path)) as string | null
-        if (!cancelled) setSrc(url)
+        const raw = await window.grabbit.readFileDataUrl(p.path, { allowDownload: true })
+        if (!cancelled) setSrc(typeof raw === 'string' ? raw : null)
       }
     })()
     return () => {

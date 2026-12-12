@@ -18,6 +18,7 @@ export function SoftDropdownRow({
   icon,
   isSelected = false,
   shortcut,
+  badge,
   dismissesMenu = true,
   onSelect,
   onRequestClose
@@ -26,6 +27,7 @@ export function SoftDropdownRow({
   icon?: ReactNode
   isSelected?: boolean
   shortcut?: string
+  badge?: string
   dismissesMenu?: boolean
   onSelect: () => void
   onRequestClose?: () => void
@@ -43,6 +45,7 @@ export function SoftDropdownRow({
         {isSelected ? '✓' : icon ?? null}
       </span>
       <span className="soft-dropdown__title">{title}</span>
+      {badge ? <span className="soft-dropdown__badge">{badge}</span> : null}
       {shortcut ? <span className="soft-dropdown__shortcut">{shortcut}</span> : null}
     </button>
   )

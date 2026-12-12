@@ -1,12 +1,16 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, systemPreferences } from 'electron'
 import fs from 'fs'
+import path from 'path'
 import { IPC } from '../shared/ipc'
 import type {
   AppSettings,
   CaptureLocationSnapshot,
   CaptureRecord,
+  LibraryPrimaryView,
   OrganizeProvider,
   OrganizeSuggestion,
+  ReadFileDataUrlOptions,
+  ReadFileDataUrlResult,
   RestoreCaptureRequest
 } from '../shared/types'
 import {
@@ -29,7 +33,8 @@ import {
   updateCapture
 } from './storage/history'
 import { browseLibraryFolder, listProjectFolders, stableId } from './storage/libraryBrowser'
-import type { LibraryPrimaryView } from '../shared/types'
+import { resolveDestination } from './storage/destination'
+import { restartLibraryWatch } from './storage/libraryWatch'
 import { getApiKey, setApiKey } from './storage/secrets'
 import { takeScreenshot, listWindowsForPicker } from './capture/captureService'
 import {
@@ -44,6 +49,8 @@ import {
   openAccessibilityPrefs,
   openScreenRecordingPrefs
 } from './helper/nativeHelper'
+import { ensureLocalFile, getCloudAvailability } from './storage/cloudFile'
+import { thumbsDir } from './storage/paths'
 import { applyOrganize, revertOrganize, suggestOrganize } from './organize/organizeService'
 import {
   cancelToTidyRuns,
@@ -83,6 +90,7 @@ export function registerIpc(): void {
     if (partial.shortcuts !== undefined) {
       reregisterShortcuts()
     }
+    if (partial.destinationFolder !== undefined) restartLibraryWatch()
     refreshTrayMenu()
     return next
   })
@@ -91,10 +99,17 @@ export function registerIpc(): void {
       properties: ['openDirectory', 'createDirectory']
     })
     if (res.canceled || !res.filePaths[0]) return getSettings()
-    return setSettings({ destinationFolder: res.filePaths[0] })
+    const next = setSettings({ destinationFolder: res.filePaths[0] })
+    restartLibraryWatch()
+    return next
   })
 
-  ipcMain.handle(IPC.historyList, () => listCaptures())
+  ipcMain.handle(IPC.historyList, () => {
+    // Files dropped into None / project folders should enter To Tidy as soon
+    // as the Library lists them, not on the next slow background interval.
+    nudgeToTidyQueue()
+    return listCaptures()
+  })
   ipcMain.handle(IPC.libraryBrowse, (_e, relativePath: string, view: LibraryPrimaryView) =>
     browseLibraryFolder(relativePath || '', view || 'all')
   )
@@ -171,10 +186,12 @@ export function registerIpc(): void {
       return revealTrashedCapture(req.originalPath, hint)
     }
   )
-  ipcMain.handle(IPC.historyCopy, (_e, id: string) => {
+  ipcMain.handle(IPC.historyCopy, async (_e, id: string) => {
     const item = getCapture(id)
     if (!item?.path || !fs.existsSync(item.path)) return false
     try {
+      const ensured = await ensureLocalFile(item.path, { reason: 'copy' })
+      if (!ensured.ok) return false
       if (item.kind === 'screenshot') {
         const image = nativeImage.createFromPath(item.path)
         if (image.isEmpty()) return false
@@ -232,9 +249,11 @@ export function registerIpc(): void {
   })
   ipcMain.handle('capture:list-windows', () => listWindowsForPicker())
 
-  ipcMain.handle(IPC.annotateOpen, (_e, captureId: string) => {
+  ipcMain.handle(IPC.annotateOpen, async (_e, captureId: string) => {
     const item = getCapture(captureId)
     if (!item) return false
+    const ensured = await ensureLocalFile(item.path, { reason: 'annotate' })
+    if (!ensured.ok) return false
     showAnnotate({ captureId: item.id, path: item.path, kind: item.kind })
     return true
   })
@@ -301,6 +320,7 @@ export function registerIpc(): void {
   })
   ipcMain.handle(IPC.aiConnectGemini, (_e, apiKey: string) => {
     setApiKey('gemini', apiKey)
+    nudgeToTidyQueue()
     return { geminiConnected: Boolean(getApiKey('gemini')) }
   })
   ipcMain.handle(IPC.aiDisconnectGemini, () => {
@@ -309,6 +329,7 @@ export function registerIpc(): void {
   })
   ipcMain.handle(IPC.aiConnectOpenAICompat, (_e, apiKey: string) => {
     setApiKey('openAICompat', apiKey)
+    nudgeToTidyQueue()
     return { openAICompatConnected: Boolean(getApiKey('openAICompat')) }
   })
   ipcMain.handle(IPC.aiDisconnectOpenAICompat, () => {
@@ -317,10 +338,13 @@ export function registerIpc(): void {
   })
   ipcMain.handle(IPC.aiSetProvider, (_e, provider: OrganizeProvider) => {
     setOrganizeProvider(provider)
+    nudgeToTidyQueue()
     return getSettings()
   })
 
-  ipcMain.handle(IPC.organizeSuggest, async (_e, captureId: string) => suggestOrganize(captureId))
+  ipcMain.handle(IPC.organizeSuggest, async (_e, captureId: string) =>
+    suggestOrganize(captureId, { allowDownload: true })
+  )
   ipcMain.handle(IPC.organizeApply, (_e, suggestion: OrganizeSuggestion) => {
     const fromId = suggestion.captureId
     const result = applyOrganize(suggestion)
@@ -387,24 +411,116 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.appQuit, () => app.quit())
   ipcMain.handle(IPC.getRoutePayload, (e) => getRoutePayload(e.sender.id))
 
-  ipcMain.handle('file:read-data-url', (_e, filePath: string) => {
-    if (!fs.existsSync(filePath)) return null
-    const buf = fs.readFileSync(filePath)
-    const ext = filePath.toLowerCase().endsWith('.png')
-      ? 'png'
-      : filePath.toLowerCase().endsWith('.jpg') || filePath.toLowerCase().endsWith('.jpeg')
-        ? 'jpeg'
-        : filePath.toLowerCase().endsWith('.webm')
-          ? 'webm'
-          : filePath.toLowerCase().endsWith('.mp4')
-            ? 'mp4'
-            : 'png'
-    if (ext === 'webm' || ext === 'mp4') {
-      return `data:video/${ext};base64,${buf.toString('base64')}`
+  ipcMain.handle(IPC.fileCloudStatus, async (_e, filePath: string) => {
+    if (typeof filePath !== 'string' || !filePath) {
+      return { state: 'unknown', isUbiquitous: false, fileSize: 0, fileAllocatedSize: 0 }
     }
-    return `data:image/${ext};base64,${buf.toString('base64')}`
+    return getCloudAvailability(filePath)
   })
+
+  ipcMain.handle(IPC.fileEnsureLocal, async (_e, filePath: string) => {
+    if (typeof filePath !== 'string' || !filePath) {
+      return { ok: false, state: 'unknown', downloaded: false }
+    }
+    return ensureLocalFile(filePath, { reason: 'explicit' })
+  })
+
+  ipcMain.handle(
+    IPC.fileReadDataUrl,
+    async (_e, filePath: string, opts?: ReadFileDataUrlOptions): Promise<ReadFileDataUrlResult> => {
+      if (typeof filePath !== 'string' || !filePath) return null
+      if (!fs.existsSync(filePath)) return { unavailable: 'missing' }
+
+      const allowDownload = opts?.allowDownload !== false
+      const availability = await getCloudAvailability(filePath)
+      if (availability.state === 'cloudOnly' || availability.state === 'downloading') {
+        if (!allowDownload) {
+          return {
+            unavailable: availability.state === 'downloading' ? 'downloading' : 'cloudOnly'
+          }
+        }
+        const ensured = await ensureLocalFile(filePath, { reason: 'read' })
+        if (!ensured.ok) {
+          return { unavailable: ensured.state === 'downloading' ? 'downloading' : 'cloudOnly' }
+        }
+      }
+
+      const lower = filePath.toLowerCase()
+      const isVideo =
+        lower.endsWith('.webm') ||
+        lower.endsWith('.mp4') ||
+        lower.endsWith('.m4v') ||
+        lower.endsWith('.mov') ||
+        lower.endsWith('.avi') ||
+        lower.endsWith('.mkv')
+
+      // Images: decode via nativeImage and downscale so To Tidy can load dozens
+      // of covers without saturating IPC (full-res thumbs are often multi‑MB).
+      if (!isVideo) {
+        const image = nativeImage.createFromPath(filePath)
+        if (image.isEmpty()) return null
+        const { width, height } = image.getSize()
+        const maxEdge = 512
+        const scaled =
+          width > maxEdge || height > maxEdge
+            ? image.resize({
+                width: width >= height ? maxEdge : undefined,
+                height: height > width ? maxEdge : undefined,
+                quality: 'better'
+              })
+            : image
+
+        // Backfill a local Application Support thumb the first time a local
+        // destination image is opened, so later iCloud eviction stays grid-friendly.
+        if (allowDownload && availability.state === 'local') {
+          tryBackfillThumb(filePath, scaled)
+        }
+
+        return scaled.toDataURL()
+      }
+
+      const buf = fs.readFileSync(filePath)
+      // Huge media as base64 saturates IPC and blanks every To Tidy thumb.
+      if (buf.length > 12 * 1024 * 1024) return null
+      const mime = lower.endsWith('.webm')
+        ? 'video/webm'
+        : lower.endsWith('.mp4') || lower.endsWith('.m4v')
+          ? 'video/mp4'
+          : lower.endsWith('.mov')
+            ? 'video/quicktime'
+            : lower.endsWith('.avi')
+              ? 'video/x-msvideo'
+              : lower.endsWith('.mkv')
+                ? 'video/x-matroska'
+                : 'video/mp4'
+      return `data:${mime};base64,${buf.toString('base64')}`
+    }
+  )
 
   // Forward stop requests already handled via webContents.send
   void BrowserWindow
+}
+
+/** Persist a downscaled cover under Application Support when missing. */
+function tryBackfillThumb(filePath: string, image: Electron.NativeImage): void {
+  try {
+    const destRoot = resolveDestination()
+    const resolved = path.resolve(filePath)
+    const rootResolved = path.resolve(destRoot)
+    if (resolved !== rootResolved && !resolved.startsWith(rootResolved + path.sep)) return
+
+    const thumbs = thumbsDir()
+    const thumbPath = path.join(thumbs, `${path.parse(filePath).name}.png`)
+    if (fs.existsSync(thumbPath)) return
+    fs.mkdirSync(thumbs, { recursive: true })
+    fs.writeFileSync(thumbPath, image.toPNG())
+
+    // Attach to manifest so Library prefers the local thumb next time.
+    const item = getCapture(stableId(filePath))
+    if (item && !item.thumbnailPath) {
+      updateCapture(item.id, { thumbnailPath: thumbPath })
+    }
+  } catch {
+    /* best-effort */
+  }
 }

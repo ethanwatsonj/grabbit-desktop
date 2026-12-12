@@ -1,6 +1,7 @@
 /**
  * Shared Tidy prompt + suggestion parsing for BYOK vision providers.
  */
+import { stripLeadingListMarker } from '../../shared/projectLabel'
 import type { ProjectRecommendation, WindowSignature } from '../../shared/types'
 
 export interface VisionOrganizeResult {
@@ -190,7 +191,7 @@ export function isProjectGrounded(
 
 export function sanitized(raw: string | null | undefined): string | null {
   if (!raw) return null
-  const trimmed = raw.trim()
+  const trimmed = stripLeadingListMarker(raw)
   if (!trimmed) return null
   if (PLACEHOLDER_VALUES.has(trimmed.toLowerCase())) return null
   if (REJECTED_LABELS.has(trimmed.toLowerCase())) return null

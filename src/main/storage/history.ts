@@ -158,7 +158,14 @@ function persistNormalizedIfNeeded(items: CaptureRecord[]): void {
 export function listCaptures(): CaptureRecord[] {
   // Library / tray source of truth: files under the Settings destination folder.
   const fromDisk = listFilesInDestination('all')
-  if (fromDisk.length) return fromDisk.slice(0, MAX_ITEMS)
+  if (fromDisk.length) {
+    // Disk walk has no thumbnailPath — merge manifest so To Tidy / grids can
+    // show persisted covers instead of loading full video files as data URLs.
+    const manifest = loadManifest()
+    return fromDisk
+      .slice(0, MAX_ITEMS)
+      .map((disk) => mergeDiskWithManifest(disk, manifest))
+  }
 
   // Fallback: migrated Swift manifest paths that still exist
   const manifest = loadManifest()
@@ -189,16 +196,20 @@ function findManifestIndex(manifest: HistoryManifest, id: string, filePath?: str
   return -1
 }
 
-function mergeDiskWithManifest(disk: CaptureRecord): CaptureRecord {
-  const manifest = loadManifest()
+function mergeDiskWithManifest(
+  disk: CaptureRecord,
+  manifest: HistoryManifest = loadManifest()
+): CaptureRecord {
   const idx = findManifestIndex(manifest, disk.id, disk.path)
   if (idx < 0) return disk
   const meta = manifest.items[idx]
+  const thumbnailPath = disk.thumbnailPath ?? meta.thumbnailPath
   return {
     ...disk,
     // Disk path/project win; keep classifier metadata from the manifest.
     windowSignature: disk.windowSignature ?? meta.windowSignature,
-    thumbnailPath: disk.thumbnailPath ?? meta.thumbnailPath,
+    thumbnailPath:
+      thumbnailPath && fs.existsSync(thumbnailPath) ? thumbnailPath : undefined,
     customTags: disk.customTags?.length ? disk.customTags : meta.customTags,
     displayName: meta.displayName || disk.displayName,
     createdAt: meta.createdAt || disk.createdAt

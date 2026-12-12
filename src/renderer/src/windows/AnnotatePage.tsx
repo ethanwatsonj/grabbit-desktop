@@ -478,7 +478,8 @@ export function AnnotatePage() {
       const rec = (await window.grabbit.historyGet(p.captureId)) as CaptureRecord | undefined
       if (rec?.displayName) setTitle(rec.displayName)
       if (p.path) {
-        const url = (await window.grabbit.readFileDataUrl(p.path)) as string | null
+        const raw = await window.grabbit.readFileDataUrl(p.path, { allowDownload: true })
+        const url = typeof raw === 'string' ? raw : null
         const next: Doc = { imageUrl: url, strokes: [] }
         docRef.current = next
         setDoc(next)
@@ -511,7 +512,10 @@ export function AnnotatePage() {
       const prev = list.filter((c) => c.kind === 'screenshot' && c.id !== captureId).slice(0, 6)
       const choices: SideChoice[] = []
       for (const c of prev) {
-        const url = (await window.grabbit.readFileDataUrl(c.thumbnailPath || c.path)) as string | null
+        const raw = await window.grabbit.readFileDataUrl(c.thumbnailPath || c.path, {
+          allowDownload: false
+        })
+        const url = typeof raw === 'string' ? raw : null
         if (url) choices.push({ id: c.id, name: c.displayName || baseName(c.path), url })
       }
       if (!cancelled) setSideChoices(choices)
@@ -531,7 +535,10 @@ export function AnnotatePage() {
     ;(async () => {
       // Use the full-resolution file when we can; thumbnail otherwise.
       const rec = (await window.grabbit.historyGet(choice.id)) as CaptureRecord | undefined
-      const full = rec?.path ? ((await window.grabbit.readFileDataUrl(rec.path)) as string | null) : null
+      const raw = rec?.path
+        ? await window.grabbit.readFileDataUrl(rec.path, { allowDownload: true })
+        : null
+      const full = typeof raw === 'string' ? raw : null
       try {
         const i = await loadImage(full || choice.url)
         if (!cancelled) setPrevImg(i)

@@ -15,6 +15,9 @@ import {
 
 export type OpenAICompatOrganizeResult = VisionOrganizeResult
 
+/** Keep the To Tidy background drain moving when a host stalls. */
+const FETCH_TIMEOUT_MS = 45_000
+
 function normalizeBaseUrl(raw: string | null | undefined): string {
   const trimmed = (raw || OPENAI_COMPAT_DEFAULTS.baseUrl).trim().replace(/\/+$/, '')
   return trimmed || OPENAI_COMPAT_DEFAULTS.baseUrl
@@ -57,6 +60,7 @@ async function requestModel(opts: {
   const res = await fetch(url, {
     method: 'POST',
     headers,
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     body: JSON.stringify({
       model: opts.model,
       temperature: 0.2,

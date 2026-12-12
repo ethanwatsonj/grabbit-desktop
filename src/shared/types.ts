@@ -37,6 +37,32 @@ export interface WindowSignature {
   url?: string
 }
 
+/** Local vs iCloud / APFS dataless availability for a capture file. */
+export type CloudAvailabilityState = 'local' | 'cloudOnly' | 'downloading' | 'unknown'
+
+export interface CloudAvailability {
+  state: CloudAvailabilityState
+  isUbiquitous: boolean
+  fileSize: number
+  fileAllocatedSize: number
+}
+
+export interface EnsureLocalResult {
+  ok: boolean
+  state: CloudAvailabilityState
+  downloaded: boolean
+}
+
+export interface ReadFileDataUrlOptions {
+  /** When false, cloud-only files return unavailable instead of downloading. Default true. */
+  allowDownload?: boolean
+}
+
+export type ReadFileDataUrlResult =
+  | string
+  | null
+  | { unavailable: 'cloudOnly' | 'downloading' | 'missing' }
+
 export interface CaptureRecord {
   id: string
   kind: CaptureKind

@@ -8,7 +8,8 @@ import type {
   CaptureRecord,
   OrganizeApplyResult,
   OrganizeProvider,
-  OrganizeSuggestion
+  OrganizeSuggestion,
+  ProjectRecommendation
 } from '../../shared/types'
 import {
   getCapture,
@@ -19,12 +20,26 @@ import {
 import { getSettings } from '../storage/settings'
 import { getApiKey } from '../storage/secrets'
 import { helperAppleFMSuggest, helperOcr, getHelperStatus } from '../helper/nativeHelper'
+import { ensureLocalFile, getCloudAvailability } from '../storage/cloudFile'
 import { geminiOrganize } from './gemini'
 import { openAICompatOrganize } from './openaiCompat'
-import { scrubOrganizeFields } from './shared'
+import {
+  ensureProjectRecommendations,
+  inventProjectFromSignals,
+  scrubOrganizeFields,
+  scrubProjectRecommendations
+} from './shared'
 import { listProjectFolders, stableId } from '../storage/libraryBrowser'
 import fs from 'fs'
 import path from 'path'
+
+export interface SuggestOrganizeOptions {
+  /**
+   * When false (batch To Tidy), never materialize cloud-only originals —
+   * use local thumbs for vision and skip OCR. Default true for explicit AO.
+   */
+  allowDownload?: boolean
+}
 
 function emptySuggestion(captureId: string, provider: OrganizeSuggestion['provider']): OrganizeSuggestion {
   return {
@@ -83,20 +98,40 @@ function strongSignalSuggestion(captureId: string): OrganizeSuggestion | null {
   }
 }
 
-export async function suggestOrganize(captureId: string): Promise<OrganizeSuggestion> {
+export async function suggestOrganize(
+  captureId: string,
+  opts?: SuggestOrganizeOptions
+): Promise<OrganizeSuggestion> {
   const capture = getCapture(captureId)
   if (!capture) return emptySuggestion(captureId, 'heuristic')
 
+  const allowDownload = opts?.allowDownload !== false
+  const availability = await getCloudAvailability(capture.path)
+  const cloudOnly =
+    availability.state === 'cloudOnly' || availability.state === 'downloading'
+  const localThumb =
+    capture.thumbnailPath && pathExists(capture.thumbnailPath) ? capture.thumbnailPath : null
+
+  // Explicit organize may hydrate; batch To Tidy stays on local thumbs only.
+  if (cloudOnly && allowDownload) {
+    await ensureLocalFile(capture.path, { reason: 'organize' })
+  }
+
   const settings = getSettings()
   const existingProjects = listProjectFolders()
-  const imagePath =
-    capture.kind === 'screenshot'
-      ? capture.path
-      : capture.thumbnailPath && pathExists(capture.thumbnailPath)
-        ? capture.thumbnailPath
-        : capture.path
+  let imagePath: string
+  if (cloudOnly && !allowDownload) {
+    imagePath = localThumb || ''
+  } else if (capture.kind === 'screenshot') {
+    imagePath = capture.path
+  } else {
+    imagePath = localThumb || capture.path
+  }
 
-  const ocr = capture.kind === 'screenshot' ? await helperOcr(capture.path) : ''
+  const ocr =
+    capture.kind === 'screenshot' && imagePath && pathExists(imagePath) && (!cloudOnly || allowDownload)
+      ? await helperOcr(imagePath)
+      : ''
   const sig = capture.windowSignature
   const preferred = settings.organizeProvider
   const preferCloud =
@@ -112,30 +147,80 @@ export async function suggestOrganize(captureId: string): Promise<OrganizeSugges
   }
 
   const finalize = (
-    raw: { name?: string | null; project?: string | null; confidence: number; rationale?: string },
+    raw: {
+      name?: string | null
+      project?: string | null
+      confidence: number
+      rationale?: string
+      projectRecommendations?: ProjectRecommendation[] | null
+    },
     provider: OrganizeSuggestion['provider'],
     requireGroundedProject = false
   ): OrganizeSuggestion | null => {
+    let name: string | null = null
+    let project: string | null = null
     const scrubbed = scrubOrganizeFields({
       name: raw.name,
       project: raw.project,
       signals,
       requireGroundedProject
     })
-    if (!scrubbed) return null
+    if (scrubbed) {
+      name = scrubbed.name
+      project = scrubbed.project
+    }
+
+    // Scrub alts with whatever primary we have so far (may promote next).
+    let projectRecommendations = scrubProjectRecommendations({
+      recommendations: raw.projectRecommendations,
+      primaryProject: project,
+      suggestedName: name,
+      signals,
+      requireGroundedProject
+    })
+
+    // Promote first kept recommendation when primary was cleared/empty.
+    if (!project && projectRecommendations.length > 0) {
+      project = projectRecommendations[0].project
+    }
+
+    // Last resort: invent a real project name from image/OCR/window signals.
+    // If we already have a rename, always pair it with a create-new project so
+    // the UI never lands on "set Project manually". Leave project empty only
+    // when the whole suggestion is empty so later providers (Apple FM) can run.
+    let rationale = raw.rationale
+    if (!project) {
+      const invented = inventProjectFromSignals(signals, { suggestedName: name })
+      if (invented) {
+        project = invented
+        if (!rationale) rationale = 'Invented project from capture signals'
+      }
+    }
+
+    // Still nothing usable (no project and no strong rename).
+    if (!project && !name) return null
+
+    projectRecommendations = ensureProjectRecommendations({
+      recommendations: projectRecommendations,
+      primaryProject: project,
+      suggestedName: name,
+      signals
+    })
+
     const suggestion: OrganizeSuggestion = {
       captureId,
-      suggestedName: scrubbed.name,
-      suggestedProject: scrubbed.project,
+      suggestedName: name,
+      suggestedProject: project,
+      projectRecommendations: projectRecommendations.length ? projectRecommendations : undefined,
       confidence: raw.confidence,
-      rationale: raw.rationale,
+      rationale,
       provider
     }
     return usable(suggestion) ? suggestion : null
   }
 
   const fromGemini = async (): Promise<OrganizeSuggestion | null> => {
-    if (!getApiKey('gemini')) return null
+    if (!getApiKey('gemini') || !imagePath) return null
     try {
       const result = await geminiOrganize({
         imagePath,
@@ -152,7 +237,7 @@ export async function suggestOrganize(captureId: string): Promise<OrganizeSugges
   }
 
   const fromOpenAICompat = async (): Promise<OrganizeSuggestion | null> => {
-    if (!getApiKey('openAICompat')) return null
+    if (!getApiKey('openAICompat') || !imagePath) return null
     try {
       const result = await openAICompatOrganize({
         imagePath,
@@ -174,13 +259,9 @@ export async function suggestOrganize(captureId: string): Promise<OrganizeSugges
     return null
   }
 
-  if (preferCloud) {
-    const cloud = await fromPreferredCloud()
-    if (cloud) return cloud
-  }
-
-  const helper = await getHelperStatus()
-  if (settings.organizeProvider === 'appleFM' && helper.appleFMAvailable) {
+  const fromAppleFM = async (requireGroundedProject: boolean): Promise<OrganizeSuggestion | null> => {
+    const helper = await getHelperStatus()
+    if (!helper.appleFMAvailable) return null
     const prompt = JSON.stringify({
       ocr: ocr.slice(0, 3000),
       windowTitle: sig?.windowTitle,
@@ -189,10 +270,10 @@ export async function suggestOrganize(captureId: string): Promise<OrganizeSugges
       url: sig?.url,
       existingProjects: existingProjects.slice(0, 40)
     })
-    const fm = await helperAppleFMSuggest(prompt)
-    if (fm?.name || fm?.project) {
-      // Require grounded projects so SIMnet-style library attractors fall through to vision.
-      const suggestion = finalize(
+    try {
+      const fm = await helperAppleFMSuggest(prompt)
+      if (!fm?.name && !fm?.project) return null
+      return finalize(
         {
           name: fm.name || null,
           project: fm.project || null,
@@ -200,13 +281,31 @@ export async function suggestOrganize(captureId: string): Promise<OrganizeSugges
           rationale: fm.rationale
         },
         'appleFM',
-        true
+        requireGroundedProject
       )
-      if (suggestion) return suggestion
+    } catch (err) {
+      console.warn('Apple FM organize failed', err)
+      return null
     }
   }
 
-  // Cloud fallbacks when preferred path failed / unavailable but a key exists
+  // Preferred path first.
+  if (preferCloud) {
+    const cloud = await fromPreferredCloud()
+    if (cloud) return cloud
+  } else if (preferred === 'appleFM') {
+    // Prefer on-device; require grounding so library attractors fall through to vision.
+    const fm = await fromAppleFM(true)
+    if (fm) return fm
+  }
+
+  // Cloud preferred but empty/failed → Apple FM before heuristics.
+  if (preferCloud) {
+    const fm = await fromAppleFM(false)
+    if (fm) return fm
+  }
+
+  // Remaining cloud providers (Apple-preferred miss, or the non-preferred cloud key).
   if (!preferCloud || preferred !== 'gemini') {
     const gemini = await fromGemini()
     if (gemini) return gemini
@@ -214,6 +313,12 @@ export async function suggestOrganize(captureId: string): Promise<OrganizeSugges
   if (!preferCloud || preferred !== 'openAICompat') {
     const open = await fromOpenAICompat()
     if (open) return open
+  }
+
+  // Apple FM last AI chance when it was not preferred and cloud also failed/unavailable.
+  if (preferred !== 'appleFM' && !preferCloud) {
+    const fm = await fromAppleFM(false)
+    if (fm) return fm
   }
 
   const signal = strongSignalSuggestion(captureId)
@@ -231,11 +336,27 @@ export async function suggestOrganize(captureId: string): Promise<OrganizeSugges
     if (scrubbed) return scrubbed
   }
 
-  // Swift returns nil when unclear — surface empty so UI shows “No suggestions”
-  return emptySuggestion(
-    captureId,
-    settings.organizeProvider === 'appleFM' ? 'appleFM' : 'heuristic'
-  )
+  // Always invent a real project name from capture signals rather than a placeholder.
+  const invented = inventProjectFromSignals(signals)
+  if (invented) {
+    const fallback = finalize(
+      {
+        name: null,
+        project: invented,
+        confidence: 0.4,
+        rationale: 'Invented project from capture signals',
+        projectRecommendations: [
+          { project: invented, reason: 'New project based on what’s in this capture' }
+        ]
+      },
+      'heuristic',
+      false
+    )
+    if (fallback) return fallback
+  }
+
+  // Nothing grounded enough to invent a name — surface empty so UI can retry.
+  return emptySuggestion(captureId, preferred === 'appleFM' ? 'appleFM' : 'heuristic')
 }
 
 function pathExists(p: string): boolean {

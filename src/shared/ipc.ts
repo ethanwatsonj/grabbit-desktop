@@ -3,6 +3,7 @@ export const IPC = {
   settingsSet: 'settings:set',
   settingsPickFolder: 'settings:pick-folder',
   historyList: 'history:list',
+  historyChanged: 'history:changed',
   historyGet: 'history:get',
   historyUpdate: 'history:update',
   historyDelete: 'history:delete',
@@ -59,6 +60,9 @@ export const IPC = {
   windowSelected: 'window:selected',
   windowCancel: 'window:cancel',
   helperStatus: 'helper:status',
+  fileReadDataUrl: 'file:read-data-url',
+  fileCloudStatus: 'file:cloud-status',
+  fileEnsureLocal: 'file:ensure-local',
   appQuit: 'app:quit',
   getRoutePayload: 'route:payload'
 } as const

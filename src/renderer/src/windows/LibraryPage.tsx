@@ -22,6 +22,7 @@ import type {
   ToTidySnapshot
 } from '../../../shared/types'
 import { needsTidying } from '../../../shared/needsTidying'
+import { stripLeadingListMarker } from '../../../shared/projectLabel'
 import { AutoOrganizeButton } from '../design/AutoOrganizeButton'
 import {
   ArrowLeftIcon,
@@ -44,7 +45,7 @@ import {
   SoftDropdownPanel,
   SoftDropdownRow
 } from '../design/SoftDropdown'
-import { SuggestedNameField, TagKindDropdown } from '../design/TagControls'
+import { TagKindDropdown } from '../design/TagControls'
 
 /* ───────────────────────── constants / small helpers ───────────────────────── */
 
@@ -151,6 +152,8 @@ interface RowState {
   didCompleteWithoutSuggestion: boolean
   /** null = fall back to the suggestion's name. */
   selectedName: string | null
+  /** True after the To Tidy name field accepts or edits a name. */
+  nameChosen: boolean
   /** null = fall back to suggestion; '' = explicitly cleared to None. */
   selectedProject: string | null
   acceptedSnapshot: (CaptureLocationSnapshot & { captureId: string }) | null
@@ -169,6 +172,7 @@ function emptyRow(): RowState {
     suggestion: null,
     didCompleteWithoutSuggestion: false,
     selectedName: null,
+    nameChosen: false,
     selectedProject: null,
     acceptedSnapshot: null,
     acceptHandoffName: null,
@@ -187,19 +191,23 @@ const hasRename = (s: OrganizeSuggestion | null | undefined): boolean =>
 
 function effectiveName(row: RowState): string | null {
   if (row.selectedName !== null) {
-    const t = row.selectedName.trim()
+    const t = stripLeadingListMarker(row.selectedName)
     return t ? t : null
   }
-  const n = row.suggestion?.suggestedName?.trim()
+  const n = row.suggestion?.suggestedName
+    ? stripLeadingListMarker(row.suggestion.suggestedName)
+    : ''
   return n ? n : null
 }
 
 function effectiveProject(row: RowState): string | null {
   if (row.selectedProject !== null) {
-    const t = row.selectedProject.trim()
+    const t = stripLeadingListMarker(row.selectedProject)
     return t ? t : null
   }
-  const p = row.suggestion?.suggestedProject?.trim()
+  const p = row.suggestion?.suggestedProject
+    ? stripLeadingListMarker(row.suggestion.suggestedProject)
+    : ''
   return p ? p : null
 }
 
@@ -212,31 +220,153 @@ const showsProjectPicker = (row: RowState): boolean => {
   return hasProject(row.suggestion)
 }
 
+/** Primary Tidy project first, then alternate recommendations. */
+function suggestedProjectNames(row: RowState): string[] {
+  const names: string[] = []
+  const add = (raw?: string | null) => {
+    const t = raw ? stripLeadingListMarker(raw) : ''
+    if (!t) return
+    if (names.some((n) => sameCI(n, t))) return
+    names.push(t)
+  }
+  add(effectiveProject(row) ?? row.suggestion?.suggestedProject)
+  for (const rec of row.suggestion?.projectRecommendations ?? []) add(rec.project)
+  return names
+}
+
+const TO_TIDY_GROUPED_KEY = 'grabbit.toTidyGrouped'
+/** Sentinel for To Tidy rows that still have no suggestion. */
+const PENDING_GROUP = '\u0000pending'
+
+function readToTidyGrouped(): boolean {
+  try {
+    return window.localStorage.getItem(TO_TIDY_GROUPED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function persistToTidyGrouped(grouped: boolean): void {
+  try {
+    window.localStorage.setItem(TO_TIDY_GROUPED_KEY, grouped ? '1' : '0')
+  } catch {
+    /* ignore quota / private mode */
+  }
+}
+
+function displayReviewGroupName(name: string): string {
+  return name === PENDING_GROUP ? 'Pending' : name
+}
+
+/** Destination a To Tidy row is suggested to land in — used by the grouped view. */
+function reviewGroupName(entry: CaptureRecord, row: RowState): string {
+  if (row.trashed) return projectOf(row.trashed.record) ?? NONE_GROUP
+  if (row.acceptedSnapshot) {
+    const handed = row.acceptHandoffProject?.trim()
+    return handed || projectOf(entry) || NONE_GROUP
+  }
+  const suggested = effectiveProject(row)
+  if (suggested) return suggested
+  if (row.suggestion) return NONE_GROUP
+  return PENDING_GROUP
+}
+
+interface ReviewProjectGroup {
+  name: string
+  entries: CaptureRecord[]
+}
+
+function groupReviewEntries(
+  entries: CaptureRecord[],
+  rows: Record<string, RowState>
+): ReviewProjectGroup[] {
+  const buckets = new Map<string, CaptureRecord[]>()
+  const canon = new Map<string, string>()
+  for (const entry of entries) {
+    const row = rows[entry.id] ?? emptyRow()
+    const raw = reviewGroupName(entry, row)
+    const key = raw === PENDING_GROUP ? PENDING_GROUP : raw.toLocaleLowerCase()
+    const name = canon.get(key) ?? raw
+    if (!canon.has(key)) canon.set(key, name)
+    const list = buckets.get(name) ?? []
+    list.push(entry)
+    buckets.set(name, list)
+  }
+  const names = Array.from(buckets.keys())
+  names.sort((a, b) => {
+    const rank = (n: string) => (n === PENDING_GROUP ? 2 : n === NONE_GROUP ? 1 : 0)
+    const d = rank(a) - rank(b)
+    if (d !== 0) return d
+    return a.localeCompare(b, undefined, { sensitivity: 'accent' })
+  })
+  return names.map((name) => ({ name, entries: buckets.get(name) ?? [] }))
+}
+
 /* ───────────────────────── image loading ───────────────────────── */
 
 const dataUrlCache = new Map<string, string>()
 const DATA_URL_CACHE_MAX = 60
 
-function useFileDataUrl(path: string | null, version: string, cache = true): string | null {
-  const key = path ? `${path}|${version}` : null
-  const [url, setUrl] = useState<string | null>(() => (key ? dataUrlCache.get(key) ?? null : null))
+type FileDataUnavailable = 'cloudOnly' | 'downloading' | 'missing'
+
+interface FileDataUrlResult {
+  url: string | null
+  unavailable: FileDataUnavailable | null
+}
+
+function isReadUnavailable(
+  value: unknown
+): value is { unavailable: FileDataUnavailable } {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'unavailable' in value &&
+    (value as { unavailable: string }).unavailable !== undefined
+  )
+}
+
+/**
+ * Load a file as a data URL.
+ * Covers / grids pass `allowDownload: false` so iCloud dataless files stay cold.
+ */
+function useFileDataUrl(
+  path: string | null,
+  version: string,
+  opts?: boolean | { cache?: boolean; allowDownload?: boolean }
+): FileDataUrlResult {
+  const cache = typeof opts === 'boolean' ? opts : opts?.cache !== false
+  const allowDownload = typeof opts === 'boolean' ? true : opts?.allowDownload !== false
+  const key = path ? `${path}|${version}|dl:${allowDownload ? 1 : 0}` : null
+  const [state, setState] = useState<FileDataUrlResult>(() => {
+    if (!key) return { url: null, unavailable: null }
+    const cached = cache ? dataUrlCache.get(key) : undefined
+    return { url: cached ?? null, unavailable: null }
+  })
 
   useEffect(() => {
     if (!key || !path) {
-      setUrl(null)
+      setState({ url: null, unavailable: null })
       return
     }
     const cached = cache ? dataUrlCache.get(key) : undefined
     if (cached) {
-      setUrl(cached)
+      setState({ url: cached, unavailable: null })
       return
     }
-    setUrl(null)
+    setState({ url: null, unavailable: null })
     let cancelled = false
     void (async () => {
       try {
-        const next = (await window.grabbit.readFileDataUrl(path)) as string | null
-        if (!next) return
+        const next = await window.grabbit.readFileDataUrl(path, { allowDownload })
+        if (cancelled) return
+        if (isReadUnavailable(next)) {
+          setState({ url: null, unavailable: next.unavailable })
+          return
+        }
+        if (typeof next !== 'string' || !next) {
+          setState({ url: null, unavailable: null })
+          return
+        }
         if (cache) {
           dataUrlCache.set(key, next)
           if (dataUrlCache.size > DATA_URL_CACHE_MAX) {
@@ -244,17 +374,25 @@ function useFileDataUrl(path: string | null, version: string, cache = true): str
             if (oldest !== undefined) dataUrlCache.delete(oldest)
           }
         }
-        if (!cancelled) setUrl(next)
+        setState({ url: next, unavailable: null })
       } catch {
-        /* ignore */
+        if (!cancelled) setState({ url: null, unavailable: null })
       }
     })()
     return () => {
       cancelled = true
     }
-  }, [key, path, cache])
+  }, [key, path, cache, allowDownload])
 
-  return url
+  return state
+}
+
+/**
+ * Prefer Application Support thumb. Fallback to the destination file is OK —
+ * callers pass allowDownload:false so cloud-only originals stay cold.
+ */
+function coverSourcePath(entry: CaptureRecord): string | null {
+  return entry.thumbnailPath ?? entry.path
 }
 
 /* ───────────────────────── page ───────────────────────── */
@@ -320,6 +458,8 @@ export function LibraryPage() {
   const [reviewIds, setReviewIds] = useState<string[] | null>(null)
   const reviewIdsRef = useRef(reviewIds)
   reviewIdsRef.current = reviewIds
+  /** True while the open review session is the To Tidy queue, so new drops can join it. */
+  const reviewFromQueueRef = useRef(false)
   /** Post-accept entries pinned by id so reload/remap races can’t drop tombstones. */
   const reviewPinsRef = useRef<Map<string, CaptureRecord>>(new Map())
   const [reviewTick, setReviewTick] = useState(0)
@@ -340,6 +480,7 @@ export function LibraryPage() {
   }, [])
 
   const clearReviewSession = useCallback(() => {
+    reviewFromQueueRef.current = false
     reviewIdsRef.current = null
     reviewPinsRef.current.clear()
     setReviewIds(null)
@@ -349,6 +490,7 @@ export function LibraryPage() {
   const beginReviewSession = useCallback(
     (ordered: string[]) => {
       const ids = ordered.filter(Boolean)
+      reviewFromQueueRef.current = false
       reviewPinsRef.current.clear()
       reviewIdsRef.current = ids.length ? ids : null
       setReviewIds(ids.length ? ids : null)
@@ -485,11 +627,13 @@ export function LibraryPage() {
     }
     window.addEventListener('focus', onFocus)
     document.addEventListener('visibilitychange', onVisible)
+    const unsubHistory = window.grabbit.onHistoryChanged(() => scheduleReload())
     return () => {
       window.removeEventListener('focus', onFocus)
       document.removeEventListener('visibilitychange', onVisible)
+      unsubHistory()
     }
-  }, [reload])
+  }, [reload, scheduleReload])
 
   const filteredEntries = useMemo(() => {
     if (mediaFilters.length === 0) return entries
@@ -592,6 +736,7 @@ export function LibraryPage() {
             r.suggestion = null
             r.didCompleteWithoutSuggestion = false
             r.selectedName = null
+            r.nameChosen = false
             r.selectedProject = null
           })
         }
@@ -658,12 +803,23 @@ export function LibraryPage() {
       const snap = raw as ToTidySnapshot
       setToTidy(snap)
       hydrateFromToTidy(snap)
+      // Keep an open To Tidy review list in sync when files land in None.
+      if (reviewFromQueueRef.current && reviewIdsRef.current) {
+        const seen = new Set(reviewIdsRef.current)
+        const additions = snap.drafts.map((d) => d.captureId).filter((id) => id && !seen.has(id))
+        if (additions.length > 0) {
+          const next = [...reviewIdsRef.current, ...additions]
+          reviewIdsRef.current = next
+          setReviewIds(next)
+          bumpReview()
+        }
+      }
     })
     return () => {
       cancelled = true
       unsub()
     }
-  }, [hydrateFromToTidy])
+  }, [hydrateFromToTidy, bumpReview])
 
   /** File ids are path hashes — follow a capture to its new id after rename / move. */
   const remapId = useCallback(
@@ -852,12 +1008,12 @@ export function LibraryPage() {
     setRenameTarget({ id: entry.id, site })
   }
 
-  const commitRename = async () => {
+  const commitRename = async (overrideName?: string) => {
     const target = renameTarget
     setRenameTarget(null)
     if (!target) return
     const entry = entriesRef.current.find((e) => e.id === target.id)
-    const trimmed = renameDraft.trim()
+    const trimmed = (overrideName ?? renameDraft).trim()
     if (!entry || !trimmed || trimmed === entry.displayName) return
     const res = (await window.grabbit.historyRename(entry.id, trimmed)) as CaptureRecord | null
     if (res) remapId(entry.id, res.id, patchOf(res))
@@ -1043,6 +1199,7 @@ export function LibraryPage() {
           r.suggestion = null
           r.didCompleteWithoutSuggestion = false
           r.selectedName = null
+          r.nameChosen = false
           r.selectedProject = null
           r.acceptedSnapshot = null
         })
@@ -1058,9 +1215,57 @@ export function LibraryPage() {
     [cancelSuggestions, hydrateFromToTidy, updateRow]
   )
 
+  /**
+   * Start Tidy if the item still needs one — never cancels in-flight work.
+   * Used when expanding a To Tidy row that has no suggestion yet.
+   */
+  const ensureSuggestions = useCallback(
+    (ids: Iterable<string>) => {
+      const runIds: string[] = []
+      for (const id of ids) {
+        if (!id) continue
+        const row = rowsRef.current[id]
+        // Already has a usable suggestion or is mid-accept / gone — leave it.
+        if (row?.suggestion || row?.acceptedSnapshot || row?.trashed || row?.isAccepting) continue
+        // Already user-scheduled or loading — don't restart / cancel.
+        if (isSuggestionActive(id)) continue
+        updateRow(id, (r) => {
+          r.isLoading = true
+          r.suggestion = null
+          r.didCompleteWithoutSuggestion = false
+          r.selectedName = null
+          r.nameChosen = false
+          r.selectedProject = null
+          r.acceptedSnapshot = null
+        })
+        if (!scheduledRef.current.includes(id)) scheduledRef.current.push(id)
+        runIds.push(id)
+      }
+      if (runIds.length === 0) return
+      void window.grabbit.toTidyRunNow(runIds).then((raw) => {
+        const snap = raw as ToTidySnapshot
+        setToTidy(snap)
+        hydrateFromToTidy(snap)
+      })
+    },
+    [hydrateFromToTidy, updateRow]
+  )
+
+  // Preview no longer has a Tidy button — quietly finish the open capture in the background.
+  useEffect(() => {
+    if (showBulkReview) return
+    const id = selectedEntry?.id
+    if (!id || !selectedEntry) return
+    const row = rowsRef.current[id]
+    if (row?.trashed || row?.suggestion || row?.didCompleteWithoutSuggestion) return
+    if (!needsTidying(selectedEntry)) return
+    ensureSuggestions([id])
+  }, [showBulkReview, selectedEntry, ensureSuggestions])
+
   const setSuggestedName = (name: string, id: string) =>
     updateRow(id, (r) => {
       r.selectedName = name
+      r.nameChosen = true
     })
   const setSuggestedProject = (project: string, id: string) =>
     updateRow(id, (r) => {
@@ -1076,6 +1281,7 @@ export function LibraryPage() {
     r.suggestion = null
     r.didCompleteWithoutSuggestion = false
     r.selectedName = null
+    r.nameChosen = false
     r.selectedProject = null
     r.isLoading = false
     r.acceptHandoffName = null
@@ -1292,6 +1498,7 @@ export function LibraryPage() {
 
     const sel = new Set(ordered)
     beginReviewSession(ordered)
+    reviewFromQueueRef.current = true
     commitSelection(sel, ordered[0] ?? null)
     if (groupBy === 'project') {
       setExpandedGroups((prev) => {
@@ -1320,7 +1527,10 @@ export function LibraryPage() {
     if (!target) return
     const name = sanitizeProjectName(target.draft)
     if (!name) return
-    if (rowsRef.current[target.id]?.suggestion) setSuggestedProject(name, target.id)
+    // Bulk review still edits a pending suggestion; preview applies the move immediately.
+    const inBulkSuggest =
+      Boolean(reviewIdsRef.current) && Boolean(rowsRef.current[target.id]?.suggestion)
+    if (inBulkSuggest) setSuggestedProject(name, target.id)
     else void moveEntryToProject(target.id, name)
   }
 
@@ -1350,6 +1560,15 @@ export function LibraryPage() {
       }
       if (row.suggestion?.suggestedProject && sameCI(row.suggestion.suggestedProject, from)) {
         row.suggestion = { ...row.suggestion, suggestedProject: to }
+        rowChanged = true
+      }
+      if (row.suggestion?.projectRecommendations?.some((r) => sameCI(r.project, from))) {
+        row.suggestion = {
+          ...row.suggestion,
+          projectRecommendations: row.suggestion.projectRecommendations.map((r) =>
+            sameCI(r.project, from) ? { ...r, project: to } : r
+          )
+        }
         rowChanged = true
       }
       if (row.acceptHandoffProject && sameCI(row.acceptHandoffProject, from)) {
@@ -2010,7 +2229,13 @@ export function LibraryPage() {
                               type="button"
                               className="library-group__name-btn"
                               data-group-name={group.name}
-                              onClick={() => focusGroupHeader(group.name)}
+                              onClick={() => {
+                                focusGroupHeader(group.name)
+                                setExpandedGroups((prev) => {
+                                  if (prev.has(group.name)) return prev
+                                  return new Set(prev).add(group.name)
+                                })
+                              }}
                               onFocus={() => {
                                 if (navFocusGroupRef.current === group.name) return
                                 navFocusGroupRef.current = group.name
@@ -2125,8 +2350,10 @@ export function LibraryPage() {
               commitSelection(keep ? new Set([keep]) : new Set(), keep)
             }}
             onTidy={(e) => requestSuggestions([e.id])}
-            onAcceptAll={() => acceptAllSuggestions(reviewEntries.map((e) => e.id))}
-            onDismissAll={() => dismissAllSuggestions(reviewEntries.map((e) => e.id))}
+            onEnsureTidy={(e) => ensureSuggestions([e.id])}
+            onAcceptAll={(ids) => acceptAllSuggestions(ids)}
+            onDismissAll={(ids) => dismissAllSuggestions(ids)}
+            isToTidy={reviewFromQueueRef.current}
             onAccept={(e) => void acceptWithMotion(e.id)}
             onDismiss={(e) => dismissSuggestion(e.id)}
             onRevert={(e) => void revertSuggestion(e.id)}
@@ -2159,14 +2386,8 @@ export function LibraryPage() {
             renameDraft={renameDraft}
             onRenameDraft={setRenameDraft}
             onBeginRename={() => beginRename(selectedEntry, 'preview')}
-            onCommitRename={() => void commitRename()}
+            onCommitRename={(name) => void commitRename(name)}
             onCancelRename={() => setRenameTarget(null)}
-            onAutoOrganize={() => requestSuggestions([selectedEntry.id])}
-            onAccept={() => void acceptWithMotion(selectedEntry.id)}
-            onDismiss={() => dismissSuggestion(selectedEntry.id)}
-            onSelectName={(n) => setSuggestedName(n, selectedEntry.id)}
-            onSelectProject={(p) => setSuggestedProject(p, selectedEntry.id)}
-            onClearProject={() => clearSuggestedProject(selectedEntry.id)}
             onCreateProject={() => beginCreateProject(selectedEntry.id)}
             onMoveToProject={(name) => void moveEntryToProject(selectedEntry.id, name)}
             onContextMenu={(e) => {
@@ -2540,16 +2761,22 @@ function ProjectPane({
 
 function ProjectGridCell({ entry, onOpen }: { entry: CaptureRecord; onOpen: () => void }) {
   const isVideo = isRecording(entry)
-  const coverPath = isVideo ? entry.thumbnailPath ?? null : entry.path
-  const coverUrl = useFileDataUrl(coverPath, entry.createdAt)
-  // Same as To Tidy: when no persisted cover exists, load the video so the
-  // first frame paints as the preview instead of a placeholder icon.
-  const videoUrl = useFileDataUrl(
+  const { url: coverUrl, unavailable: coverUnavailable } = useFileDataUrl(
+    coverSourcePath(entry),
+    entry.createdAt,
+    { allowDownload: false }
+  )
+  // First-frame stand-in only when local (allowDownload false keeps iCloud cold).
+  const { url: videoUrl } = useFileDataUrl(
     isVideo && !entry.thumbnailPath ? entry.path : null,
     entry.createdAt,
-    false
+    { cache: false, allowDownload: false }
   )
   const videoRef = useRef<HTMLVideoElement>(null)
+  const cloudTitle =
+    coverUnavailable === 'cloudOnly' || coverUnavailable === 'downloading'
+      ? 'Stored in iCloud'
+      : undefined
 
   useEffect(() => {
     const v = videoRef.current
@@ -2569,7 +2796,7 @@ function ProjectGridCell({ entry, onOpen }: { entry: CaptureRecord; onOpen: () =
     thumb = coverUrl ? (
       <img src={coverUrl} alt="" draggable={false} />
     ) : (
-      <span className="library-project__thumb-fallback" aria-hidden>
+      <span className="library-project__thumb-fallback" aria-hidden title={cloudTitle}>
         <ImageIcon />
       </span>
     )
@@ -2588,7 +2815,7 @@ function ProjectGridCell({ entry, onOpen }: { entry: CaptureRecord; onOpen: () =
     )
   } else {
     thumb = (
-      <span className="library-project__thumb-fallback" aria-hidden>
+      <span className="library-project__thumb-fallback" aria-hidden title={cloudTitle}>
         <VideoIcon />
       </span>
     )
@@ -2619,12 +2846,6 @@ function PreviewPane({
   onBeginRename,
   onCommitRename,
   onCancelRename,
-  onAutoOrganize,
-  onAccept,
-  onDismiss,
-  onSelectName,
-  onSelectProject,
-  onClearProject,
   onCreateProject,
   onMoveToProject,
   onContextMenu
@@ -2636,99 +2857,110 @@ function PreviewPane({
   renameDraft: string
   onRenameDraft: (v: string) => void
   onBeginRename: () => void
-  onCommitRename: () => void
+  onCommitRename: (name?: string) => void
   onCancelRename: () => void
-  onAutoOrganize: () => void
-  onAccept: () => void
-  onDismiss: () => void
-  onSelectName: (name: string) => void
-  onSelectProject: (project: string) => void
-  onClearProject: () => void
   onCreateProject: () => void
   onMoveToProject: (name: string) => void
   onContextMenu: (e: ReactMouseEvent) => void
 }) {
-  const [rejecting, setRejecting] = useState(false)
   const skipCommit = useRef(false)
-  const hasUsable = hasProject(row.suggestion) || hasRename(row.suggestion)
-  const showsSuggestionRow = hasUsable && !row.isAccepting
-  const suggestionBlocksAO = row.suggestion !== null || row.isAccepting
-  const existingReadOnly = row.suggestion !== null || row.isAccepting || rejecting
-  const canEditName = !existingReadOnly && !row.isLoading
-
-  useEffect(() => {
-    if (!row.suggestion) setRejecting(false)
-  }, [row.suggestion])
-
+  const nameCellRef = useRef<HTMLDivElement>(null)
   const committedProject = projectOf(entry)
-  const displayedName = row.acceptHandoffName ?? nameOf(entry)
-  const displayedProject = row.acceptHandoffProject ?? committedProject ?? NONE_GROUP
-  const slidesName = row.isAccepting && row.slidesNameOnAccept
-  const slidesProject = row.isAccepting && row.slidesProjectOnAccept
-
-  const reject = () => {
-    if (rejecting) return
-    setRejecting(true)
-    window.setTimeout(() => {
-      onDismiss()
-      setRejecting(false)
-    }, SUGGESTION_ACCEPT_MS)
-  }
+  const displayedName = nameOf(entry)
+  const displayedProject = committedProject ?? NONE_GROUP
+  const suggestedName = effectiveName(row)
+  const suggestedProjects = suggestedProjectNames(row)
+  const showsNameSuggestion =
+    Boolean(suggestedName) &&
+    !sameCI(suggestedName as string, displayedName) &&
+    !sameCI(suggestedName as string, renameDraft.trim())
 
   const isVideo = isRecording(entry)
-  const mediaUrl = useFileDataUrl(entry.path, entry.createdAt, !isVideo)
-  const posterUrl = useFileDataUrl(
+  const {
+    url: mediaUrl,
+    unavailable: mediaUnavailable
+  } = useFileDataUrl(entry.path, entry.createdAt, {
+    cache: !isVideo,
+    allowDownload: true
+  })
+  const { url: posterUrl } = useFileDataUrl(
     isVideo ? entry.thumbnailPath ?? null : null,
-    entry.createdAt
+    entry.createdAt,
+    { allowDownload: false }
   )
+  const previewLoadingLabel =
+    mediaUnavailable === 'cloudOnly' || mediaUnavailable === 'downloading'
+      ? 'Downloading from iCloud…'
+      : 'Loading…'
 
   const nameCell = (
     <div
+      ref={nameCellRef}
       className={[
         'library-name-cell',
         'titlebar-no-drag',
-        isRenaming ? 'is-renaming' : '',
-        canEditName && !isRenaming ? 'is-editable' : '',
-        existingReadOnly || row.isLoading ? 'is-secondary' : ''
+        isRenaming ? 'is-renaming' : 'is-editable',
+        isRenaming && showsNameSuggestion ? 'has-suggest' : '',
+        row.isLoading && !isRenaming ? 'is-secondary' : ''
       ]
         .filter(Boolean)
         .join(' ')}
-      title={canEditName && !isRenaming ? 'Rename' : undefined}
+      title={!isRenaming ? 'Rename' : undefined}
       onClick={() => {
-        if (canEditName && !isRenaming) onBeginRename()
+        if (!isRenaming) onBeginRename()
       }}
     >
       {isRenaming ? (
-        <input
-          className="library-name-cell__input"
-          autoFocus
-          value={renameDraft}
-          spellCheck={false}
-          onFocus={(e) => e.target.select()}
-          onChange={(e) => onRenameDraft(e.target.value)}
-          onBlur={() => {
-            if (skipCommit.current) {
-              skipCommit.current = false
-              return
-            }
-            onCommitRename()
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault()
-              ;(e.target as HTMLInputElement).blur()
-            } else if (e.key === 'Escape') {
-              skipCommit.current = true
-              onCancelRename()
-            }
-          }}
-        />
+        <>
+          <input
+            className="library-name-cell__input"
+            autoFocus
+            value={renameDraft}
+            spellCheck={false}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => onRenameDraft(e.target.value)}
+            onBlur={(e) => {
+              const next = e.relatedTarget as Node | null
+              if (next && nameCellRef.current?.contains(next)) return
+              if (skipCommit.current) {
+                skipCommit.current = false
+                return
+              }
+              onCommitRename()
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                ;(e.target as HTMLInputElement).blur()
+              } else if (e.key === 'Escape') {
+                skipCommit.current = true
+                onCancelRename()
+              }
+            }}
+          />
+          {showsNameSuggestion && suggestedName ? (
+            <div className="library-name-cell__suggest">
+              <span className="library-name-cell__suggest-name" title={suggestedName}>
+                {suggestedName}
+              </span>
+              <button
+                type="button"
+                className="btn ghost compact"
+                title="Accept suggested name"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  skipCommit.current = true
+                  onRenameDraft(suggestedName)
+                  onCommitRename(suggestedName)
+                }}
+              >
+                Accept suggestion
+              </button>
+            </div>
+          ) : null}
+        </>
       ) : row.isLoading ? (
         <ShimmerText active>{displayedName}</ShimmerText>
-      ) : slidesName ? (
-        <SlideUpReplace value={displayedName} className="library-name-cell__slide">
-          <span>{displayedName}</span>
-        </SlideUpReplace>
       ) : (
         <span className="library-name-cell__text">{displayedName}</span>
       )}
@@ -2743,16 +2975,9 @@ function PreviewPane({
             <TagKindDropdown
               selected={displayedProject}
               options={projectOptions}
-              isReadOnly={existingReadOnly}
-              isLoading={row.isLoading}
-              slidesSelectionChanges={slidesProject}
-              onRemove={
-                existingReadOnly || row.isLoading || !committedProject
-                  ? undefined
-                  : () => onMoveToProject('')
-              }
+              suggestedProjects={suggestedProjects}
+              onRemove={!committedProject ? undefined : () => onMoveToProject('')}
               onSelect={(name) => {
-                if (existingReadOnly || row.isLoading) return
                 if (committedProject && sameCI(name, committedProject)) return
                 onMoveToProject(name)
               }}
@@ -2761,67 +2986,8 @@ function PreviewPane({
           </div>
           <span className="library-slash">/</span>
           {nameCell}
-          <span
-            className="titlebar-no-drag library-preview__ao"
-            style={suggestionBlocksAO && !row.isLoading ? { pointerEvents: 'none' } : undefined}
-          >
-            <AutoOrganizeButton isLoading={row.isLoading} onClick={onAutoOrganize} />
-          </span>
         </div>
-
-        {showsSuggestionRow && row.suggestion ? (
-          <div className={`library-suggest-row ${rejecting ? 'is-rejecting' : ''}`}>
-            {showsProjectPicker(row) ? (
-              <div className="titlebar-no-drag">
-                <TagKindDropdown
-                  selected={effectiveProject(row) ?? NONE_GROUP}
-                  options={projectOptions}
-                  onRemove={effectiveProject(row) === null ? undefined : onClearProject}
-                  onSelect={onSelectProject}
-                  onCreateNew={onCreateProject}
-                />
-              </div>
-            ) : null}
-            {showsNameEditor(row) && effectiveName(row) ? (
-              <>
-                <span className="library-slash">/</span>
-                <div className="titlebar-no-drag">
-                  <SuggestedNameField name={effectiveName(row) as string} onCommit={onSelectName} />
-                </div>
-              </>
-            ) : !showsProjectPicker(row) ? (
-              <span className="library-suggest-row__empty">No rename suggested</span>
-            ) : null}
-            <span style={{ flex: 1, minWidth: 12 }} />
-            <div className="library-suggest-row__buttons titlebar-no-drag">
-              <button
-                type="button"
-                className="btn"
-                disabled={rejecting}
-                title="Dismiss suggestion"
-                onClick={reject}
-              >
-                Dismiss
-              </button>
-              <button
-                type="button"
-                className="btn solid"
-                disabled={rejecting}
-                title="Accept rename and project"
-                onClick={onAccept}
-              >
-                Accept Suggestion
-              </button>
-            </div>
-          </div>
-        ) : null}
       </div>
-
-      {row.didCompleteWithoutSuggestion && !row.isLoading && !row.suggestion ? (
-        <p className="library-suggest-empty">
-          No suggestions — set Project manually, or try Tidy again.
-        </p>
-      ) : null}
 
       <div className="library-preview__body">
         {isVideo ? (
@@ -2830,7 +2996,7 @@ function PreviewPane({
           ) : posterUrl ? (
             <img src={posterUrl} alt="" className="is-loading" />
           ) : (
-            <span className="library-preview__loading">Loading…</span>
+            <span className="library-preview__loading">{previewLoadingLabel}</span>
           )
         ) : mediaUrl ? (
           <img
@@ -2840,7 +3006,7 @@ function PreviewPane({
             onDoubleClick={() => void window.grabbit.annotateOpen(entry.id)}
           />
         ) : (
-          <span className="library-preview__loading">Loading…</span>
+          <span className="library-preview__loading">{previewLoadingLabel}</span>
         )}
       </div>
     </div>
@@ -2854,10 +3020,14 @@ interface MultiSelectProps {
   rows: Record<string, RowState>
   projectOptions: string[]
   onBack: () => void
-  /** Run Tidy for a single expanded item that hasn’t been suggested yet. */
+  /** Manual Tidy button — toggles cancel while loading. */
   onTidy: (e: CaptureRecord) => void
-  onAcceptAll: () => void
-  onDismissAll: () => void
+  /** Expand with no suggestion — start Tidy if needed (never cancels). */
+  onEnsureTidy: (e: CaptureRecord) => void
+  onAcceptAll: (ids: string[]) => void
+  onDismissAll: (ids: string[]) => void
+  /** True while this pane is the To Tidy queue review, which can group by project. */
+  isToTidy?: boolean
   onAccept: (e: CaptureRecord) => void
   onDismiss: (e: CaptureRecord) => void
   onRevert: (e: CaptureRecord) => void
@@ -2873,8 +3043,19 @@ interface MultiSelectProps {
 }
 
 function MultiSelectPane(props: MultiSelectProps) {
-  const { entries, rows } = props
+  const { entries, rows, isToTidy = false } = props
   const rowOf = (e: CaptureRecord) => rows[e.id] ?? emptyRow()
+  const [grouped, setGrouped] = useState(() => (isToTidy ? readToTidyGrouped() : false))
+
+  useEffect(() => {
+    if (!isToTidy) setGrouped(false)
+    else setGrouped(readToTidyGrouped())
+  }, [isToTidy])
+
+  const setGroupedView = (next: boolean) => {
+    setGrouped(next)
+    if (isToTidy) persistToTidyGrouped(next)
+  }
 
   const isAnyLoading = entries.some((e) => rowOf(e).isLoading)
   const pendingCount = entries.filter((e) => rowOf(e).suggestion).length
@@ -2889,6 +3070,7 @@ function MultiSelectPane(props: MultiSelectProps) {
   if (imageCount > 0) countParts.push(imageCount === 1 ? '1 image' : `${imageCount} images`)
   if (videoCount > 0) countParts.push(videoCount === 1 ? '1 video' : `${videoCount} videos`)
   const countLabel = countParts.length ? countParts.join(', ') : '0 images'
+  const reviewIds = entries.map((e) => e.id)
 
   const bottomPad = pendingCount > 0 ? 56 : 0
 
@@ -2905,10 +3087,34 @@ function MultiSelectPane(props: MultiSelectProps) {
           <ArrowLeftIcon />
         </button>
         <span className="library-bulk__count">{countLabel}</span>
+        {isToTidy ? (
+          <div className="library-bulk__view titlebar-no-drag" role="group" aria-label="To tidy view">
+            <button
+              type="button"
+              className={`btn-icon ${!grouped ? 'is-active' : ''}`}
+              title="List view"
+              aria-label="List view"
+              aria-pressed={!grouped}
+              onClick={() => setGroupedView(false)}
+            >
+              <ListBulletIcon />
+            </button>
+            <button
+              type="button"
+              className={`btn-icon ${grouped ? 'is-active' : ''}`}
+              title="Group by project"
+              aria-label="Group by project"
+              aria-pressed={grouped}
+              onClick={() => setGroupedView(true)}
+            >
+              <FolderIcon />
+            </button>
+          </div>
+        ) : null}
       </div>
 
       <div className="library-bulk__scroll">
-        <SingleReview {...props} bottomPad={bottomPad} />
+        <SingleReview {...props} bottomPad={bottomPad} grouped={isToTidy && grouped} />
       </div>
 
       {pendingCount > 0 ? (
@@ -2917,7 +3123,7 @@ function MultiSelectPane(props: MultiSelectProps) {
             type="button"
             className="btn"
             disabled={isAnyLoading}
-            onClick={props.onDismissAll}
+            onClick={() => props.onDismissAll(reviewIds)}
             title="Dismiss all pending suggestions"
           >
             Dismiss All
@@ -2926,7 +3132,7 @@ function MultiSelectPane(props: MultiSelectProps) {
             type="button"
             className="btn solid"
             disabled={isAnyLoading || acceptAllCount === 0}
-            onClick={props.onAcceptAll}
+            onClick={() => props.onAcceptAll(reviewIds)}
             title={
               acceptAllCount < pendingCount
                 ? `Accepts suggestions with confidence ≥ 0.7 (${pendingCount - acceptAllCount} lower-confidence left for manual review)`
@@ -2952,15 +3158,22 @@ function BulkThumb({
   expanded?: boolean
 }) {
   const isVideo = isRecording(entry)
-  const coverPath = isVideo ? entry.thumbnailPath ?? null : entry.path
-  const coverUrl = useFileDataUrl(coverPath, entry.createdAt)
-  // Load the full video when expanded, or as a first-frame stand-in when no cover file exists.
-  const videoUrl = useFileDataUrl(
+  const { url: coverUrl, unavailable: coverUnavailable } = useFileDataUrl(
+    coverSourcePath(entry),
+    entry.createdAt,
+    { allowDownload: false }
+  )
+  // Expanded preview may download; collapsed first-frame stand-in stays local-only.
+  const { url: videoUrl } = useFileDataUrl(
     isVideo && (expanded || !entry.thumbnailPath) ? entry.path : null,
     entry.createdAt,
-    false
+    { cache: false, allowDownload: expanded }
   )
   const videoRef = useRef<HTMLVideoElement>(null)
+  const cloudTitle =
+    coverUnavailable === 'cloudOnly' || coverUnavailable === 'downloading'
+      ? 'Stored in iCloud'
+      : undefined
 
   useEffect(() => {
     const v = videoRef.current
@@ -2987,7 +3200,7 @@ function BulkThumb({
         {coverUrl ? (
           <img src={coverUrl} alt="" draggable={false} />
         ) : (
-          <span className="library-bulk-thumb__placeholder">
+          <span className="library-bulk-thumb__placeholder" title={cloudTitle}>
             <ImageIcon />
           </span>
         )}
@@ -2995,10 +3208,21 @@ function BulkThumb({
     )
   }
 
-  // Expanded — looping muted preview in the enlarged thumb.
+  // Prefer the persisted cover image — full video data-URLs are unreliable for
+  // .mov and flood IPC when many To Tidy rows load at once.
+  if (coverUrl && !(expanded && videoUrl)) {
+    return (
+      <div className={className}>
+        <img src={coverUrl} alt="" draggable={false} />
+      </div>
+    )
+  }
+
+  // Expanded — looping muted preview; keep cover as poster while it starts.
   if (expanded && videoUrl) {
     return (
       <div className={className}>
+        {coverUrl ? <img src={coverUrl} alt="" draggable={false} /> : null}
         <video
           ref={videoRef}
           src={videoUrl}
@@ -3009,15 +3233,6 @@ function BulkThumb({
           autoPlay
           draggable={false}
         />
-      </div>
-    )
-  }
-
-  // Collapsed — still cover only (no playback).
-  if (coverUrl) {
-    return (
-      <div className={className}>
-        <img src={coverUrl} alt="" draggable={false} />
       </div>
     )
   }
@@ -3040,7 +3255,7 @@ function BulkThumb({
 
   return (
     <div className={className}>
-      <span className="library-bulk-thumb__placeholder">
+      <span className="library-bulk-thumb__placeholder" title={cloudTitle}>
         <VideoIcon />
       </span>
     </div>
@@ -3218,24 +3433,33 @@ function nextFocusId(
 ): string | null {
   const idx = entries.findIndex((e) => e.id === fromId)
   if (idx < 0) return pickFocusId(entries, rows, null)
+  // Always the next focusable neighbor (wraps) — never skip ahead to a ready suggestion.
   const ordered = [...entries.slice(idx + 1), ...entries.slice(0, idx)]
-  const next =
-    ordered.find((e) => {
-      const r = rows[e.id]
-      if (!isFocusableRow(r)) return false
-      return Boolean(r?.suggestion) || Boolean(r?.isLoading)
-    }) ?? ordered.find((e) => isFocusableRow(rows[e.id]))
-  return next?.id ?? null
+  return ordered.find((e) => isFocusableRow(rows[e.id]))?.id ?? null
 }
 
 /** Grammarly-style review: items stay put; click expands/collapses in place. */
-function SingleReview(props: MultiSelectProps & { bottomPad: number }) {
-  const { entries, rows, bottomPad } = props
+function SingleReview(props: MultiSelectProps & { bottomPad: number; grouped?: boolean }) {
+  const { entries, rows, bottomPad, onEnsureTidy, grouped = false } = props
+  const groups = useMemo(() => groupReviewEntries(entries, rows), [entries, rows])
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set())
+  const visibleEntries = useMemo(() => {
+    if (!grouped) return entries
+    return groups.flatMap((group) =>
+      collapsedGroups.has(group.name) ? [] : group.entries
+    )
+  }, [grouped, entries, groups, collapsedGroups])
   const [expandedId, setExpandedId] = useState<string | null>(() =>
-    pickFocusId(entries, rows, null)
+    pickFocusId(visibleEntries, rows, null)
   )
   /** Prefer this id after Undo trash — wins over auto-advance when rows reload. */
   const pendingExpandRef = useRef<string | null>(null)
+  const onEnsureTidyRef = useRef(onEnsureTidy)
+  onEnsureTidyRef.current = onEnsureTidy
+  const entriesRef = useRef(entries)
+  entriesRef.current = entries
+  const visibleRef = useRef(visibleEntries)
+  visibleRef.current = visibleEntries
 
   useEffect(() => {
     setExpandedId((prev) => {
@@ -3248,62 +3472,191 @@ function SingleReview(props: MultiSelectProps & { bottomPad: number }) {
         }
         return pending
       }
-      if (prev && entries.some((e) => e.id === prev) && isFocusableRow(rows[prev])) return prev
+      if (prev && visibleEntries.some((e) => e.id === prev) && isFocusableRow(rows[prev])) {
+        return prev
+      }
+      if (prev && entries.some((e) => e.id === prev) && isFocusableRow(rows[prev])) {
+        // Grouped view: keep the expanded row even if its project group is collapsed.
+        if (grouped) return prev
+      }
       // Auto-pick when the expanded item left, was trashed, or list reshuffled.
-      if (prev) return pickFocusId(entries, rows, null)
+      if (prev) return pickFocusId(visibleEntries, rows, null)
       return null
     })
-  }, [entries, rows])
+  }, [entries, rows, visibleEntries, grouped])
+
+  const expandEntry = (entry: CaptureRecord) => {
+    pendingExpandRef.current = null
+    if (grouped) {
+      const groupName = reviewGroupName(entry, rows[entry.id] ?? emptyRow())
+      setCollapsedGroups((prev) => {
+        let changed = false
+        const next = new Set(prev)
+        prev.forEach((name) => {
+          if (name === groupName || sameCI(name, groupName)) {
+            next.delete(name)
+            changed = true
+          }
+        })
+        return changed ? next : prev
+      })
+    }
+    setExpandedId(entry.id)
+    onEnsureTidyRef.current(entry)
+  }
+
+  // Initial / auto-picked expand — same ensure path as a click.
+  useEffect(() => {
+    if (!expandedId) return
+    const entry = entriesRef.current.find((e) => e.id === expandedId)
+    if (!entry) return
+    onEnsureTidyRef.current(entry)
+  }, [expandedId])
 
   const advanceThen = (id: string, action: (e: CaptureRecord) => void, entry: CaptureRecord) => {
-    const next = nextFocusId(entries, rows, id)
+    const next = nextFocusId(visibleRef.current, rows, id)
     pendingExpandRef.current = null
-    setExpandedId(next && next !== id ? next : null)
+    if (next && next !== id) {
+      const nextEntry = entries.find((e) => e.id === next)
+      if (nextEntry) expandEntry(nextEntry)
+      else setExpandedId(next)
+    } else {
+      setExpandedId(null)
+    }
     action(entry)
+  }
+
+  const renderItem = (entry: CaptureRecord) => {
+    const row = rows[entry.id] ?? emptyRow()
+    const expanded = entry.id === expandedId && !row.trashed && !row.acceptedSnapshot
+    return (
+      <BulkSingleItem
+        key={entry.id}
+        {...props}
+        entry={entry}
+        row={row}
+        expanded={expanded}
+        card={grouped}
+        onToggle={() => {
+          if (row.trashed || row.acceptedSnapshot) return
+          if (expanded) {
+            pendingExpandRef.current = null
+            setExpandedId(null)
+            return
+          }
+          expandEntry(entry)
+        }}
+        onAccept={(e) => advanceThen(e.id, props.onAccept, e)}
+        onDismiss={(e) => advanceThen(e.id, props.onDismiss, e)}
+        onTrash={(e) => advanceThen(e.id, props.onTrash, e)}
+        onUndoTrash={(e) => {
+          // Lock expand target only after restore succeeds — a failed undo used
+          // to setExpandedId on the tombstone, then auto-pick another row (screen jump).
+          pendingExpandRef.current = e.id
+          void Promise.resolve(props.onUndoTrash(e)).then((restoredId) => {
+            if (!restoredId) {
+              pendingExpandRef.current = null
+              return
+            }
+            pendingExpandRef.current = restoredId
+            const restored = entriesRef.current.find((x) => x.id === restoredId)
+            if (restored) expandEntry(restored)
+            else setExpandedId(restoredId)
+          })
+        }}
+      />
+    )
   }
 
   return (
     <div
-      className="library-bulk-single"
+      className={`library-bulk-single ${grouped ? 'is-grouped' : ''}`}
       style={{ paddingBottom: bottomPad + 8 }}
       role="list"
       aria-label="To tidy"
     >
-      {entries.map((entry) => {
-        const row = rows[entry.id] ?? emptyRow()
-        const expanded =
-          entry.id === expandedId && !row.trashed && !row.acceptedSnapshot
-        return (
-          <BulkSingleItem
-            key={entry.id}
-            {...props}
-            entry={entry}
-            row={row}
-            expanded={expanded}
-            onToggle={() => {
-              if (row.trashed || row.acceptedSnapshot) return
-              pendingExpandRef.current = null
-              setExpandedId(expanded ? null : entry.id)
-            }}
-            onAccept={(e) => advanceThen(e.id, props.onAccept, e)}
-            onDismiss={(e) => advanceThen(e.id, props.onDismiss, e)}
-            onTrash={(e) => advanceThen(e.id, props.onTrash, e)}
-            onUndoTrash={(e) => {
-              // Lock expand target only after restore succeeds — a failed undo used
-              // to setExpandedId on the tombstone, then auto-pick another row (screen jump).
-              pendingExpandRef.current = e.id
-              void Promise.resolve(props.onUndoTrash(e)).then((restoredId) => {
-                if (!restoredId) {
-                  pendingExpandRef.current = null
-                  return
-                }
-                pendingExpandRef.current = restoredId
-                setExpandedId(restoredId)
-              })
-            }}
-          />
-        )
-      })}
+      {grouped
+        ? groups.map((group) => {
+            const collapsed = collapsedGroups.has(group.name)
+            const ids = group.entries.map((e) => e.id)
+            const pending = group.entries.filter((e) => rows[e.id]?.suggestion).length
+            const acceptCount = group.entries.filter((e) => {
+              const s = rows[e.id]?.suggestion
+              return Boolean(s && s.confidence >= ACCEPT_ALL_MIN_CONFIDENCE)
+            }).length
+            const label = displayReviewGroupName(group.name)
+            return (
+              <section
+                key={group.name}
+                className="library-bulk-group"
+                role="group"
+                aria-label={label}
+              >
+                <div className="library-bulk-group__header">
+                  <button
+                    type="button"
+                    className="library-bulk-group__disclosure"
+                    aria-label={collapsed ? `Expand ${label}` : `Collapse ${label}`}
+                    aria-expanded={!collapsed}
+                    onClick={() => {
+                      setCollapsedGroups((prev) => {
+                        const next = new Set(prev)
+                        if (next.has(group.name)) next.delete(group.name)
+                        else next.add(group.name)
+                        return next
+                      })
+                    }}
+                  >
+                    {collapsed ? <ChevronRightIcon /> : <ChevronDownIcon />}
+                  </button>
+                  <button
+                    type="button"
+                    className="library-bulk-group__title"
+                    onClick={() => {
+                      setCollapsedGroups((prev) => {
+                        const next = new Set(prev)
+                        if (next.has(group.name)) next.delete(group.name)
+                        else next.add(group.name)
+                        return next
+                      })
+                    }}
+                  >
+                    <span className="library-bulk-group__name">{label}</span>
+                    <span className="library-bulk-group__count">
+                      {group.entries.length === 1 ? '1 file' : `${group.entries.length} files`}
+                    </span>
+                  </button>
+                  {pending > 0 ? (
+                    <div className="library-bulk-group__actions">
+                      <button
+                        type="button"
+                        className="btn"
+                        title={`Dismiss suggestions for ${label}`}
+                        onClick={() => props.onDismissAll(ids)}
+                      >
+                        Dismiss
+                      </button>
+                      <button
+                        type="button"
+                        className="btn solid"
+                        disabled={acceptCount === 0}
+                        title={`Accept suggestions for ${label}`}
+                        onClick={() => props.onAcceptAll(ids)}
+                      >
+                        {acceptCount > 0 ? `Accept (${acceptCount})` : 'Accept'}
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+                {collapsed ? null : (
+                  <div className="library-bulk-group__grid" role="list">
+                    {group.entries.map(renderItem)}
+                  </div>
+                )}
+              </section>
+            )
+          })
+        : entries.map(renderItem)}
     </div>
   )
 }
@@ -3312,6 +3665,7 @@ function BulkSingleItem({
   entry,
   row,
   expanded,
+  card = false,
   onToggle,
   projectOptions,
   onTidy,
@@ -3330,6 +3684,8 @@ function BulkSingleItem({
   entry: CaptureRecord
   row: RowState
   expanded: boolean
+  /** Grouped To Tidy uses thumbnail cards instead of review rows. */
+  card?: boolean
   onToggle: () => void
 }) {
   const handoff = row.isAccepting
@@ -3343,9 +3699,78 @@ function BulkSingleItem({
   const suggestProject = effectiveProject(row) ?? committedProject ?? NONE_GROUP
   const suggestName = effectiveName(row) ?? nameOf(entry)
   const suggestText = `${suggestProject} / ${suggestName}`
+  const projectRecs =
+    row.suggestion?.projectRecommendations
+      ?.map((r) => ({ ...r, project: stripLeadingListMarker(r.project) }))
+      .filter((r) => r.project) ?? []
+  const activeProject = effectiveProject(row)
+  const tidySuggestedName = row.suggestion?.suggestedName
+    ? stripLeadingListMarker(row.suggestion.suggestedName) || null
+    : null
+  const committedDraftName =
+    row.nameChosen && row.selectedName?.trim()
+      ? stripLeadingListMarker(row.selectedName) || nameOf(entry)
+      : nameOf(entry)
+  const nameCellRef = useRef<HTMLDivElement>(null)
+  const skipNameCommit = useRef(false)
+  const [nameEditing, setNameEditing] = useState(false)
+  const [nameDraft, setNameDraft] = useState(committedDraftName)
+  const showsNameSuggestion =
+    Boolean(tidySuggestedName) &&
+    !sameCI(tidySuggestedName as string, committedDraftName) &&
+    !sameCI(tidySuggestedName as string, nameDraft.trim())
+
+  useEffect(() => {
+    if (!expanded) setNameEditing(false)
+  }, [expanded])
+
+  useEffect(() => {
+    if (!nameEditing) setNameDraft(committedDraftName)
+  }, [committedDraftName, nameEditing])
+
+  const beginNameEdit = () => {
+    setNameDraft(committedDraftName)
+    setNameEditing(true)
+  }
+
+  const commitNameDraft = (override?: string) => {
+    const trimmed = (override ?? nameDraft).trim()
+    setNameEditing(false)
+    if (!trimmed || sameCI(trimmed, committedDraftName)) return
+    onSelectName(trimmed, entry.id)
+  }
 
   if (row.trashed) {
     const trashedName = nameOf(row.trashed.record)
+    if (card) {
+      return (
+        <div className="library-bulk-tidy-card is-trashed" role="listitem">
+          <div className="library-bulk-tidy-card__thumb">
+            <BulkThumb entry={row.trashed.record} className="library-bulk-thumb is-fill" />
+          </div>
+          <div className="library-bulk-tidy-card__body">
+            <span className="library-bulk-tidy-card__title">{trashedName}</span>
+            <span className="library-bulk-tidy-card__meta">Moved to trash</span>
+            <span className="library-bulk-single-trash-actions">
+              <button
+                type="button"
+                onClick={() => onUndoTrash(entry)}
+                onDoubleClick={(e) => e.stopPropagation()}
+              >
+                Undo
+              </button>
+              <button
+                type="button"
+                onClick={() => onShowTrashedInFinder(entry)}
+                onDoubleClick={(e) => e.stopPropagation()}
+              >
+                Show in Finder
+              </button>
+            </span>
+          </div>
+        </div>
+      )
+    }
     return (
       <div className="library-bulk-single-item is-trashed" role="listitem">
         <div className="library-bulk-single-row">
@@ -3377,6 +3802,37 @@ function BulkSingleItem({
 
   // Accepted — stay collapsed as a tidied tombstone (no re-expand).
   if (row.acceptedSnapshot) {
+    if (card) {
+      return (
+        <div className="library-bulk-tidy-card is-tidied" role="listitem">
+          <div className="library-bulk-tidy-card__thumb">
+            <BulkThumb entry={entry} className="library-bulk-thumb is-fill" />
+          </div>
+          <div className="library-bulk-tidy-card__body">
+            <span className="library-bulk-tidy-card__title">{pathText}</span>
+            <span className="library-bulk-tidy-card__meta">Tidied</span>
+            <span className="library-bulk-single-tidied-actions">
+              <button
+                type="button"
+                title="Undo tidy"
+                onClick={() => onRevert(entry)}
+                onDoubleClick={(e) => e.stopPropagation()}
+              >
+                Undo
+              </button>
+              <button
+                type="button"
+                title="View capture"
+                onClick={() => onOpen(entry)}
+                onDoubleClick={(e) => e.stopPropagation()}
+              >
+                View
+              </button>
+            </span>
+          </div>
+        </div>
+      )
+    }
     return (
       <div className="library-bulk-single-item is-tidied" role="listitem">
         <div className="library-bulk-single-row">
@@ -3408,6 +3864,63 @@ function BulkSingleItem({
     )
   }
 
+  if (card && !expanded) {
+    return (
+      <div
+        className="library-bulk-tidy-card"
+        role="listitem"
+        onClick={(e) => {
+          if ((e.target as HTMLElement).closest('button, input, a, [role="button"]')) return
+          onToggle()
+        }}
+      >
+        <div
+          className="library-bulk-tidy-card__thumb"
+          role="button"
+          tabIndex={0}
+          title="Expand suggestion"
+          aria-label={`Expand ${nameOf(entry)}`}
+          onClick={onToggle}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              onToggle()
+            }
+          }}
+        >
+          <BulkThumb entry={entry} className="library-bulk-thumb is-fill" />
+          {row.isLoading ? (
+            <span className="library-bulk-tidy-card__loading" title="Tidying…">
+              <RabbitHopLoader size="compact" isAnimating />
+            </span>
+          ) : null}
+          {row.suggestion && !row.isLoading ? (
+            <span className="library-bulk-single-badge" aria-hidden />
+          ) : null}
+        </div>
+        <div className="library-bulk-tidy-card__body">
+          <button
+            type="button"
+            className="library-bulk-tidy-card__title"
+            aria-expanded={false}
+            onClick={onToggle}
+          >
+            {row.isLoading ? (
+              <ShimmerText active>{hasSuggestion ? suggestText : pathText}</ShimmerText>
+            ) : hasSuggestion ? (
+              suggestText
+            ) : (
+              pathText
+            )}
+          </button>
+          <span className="library-bulk-tidy-card__meta">
+            {row.isLoading ? <ShimmerText active>{pathText}</ShimmerText> : pathText}
+          </span>
+        </div>
+      </div>
+    )
+  }
+
   const onThumbClick = () => {
     if (expanded) onOpen(entry)
     else onToggle()
@@ -3415,7 +3928,7 @@ function BulkSingleItem({
 
   return (
     <div
-      className={`library-bulk-single-item ${expanded ? 'is-expanded' : ''}`}
+      className={`library-bulk-single-item ${expanded ? 'is-expanded' : ''} ${card ? 'is-card' : ''}`}
       role="listitem"
       onClick={
         expanded
@@ -3488,6 +4001,7 @@ function BulkSingleItem({
                       : (committedProject ?? NONE_GROUP)
                   }
                   options={projectOptions}
+                  suggestedProjects={suggestedProjectNames(row)}
                   onRemove={
                     (showsProjectPicker(row)
                       ? effectiveProject(row) !== null
@@ -3499,10 +4013,75 @@ function BulkSingleItem({
                   onCreateNew={() => onCreateProject(entry.id)}
                 />
                 <Slash />
-                <SuggestedNameField
-                  name={effectiveName(row) ?? nameOf(entry)}
-                  onCommit={(n) => onSelectName(n, entry.id)}
-                />
+                <div
+                  ref={nameCellRef}
+                  className={[
+                    'library-name-cell',
+                    'titlebar-no-drag',
+                    nameEditing ? 'is-renaming' : 'is-editable',
+                    nameEditing && showsNameSuggestion ? 'has-suggest' : ''
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  title={!nameEditing ? 'Edit suggested name' : undefined}
+                  onClick={() => {
+                    if (!nameEditing) beginNameEdit()
+                  }}
+                >
+                  {nameEditing ? (
+                    <>
+                      <input
+                        className="library-name-cell__input"
+                        autoFocus
+                        value={nameDraft}
+                        spellCheck={false}
+                        onFocus={(e) => e.target.select()}
+                        onChange={(e) => setNameDraft(e.target.value)}
+                        onBlur={(e) => {
+                          const next = e.relatedTarget as Node | null
+                          if (next && nameCellRef.current?.contains(next)) return
+                          if (skipNameCommit.current) {
+                            skipNameCommit.current = false
+                            return
+                          }
+                          commitNameDraft()
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            ;(e.target as HTMLInputElement).blur()
+                          } else if (e.key === 'Escape') {
+                            skipNameCommit.current = true
+                            setNameDraft(committedDraftName)
+                            setNameEditing(false)
+                          }
+                        }}
+                      />
+                      {showsNameSuggestion && tidySuggestedName ? (
+                        <div className="library-name-cell__suggest">
+                          <span className="library-name-cell__suggest-name" title={tidySuggestedName}>
+                            {tidySuggestedName}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn ghost compact"
+                            title="Accept suggested name"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              skipNameCommit.current = true
+                              setNameDraft(tidySuggestedName)
+                              commitNameDraft(tidySuggestedName)
+                            }}
+                          >
+                            Accept suggestion
+                          </button>
+                        </div>
+                      ) : null}
+                    </>
+                  ) : (
+                    <span className="library-name-cell__text">{committedDraftName}</span>
+                  )}
+                </div>
               </div>
             </div>
           ) : handoff ? (
@@ -3559,6 +4138,43 @@ function BulkSingleItem({
             <span className="library-bulk-single-badge" aria-hidden />
           ) : null}
         </div>
+
+        {hasSuggestion && projectRecs.length > 0 ? (
+          <div
+            className="library-bulk-project-recs"
+            aria-hidden={!expanded}
+            {...(!expanded ? { inert: true } : {})}
+          >
+            <div className="library-bulk-project-recs__header" id={`other-projects-${entry.id}`}>
+              Other project suggestions
+            </div>
+            <div
+              className="library-bulk-project-recs__list"
+              role="listbox"
+              aria-labelledby={`other-projects-${entry.id}`}
+            >
+              {projectRecs.map((rec) => {
+                const isActive = Boolean(activeProject && sameCI(activeProject, rec.project))
+                return (
+                  <button
+                    key={rec.project}
+                    type="button"
+                    role="option"
+                    aria-selected={isActive}
+                    className={`library-bulk-project-rec ${isActive ? 'is-active' : ''}`}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onSelectProject(rec.project, entry.id)
+                    }}
+                  >
+                    <span className="library-bulk-project-rec__name">{rec.project}</span>
+                    <span className="library-bulk-project-rec__reason">{rec.reason}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        ) : null}
       </div>
     </div>
   )

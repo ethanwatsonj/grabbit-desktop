@@ -4,6 +4,7 @@ import { ChevronDownIcon, CircleBackslashIcon, FolderIcon, PlusIcon } from './Ic
 import { ShimmerText } from './Shimmer'
 import { SlideUpReplace } from './SlideUpReplace'
 import { SoftDropdownDivider, SoftDropdownPanel, SoftDropdownRow } from './SoftDropdown'
+import { stripLeadingListMarker } from '../../../shared/projectLabel'
 
 function isEmptyProject(value: string): boolean {
   const t = value.trim()
@@ -17,6 +18,7 @@ function isEmptyProject(value: string): boolean {
 export function TagKindDropdown({
   selected,
   options,
+  suggestedProjects = [],
   isReadOnly = false,
   isLoading = false,
   slidesSelectionChanges = false,
@@ -27,6 +29,8 @@ export function TagKindDropdown({
 }: {
   selected: string
   options: string[]
+  /** Tidy project fits, shown at the top of the menu with a Suggested badge. */
+  suggestedProjects?: string[]
   isReadOnly?: boolean
   isLoading?: boolean
   slidesSelectionChanges?: boolean
@@ -119,6 +123,12 @@ export function TagKindDropdown({
     }
     applySelection(trimmed)
   }
+
+  const suggested = suggestedProjects
+    .map((name) => stripLeadingListMarker(name))
+    .filter((name, i, all) => name && all.findIndex((other) => other.toLowerCase() === name.toLowerCase()) === i)
+  const suggestedKeys = new Set(suggested.map((name) => name.toLowerCase()))
+  const restOptions = options.filter((name) => !suggestedKeys.has(name.toLowerCase()))
 
   const usesSlide = slidesSelectionChanges && blocksEditing && !isLoading && !focused
   const textTone = emptySelection
@@ -219,7 +229,19 @@ export function TagKindDropdown({
               ref={menuRef}
               style={{ position: 'fixed', top: menuPos.top, left: menuPos.left, zIndex: 80 }}
             >
-              {options.map((name) => (
+              {suggested.map((name) => (
+                <SoftDropdownRow
+                  key={`suggested-${name}`}
+                  title={name}
+                  icon={<FolderIcon />}
+                  badge="Suggested"
+                  isSelected={name.toLowerCase() === selected.toLowerCase()}
+                  onSelect={() => applySelection(name)}
+                  onRequestClose={() => setMenuOpen(false)}
+                />
+              ))}
+              {suggested.length > 0 && restOptions.length > 0 ? <SoftDropdownDivider /> : null}
+              {restOptions.map((name) => (
                 <SoftDropdownRow
                   key={name}
                   title={name}
@@ -229,7 +251,7 @@ export function TagKindDropdown({
                   onRequestClose={() => setMenuOpen(false)}
                 />
               ))}
-              {options.length > 0 ? <SoftDropdownDivider /> : null}
+              {restOptions.length > 0 || suggested.length > 0 ? <SoftDropdownDivider /> : null}
               {onRemove && !emptySelection ? (
                 <SoftDropdownRow
                   title="None"

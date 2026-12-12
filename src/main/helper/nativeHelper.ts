@@ -133,6 +133,69 @@ export async function helperAppleFMDescribe(prompt: string): Promise<string | nu
   }
 }
 
+export interface HelperCloudStatus {
+  isUbiquitous: boolean
+  downloadingStatus: 'notDownloaded' | 'downloaded' | 'current' | 'unknown'
+  isDataless: boolean
+  isDownloading: boolean
+  fileSize: number
+  fileAllocatedSize: number
+}
+
+/** Metadata-only probe — never opens file contents. Missing helper → treat as local. */
+export async function helperCloudStatus(filePath: string): Promise<HelperCloudStatus | null> {
+  const helperPath = resolveHelperPath()
+  if (!helperPath || process.platform !== 'darwin') return null
+  try {
+    const { stdout } = await execFileAsync(helperPath, ['cloud-status', filePath], {
+      timeout: 5000
+    })
+    const parsed = JSON.parse(stdout) as Partial<HelperCloudStatus>
+    return {
+      isUbiquitous: Boolean(parsed.isUbiquitous),
+      downloadingStatus:
+        parsed.downloadingStatus === 'notDownloaded' ||
+        parsed.downloadingStatus === 'downloaded' ||
+        parsed.downloadingStatus === 'current'
+          ? parsed.downloadingStatus
+          : 'unknown',
+      isDataless: Boolean(parsed.isDataless),
+      isDownloading: Boolean(parsed.isDownloading),
+      fileSize: Number(parsed.fileSize) || 0,
+      fileAllocatedSize: Number(parsed.fileAllocatedSize) || 0
+    }
+  } catch {
+    return null
+  }
+}
+
+/** Trigger iCloud materialization and wait until local (or timeout). */
+export async function helperStartDownload(filePath: string): Promise<HelperCloudStatus | null> {
+  const helperPath = resolveHelperPath()
+  if (!helperPath || process.platform !== 'darwin') return null
+  try {
+    const { stdout } = await execFileAsync(helperPath, ['start-download', filePath], {
+      timeout: 70000
+    })
+    const parsed = JSON.parse(stdout) as Partial<HelperCloudStatus>
+    return {
+      isUbiquitous: Boolean(parsed.isUbiquitous),
+      downloadingStatus:
+        parsed.downloadingStatus === 'notDownloaded' ||
+        parsed.downloadingStatus === 'downloaded' ||
+        parsed.downloadingStatus === 'current'
+          ? parsed.downloadingStatus
+          : 'unknown',
+      isDataless: Boolean(parsed.isDataless),
+      isDownloading: Boolean(parsed.isDownloading),
+      fileSize: Number(parsed.fileSize) || 0,
+      fileAllocatedSize: Number(parsed.fileAllocatedSize) || 0
+    }
+  } catch {
+    return null
+  }
+}
+
 export async function helperScreenshot(opts: {
   mode: 'fullscreen' | 'region' | 'window'
   outputPath: string
