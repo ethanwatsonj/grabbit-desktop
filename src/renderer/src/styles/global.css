@@ -3822,7 +3822,7 @@ button {
   min-height: 0;
   overflow: auto;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: var(--space-md);
   align-content: start;
   padding: var(--space-sm) var(--space-md) var(--space-md);
@@ -3875,6 +3875,24 @@ button {
   height: 100%;
   object-fit: cover;
   pointer-events: none;
+}
+
+.library-project__thumb.is-contained {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+}
+
+.library-project__thumb img.is-contained {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border: 1px solid var(--border-on-panel);
+  border-radius: var(--radius-sm);
 }
 
 .library-project__thumb-fallback {

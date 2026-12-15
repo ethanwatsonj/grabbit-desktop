@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -2772,11 +2773,26 @@ function ProjectGridCell({ entry, onOpen }: { entry: CaptureRecord; onOpen: () =
     entry.createdAt,
     { cache: false, allowDownload: false }
   )
+  const imgRef = useRef<HTMLImageElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
+  const [portraitPhoto, setPortraitPhoto] = useState(false)
   const cloudTitle =
     coverUnavailable === 'cloudOnly' || coverUnavailable === 'downloading'
       ? 'Stored in iCloud'
       : undefined
+
+  useLayoutEffect(() => {
+    const img = imgRef.current
+    if (isVideo || !img || !coverUrl) {
+      setPortraitPhoto(false)
+      return
+    }
+    const sync = () => {
+      setPortraitPhoto(img.naturalWidth > 0 && img.naturalHeight > img.naturalWidth)
+    }
+    if (img.complete) sync()
+    else setPortraitPhoto(false)
+  }, [coverUrl, isVideo])
 
   useEffect(() => {
     const v = videoRef.current
@@ -2791,10 +2807,22 @@ function ProjectGridCell({ entry, onOpen }: { entry: CaptureRecord; onOpen: () =
     }
   }, [isVideo, videoUrl])
 
+  const photoClass = portraitPhoto ? 'is-contained' : undefined
+  const syncPortraitPhoto = (img: HTMLImageElement) => {
+    setPortraitPhoto(img.naturalWidth > 0 && img.naturalHeight > img.naturalWidth)
+  }
+
   let thumb: ReactNode
   if (!isVideo) {
     thumb = coverUrl ? (
-      <img src={coverUrl} alt="" draggable={false} />
+      <img
+        ref={imgRef}
+        src={coverUrl}
+        alt=""
+        draggable={false}
+        className={photoClass}
+        onLoad={(e) => syncPortraitPhoto(e.currentTarget)}
+      />
     ) : (
       <span className="library-project__thumb-fallback" aria-hidden title={cloudTitle}>
         <ImageIcon />
@@ -2828,7 +2856,7 @@ function ProjectGridCell({ entry, onOpen }: { entry: CaptureRecord; onOpen: () =
       onClick={onOpen}
       title={nameOf(entry)}
     >
-      <span className="library-project__thumb">{thumb}</span>
+      <span className={`library-project__thumb${portraitPhoto ? ' is-contained' : ''}`}>{thumb}</span>
       <span className="library-project__cell-name">{nameOf(entry)}</span>
     </button>
   )
