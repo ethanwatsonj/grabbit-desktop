@@ -1828,23 +1828,92 @@ button {
 }
 
 /* Template-style rabbit glyphs (match Swift renderingMode .template) */
-.rabbit-icon,
-.rabbit-hop {
+.rabbit-icon {
   filter: brightness(0) saturate(100%);
   opacity: 0.92;
 }
 
-:root[data-theme='dark'] .rabbit-icon,
-:root[data-theme='dark'] .rabbit-hop {
+:root[data-theme='dark'] .rabbit-icon {
   filter: brightness(0) saturate(100%) invert(1);
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) .rabbit-icon,
-  :root:not([data-theme='light']) .rabbit-hop {
+  :root:not([data-theme='light']) .rabbit-icon {
     filter: brightness(0) saturate(100%) invert(1);
   }
 }
+
+/* Hop loader: pre-stacked frames + compositor transform so the cycle starts
+   on first paint and keeps running while a preview file is decoding. */
+.rabbit-hop {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  flex: 0 0 auto;
+  color: var(--text);
+  opacity: 0.92;
+}
+
+.rabbit-hop.is-secondary {
+  color: var(--text-secondary);
+  opacity: 1;
+}
+
+.rabbit-hop__strip {
+  display: flex;
+  height: 100%;
+  width: max-content;
+  will-change: transform;
+}
+
+.rabbit-hop.is-animating .rabbit-hop__strip {
+  animation: rabbit-hop-slide 580ms linear infinite;
+}
+
+.rabbit-hop__frame {
+  display: block;
+  flex: 0 0 auto;
+  background-color: currentColor;
+  image-rendering: pixelated;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-mode: alpha;
+  mask-mode: alpha;
+}
+
+@keyframes rabbit-hop-slide {
+  0%,
+  20.689% {
+    transform: translate3d(0, 0, 0);
+  }
+  20.69%,
+  37.93% {
+    transform: translate3d(-20%, 0, 0);
+  }
+  37.932%,
+  62.068% {
+    transform: translate3d(-40%, 0, 0);
+  }
+  62.07%,
+  79.309% {
+    transform: translate3d(-60%, 0, 0);
+  }
+  79.311%,
+  100% {
+    transform: translate3d(-80%, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rabbit-hop.is-animating .rabbit-hop__strip {
+    animation: none;
+  }
+}
+
 
 /* GrabbitCheckboxToggleStyle */
 .grabbit-checkbox {
@@ -4045,6 +4114,8 @@ button {
 }
 
 .library-preview__loading {
+  display: grid;
+  place-items: center;
   color: var(--text-secondary);
   font-size: var(--type-caption);
 }

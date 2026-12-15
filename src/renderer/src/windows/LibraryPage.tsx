@@ -2888,10 +2888,21 @@ function PreviewPane({
     entry.createdAt,
     { allowDownload: false }
   )
-  const previewLoadingLabel =
+  const previewDownloading =
     mediaUnavailable === 'cloudOnly' || mediaUnavailable === 'downloading'
-      ? 'Downloading from iCloud…'
-      : 'Loading…'
+  const previewLoading = (
+    <span
+      className="library-preview__loading"
+      role="status"
+      aria-label={previewDownloading ? 'Downloading from iCloud' : 'Loading'}
+    >
+      {previewDownloading ? (
+        'Downloading from iCloud…'
+      ) : (
+        <RabbitHopLoader size="preview" tone="secondary" isAnimating label="Loading" />
+      )}
+    </span>
+  )
 
   const nameCell = (
     <div
@@ -2996,7 +3007,7 @@ function PreviewPane({
           ) : posterUrl ? (
             <img src={posterUrl} alt="" className="is-loading" />
           ) : (
-            <span className="library-preview__loading">{previewLoadingLabel}</span>
+            {previewLoading}
           )
         ) : mediaUrl ? (
           <img
@@ -3006,7 +3017,7 @@ function PreviewPane({
             onDoubleClick={() => void window.grabbit.annotateOpen(entry.id)}
           />
         ) : (
-          <span className="library-preview__loading">{previewLoadingLabel}</span>
+          {previewLoading}
         )}
       </div>
     </div>
