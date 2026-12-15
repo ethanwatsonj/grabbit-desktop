@@ -199,7 +199,7 @@ export function ModeIcon({
   )
 }
 
-/** Spotlight glyph — native SF Symbol `squareshape.on.pattern.diagonalline`. */
+/** Spotlight glyph — flashlight (clearer than the hatch-square SF Symbol). */
 export function SpotlightIcon({ size = ICON_SIZE, className }: IconProps) {
   return (
     <svg
@@ -211,14 +211,30 @@ export function SpotlightIcon({ size = ICON_SIZE, className }: IconProps) {
       className={className}
       aria-hidden
     >
-      <rect x="1.5" y="1.5" width="12" height="12" rx="1.5" stroke="currentColor" strokeWidth="1.2" />
+      {/* Head */}
       <path
-        d="M4 12.2 12.2 4M6.2 12.2 12.2 6.2M2.8 9.4 9.4 2.8"
+        d="M5.25 1.75h4.5l1.25 3.5H4L5.25 1.75Z"
         stroke="currentColor"
-        strokeWidth="1.1"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      {/* Body */}
+      <rect
+        x="5.25"
+        y="5.25"
+        width="4.5"
+        height="7.5"
+        rx="1"
+        stroke="currentColor"
+        strokeWidth="1.2"
+      />
+      {/* Switch */}
+      <path
+        d="M7.5 7.75v2"
+        stroke="currentColor"
+        strokeWidth="1.2"
         strokeLinecap="round"
       />
-      <rect x="4.2" y="4.2" width="6.6" height="6.6" rx="1" stroke="currentColor" strokeWidth="1.2" />
     </svg>
   )
 }

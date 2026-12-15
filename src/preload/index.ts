@@ -18,6 +18,8 @@ const api = {
   libraryListProjects: () => ipcRenderer.invoke(IPC.libraryListProjects),
   libraryRenameProject: (from: string, to: string) =>
     ipcRenderer.invoke(IPC.libraryRenameProject, from, to),
+  libraryMergeProjects: (from: string, to: string) =>
+    ipcRenderer.invoke(IPC.libraryMergeProjects, from, to),
   libraryDeleteProject: (name: string) => ipcRenderer.invoke(IPC.libraryDeleteProject, name),
   historyRename: (id: string, newBaseName: string) =>
     ipcRenderer.invoke(IPC.historyRename, id, newBaseName),

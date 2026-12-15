@@ -13,6 +13,15 @@ export function SoftDropdownDivider() {
   return <div className="soft-dropdown__divider" role="separator" />
 }
 
+/** Non-interactive label at the top of a context menu (e.g. file type). */
+export function SoftDropdownHeader({ title }: { title: string }) {
+  return (
+    <div className="soft-dropdown__header" role="presentation">
+      {title}
+    </div>
+  )
+}
+
 export function SoftDropdownRow({
   title,
   icon,

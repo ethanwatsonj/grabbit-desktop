@@ -2,6 +2,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, systemPref
 import fs from 'fs'
 import path from 'path'
 import { IPC } from '../shared/ipc'
+import { needsTidying } from '../shared/needsTidying'
 import type {
   AppSettings,
   CaptureLocationSnapshot,
@@ -25,6 +26,7 @@ import {
   deleteProject,
   getCapture,
   listCaptures,
+  mergeProjects,
   moveCaptureToProject,
   renameCaptureFile,
   renameProject,
@@ -125,6 +127,15 @@ export function registerIpc(): void {
     }
     return result
   })
+  ipcMain.handle(IPC.libraryMergeProjects, (_e, from: string, to: string) => {
+    const result = mergeProjects(from, to)
+    if (result.ok) {
+      for (const { fromId, toId } of result.remaps) remapToTidyId(fromId, toId)
+      nudgeToTidyQueue()
+      refreshTrayMenu()
+    }
+    return result
+  })
   ipcMain.handle(IPC.libraryDeleteProject, async (_e, name: string) => {
     const result = await deleteProject(name)
     if (result.ok) {
@@ -139,6 +150,12 @@ export function registerIpc(): void {
     if (!record) return null
     const nextId = stableId(record.path)
     if (nextId !== id) remapToTidyId(id, nextId)
+    // Manual tidy (custom name + project) must leave To Tidy — nudge alone can
+    // keep userRequested ready drafts around forever.
+    if (!needsTidying(record)) {
+      removeFromToTidy(id)
+      if (nextId !== id) removeFromToTidy(nextId)
+    }
     nudgeToTidyQueue()
     refreshTrayMenu()
     return { ...record, id: nextId }
@@ -154,7 +171,10 @@ export function registerIpc(): void {
     if (record) {
       const nextId = stableId(record.path)
       if (nextId !== id) remapToTidyId(id, nextId)
-      // Manual project/name edits may clear needsTidying — resync on next tick.
+      if (!needsTidying(record)) {
+        removeFromToTidy(id)
+        if (nextId !== id) removeFromToTidy(nextId)
+      }
       nudgeToTidyQueue()
       return { ...record, id: nextId }
     }
@@ -358,7 +378,8 @@ export function registerIpc(): void {
   })
 
   ipcMain.handle(IPC.organizeSuggest, async (_e, captureId: string) =>
-    suggestOrganize(captureId, { allowDownload: true, allowKeychainUnlock: true })
+    // Never Keychain-unlock here — decrypt can ANR the library window.
+    suggestOrganize(captureId, { allowDownload: true, allowKeychainUnlock: false })
   )
   ipcMain.handle(IPC.organizeApply, (_e, suggestion: OrganizeSuggestion) => {
     const fromId = suggestion.captureId

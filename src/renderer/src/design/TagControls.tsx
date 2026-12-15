@@ -278,7 +278,7 @@ export function TagKindDropdown({
   )
 }
 
-/** To Tidy filename: input + suggested name in one box, with a quiet Accept. */
+/** To Tidy filename: input + the same Suggested chip bar as preview rename. */
 export function TidyNameField({
   value,
   suggestedName,
@@ -297,8 +297,6 @@ export function TidyNameField({
   const skipCommitRef = useRef(false)
   const suggestion = suggestedName?.trim() ? stripLeadingListMarker(suggestedName) : ''
   const showsSuggestion = Boolean(suggestion) && !sameLabel(suggestion, draft)
-  const customDraft = Boolean(draft.trim()) && !sameLabel(draft, value) && !sameLabel(draft, suggestion)
-  const showsInputAccept = !showsSuggestion || customDraft
 
   useEffect(() => {
     if (!focused) setDraft(value)
@@ -335,69 +333,48 @@ export function TidyNameField({
         .filter(Boolean)
         .join(' ')}
     >
-      <div className="tidy-name__row">
-        <input
-          className="tidy-name__input"
-          value={draft}
-          placeholder="Name"
-          spellCheck={false}
-          title="Edit file name"
-          aria-label="File name"
-          onFocus={(e) => {
-            setFocused(true)
-            requestAnimationFrame(() => e.target.select())
-          }}
-          onBlur={() => {
-            setFocused(false)
-            if (skipCommitRef.current) {
-              skipCommitRef.current = false
-              return
-            }
-            commit()
-          }}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault()
-              ;(e.target as HTMLInputElement).blur()
-            } else if (e.key === 'Escape') {
-              skipCommitRef.current = true
-              setDraft(value)
-              ;(e.target as HTMLInputElement).blur()
-            }
-          }}
-        />
-        {showsInputAccept ? (
-          <button
-            type="button"
-            className="tidy-name__accept"
-            title="Accept file name"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => accept(draft)}
-          >
-            Accept
-          </button>
-        ) : null}
-      </div>
+      <input
+        className="tidy-name__input"
+        value={draft}
+        placeholder="Name"
+        spellCheck={false}
+        title="Edit file name"
+        aria-label="File name"
+        onFocus={(e) => {
+          setFocused(true)
+          requestAnimationFrame(() => e.target.select())
+        }}
+        onBlur={() => {
+          setFocused(false)
+          if (skipCommitRef.current) {
+            skipCommitRef.current = false
+            return
+          }
+          commit()
+        }}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            accept(draft)
+          } else if (e.key === 'Escape') {
+            skipCommitRef.current = true
+            setDraft(value)
+            ;(e.target as HTMLInputElement).blur()
+          }
+        }}
+      />
       {showsSuggestion ? (
-        <div className="tidy-name__suggest">
+        <div className="library-name-cell__suggest">
+          <span className="library-name-cell__suggest-label">Suggested</span>
           <button
             type="button"
-            className="tidy-name__suggest-name"
-            title={suggestion}
+            className="library-name-cell__suggest-chip"
+            title={`Accept ${suggestion}`}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => accept(suggestion)}
           >
             {suggestion}
-          </button>
-          <button
-            type="button"
-            className="tidy-name__accept"
-            title="Accept suggested file name"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => accept(suggestion)}
-          >
-            Accept
           </button>
         </div>
       ) : null}

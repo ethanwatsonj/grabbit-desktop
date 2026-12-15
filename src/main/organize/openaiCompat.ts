@@ -3,7 +3,6 @@
  * Works with OpenRouter, Groq, Together, Fireworks, Ollama, LM Studio, etc.
  */
 import fs from 'fs'
-import { getApiKey } from '../storage/secrets'
 import { getSettings } from '../storage/settings'
 import { OPENAI_COMPAT_DEFAULTS, type WindowSignature } from '../../shared/types'
 import {
@@ -107,10 +106,13 @@ export async function openAICompatOrganize(opts: {
   ocrText: string
   windowInfo?: WindowSignature | null
   existingProjects?: string[]
-  /** When set, skip Keychain decrypt (caller already resolved the key). */
+  /**
+   * Caller must pass a warm key. Do not fall back to getApiKey here —
+   * sync Keychain decrypt can ANR the library during Tidy.
+   */
   apiKey?: string
 }): Promise<OpenAICompatOrganizeResult | null> {
-  const key = opts.apiKey ?? getApiKey('openAICompat')
+  const key = opts.apiKey?.trim() || null
   if (!key) return null
 
   const settings = getSettings()

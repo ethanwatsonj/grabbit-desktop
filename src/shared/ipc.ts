@@ -15,6 +15,7 @@ export const IPC = {
   libraryBrowse: 'library:browse',
   libraryListProjects: 'library:list-projects',
   libraryRenameProject: 'library:rename-project',
+  libraryMergeProjects: 'library:merge-projects',
   libraryDeleteProject: 'library:delete-project',
   historyRename: 'history:rename',
   captureFullscreen: 'capture:fullscreen',

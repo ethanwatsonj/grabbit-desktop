@@ -18,7 +18,7 @@ import {
   updateCapture
 } from '../storage/history'
 import { getSettings } from '../storage/settings'
-import { getApiKey, hasApiKey, peekApiKey } from '../storage/secrets'
+import { getApiKey, peekApiKey } from '../storage/secrets'
 import { helperAppleFMSuggest, helperOcr, getHelperStatus } from '../helper/nativeHelper'
 import { ensureLocalFile, getCloudAvailability } from '../storage/cloudFile'
 import { geminiOrganize } from './gemini'
@@ -42,9 +42,10 @@ export interface SuggestOrganizeOptions {
    */
   allowDownload?: boolean
   /**
-   * When false, cloud providers only run if the API key is already warm in
-   * memory. Avoids sync safeStorage/Keychain decrypt on the main thread
-   * (Application Not Responding). Default true for explicit user Tidy.
+   * When false (default), cloud providers only run if the API key is already
+   * warm in memory. Avoids sync safeStorage/Keychain decrypt on the main
+   * thread (Application Not Responding). Prefer leaving this false — unlock
+   * keys from Settings connect instead of during Library Tidy.
    */
   allowKeychainUnlock?: boolean
 }
@@ -64,9 +65,10 @@ function usable(s: OrganizeSuggestion): boolean {
   return Boolean(s.suggestedName?.trim() || s.suggestedProject?.trim())
 }
 
+/** True when a cloud key is already decrypted in-process (never touches Keychain). */
 function cloudKeyReady(provider: OrganizeProvider): boolean {
-  if (provider === 'gemini') return hasApiKey('gemini')
-  if (provider === 'openAICompat') return hasApiKey('openAICompat')
+  if (provider === 'gemini') return Boolean(peekApiKey('gemini'))
+  if (provider === 'openAICompat') return Boolean(peekApiKey('openAICompat'))
   return false
 }
 
@@ -114,9 +116,14 @@ export async function suggestOrganize(
   if (!capture) return emptySuggestion(captureId, 'heuristic')
 
   const allowDownload = opts?.allowDownload !== false
-  const allowKeychainUnlock = opts?.allowKeychainUnlock !== false
-  const resolveCloudKey = (provider: 'gemini' | 'openAICompat'): string | null =>
-    allowKeychainUnlock ? getApiKey(provider) : peekApiKey(provider)
+  // Default false — sync Keychain decrypt during Tidy freezes the app (ANR).
+  const allowKeychainUnlock = opts?.allowKeychainUnlock === true
+  const resolveCloudKey = (provider: 'gemini' | 'openAICompat'): string | null => {
+    const warm = peekApiKey(provider)
+    if (warm) return warm
+    if (!allowKeychainUnlock) return null
+    return getApiKey(provider)
+  }
   const availability = await getCloudAvailability(capture.path)
   const cloudOnly =
     availability.state === 'cloudOnly' || availability.state === 'downloading'

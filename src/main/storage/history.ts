@@ -775,6 +775,19 @@ export function addCaptureFile(opts: {
   return record
 }
 
+/** Prefer an unused path in `dir` when `basename` already exists. */
+function uniquePathInDir(dir: string, basename: string): string {
+  const candidate = path.join(dir, basename)
+  if (!fs.existsSync(candidate)) return candidate
+  const parsed = path.parse(basename)
+  let i = 2
+  while (true) {
+    const next = path.join(dir, `${parsed.name} ${i}${parsed.ext}`)
+    if (!fs.existsSync(next)) return next
+    i += 1
+  }
+}
+
 export function moveCaptureToProject(id: string, projectTag: string | undefined): CaptureRecord | undefined {
   const item = getCapture(id)
   if (!item) return undefined
@@ -782,7 +795,11 @@ export function moveCaptureToProject(id: string, projectTag: string | undefined)
   const projectDir = projectTag ? path.join(destRoot, projectTag) : destRoot
   fs.mkdirSync(projectDir, { recursive: true })
   const basename = path.basename(item.path)
-  const newPath = path.join(projectDir, basename)
+  // Same folder no-op keeps the path; otherwise avoid clobbering an existing file.
+  const newPath =
+    path.resolve(path.dirname(item.path)) === path.resolve(projectDir)
+      ? path.join(projectDir, basename)
+      : uniquePathInDir(projectDir, basename)
   if (item.path !== newPath) {
     fs.renameSync(item.path, newPath)
   }
@@ -836,6 +853,105 @@ function collectMediaPaths(dir: string, depth = 0): string[] {
 export type RenameProjectResult =
   | { ok: false }
   | { ok: true; from: string; to: string; remaps: Array<{ fromId: string; toId: string }> }
+
+export type MergeProjectResult =
+  | { ok: false }
+  | { ok: true; from: string; to: string; remaps: Array<{ fromId: string; toId: string }> }
+
+/**
+ * Merge project folder `from` into `to`: move captures into the target folder,
+ * rewrite tags/paths, then remove the source folder.
+ */
+export function mergeProjects(fromName: string, toName: string): MergeProjectResult {
+  const from = sanitizeProjectFolderName(fromName)
+  const to = sanitizeProjectFolderName(toName)
+  if (!from || !to) return { ok: false }
+  if (sameFolderName(from, to)) return { ok: false }
+
+  const destRoot = resolveDestination()
+  const oldDir = path.join(destRoot, from)
+  const newDir = path.join(destRoot, to)
+  const oldResolved = path.resolve(oldDir)
+  const oldPrefix = oldResolved + path.sep
+  const oldExists = fs.existsSync(oldDir)
+
+  try {
+    fs.mkdirSync(newDir, { recursive: true })
+  } catch {
+    return { ok: false }
+  }
+
+  const remaps: Array<{ fromId: string; toId: string }> = []
+  const pathRemap = new Map<string, string>()
+
+  const moveFileIntoTarget = (oldPath: string): string | null => {
+    const resolved = path.resolve(oldPath)
+    const existing = pathRemap.get(resolved)
+    if (existing) return existing
+    if (!fs.existsSync(oldPath)) return null
+    const destPath = uniquePathInDir(newDir, path.basename(oldPath))
+    try {
+      if (resolved !== path.resolve(destPath)) fs.renameSync(oldPath, destPath)
+    } catch {
+      return null
+    }
+    pathRemap.set(resolved, destPath)
+    const fromId = stableId(oldPath)
+    const toId = stableId(destPath)
+    if (fromId !== toId) remaps.push({ fromId, toId })
+    return destPath
+  }
+
+  if (oldExists) {
+    for (const oldPath of collectMediaPaths(oldDir)) {
+      if (!moveFileIntoTarget(oldPath)) return { ok: false }
+    }
+  }
+
+  const manifest = loadManifest()
+  let changed = false
+  for (let i = 0; i < manifest.items.length; i++) {
+    const item = manifest.items[i]
+    const itemPath = path.resolve(item.path)
+    const underOld = itemPath === oldResolved || itemPath.startsWith(oldPrefix)
+    const tagged = item.projectTag != null && sameFolderName(item.projectTag, from)
+    if (!underOld && !tagged) continue
+
+    let nextPath = pathRemap.get(itemPath)
+    if (!nextPath && fs.existsSync(item.path)) {
+      nextPath = moveFileIntoTarget(item.path) ?? undefined
+    }
+    if (!nextPath) {
+      // File already moved or missing — keep basename under target for the record.
+      nextPath = pathRemap.get(itemPath) ?? path.join(newDir, path.basename(item.path))
+    }
+
+    const fromId = item.id
+    const toId = stableId(nextPath)
+    if (fromId !== toId && !remaps.some((r) => r.fromId === fromId)) {
+      remaps.push({ fromId, toId })
+    }
+    manifest.items[i] = {
+      ...item,
+      path: nextPath,
+      projectTag: to,
+      id: toId
+    }
+    changed = true
+  }
+  if (changed) saveManifest(manifest)
+  else invalidateCaptureListCache()
+
+  if (oldExists) {
+    try {
+      fs.rmSync(oldDir, { recursive: true, force: true })
+    } catch {
+      /* source may already be empty / gone */
+    }
+  }
+
+  return { ok: true, from, to, remaps }
+}
 
 /** Rename a project folder under the destination root and rewrite matching paths/tags. */
 export function renameProject(fromName: string, toRawName: string): RenameProjectResult {

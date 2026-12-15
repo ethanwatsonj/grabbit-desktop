@@ -198,14 +198,14 @@
 
   --sidebar-width: 268px;
   --library-inset: var(--space-sm);
-  /* Sidebar item content line. 2px further in than the traffic-light left edge. */
-  --library-align: 18px;
+  /* Sidebar item content line. */
+  --library-align: 20px;
   /* Hover/selection pills may start left of the content line. */
-  --library-hover-inset: calc(var(--space-sm) + 2px);
+  --library-hover-inset: calc(var(--space-sm) + 4px);
   /* Sidebar chrome and banner right inset. */
   --library-sidebar-end-inset: calc(var(--library-inset) + 2px);
-  /* Sidebar list right inset for hover/selection pills. */
-  --library-list-pad-end: var(--space-sm);
+  /* Sidebar list right inset — line up hover pills with Group by chrome. */
+  --library-list-pad-end: var(--library-sidebar-end-inset);
   /* Sidebar chrome starts just below the traffic lights. */
   --library-chrome-pad-top: 41px;
   /* Sidebar chrome (Group by + action buttons) bottom padding above the list */
@@ -232,7 +232,7 @@
   --border-on-primary: rgba(250, 250, 250, 0.18);
   --scrollbar-thumb: rgba(23, 23, 23, 0.18);
   --text: var(--neutral-1000);
-  --text-secondary: var(--neutral-600);
+  --text-secondary: var(--neutral-700);
   --text-tertiary: var(--neutral-500);
   --sidebar-text: var(--neutral-1000);
   --sidebar-text-muted: var(--neutral-600);
@@ -286,7 +286,7 @@
     --border-on-panel: rgba(250, 250, 250, 0.12);
     --scrollbar-thumb: rgba(250, 250, 250, 0.22);
     --text: var(--neutral-200);
-    --text-secondary: var(--neutral-500);
+    --text-secondary: var(--neutral-600);
     --text-tertiary: var(--neutral-600);
     --sidebar-text: var(--neutral-300);
     --sidebar-text-muted: var(--neutral-600);
@@ -333,7 +333,7 @@
   --border-on-panel: rgba(23, 23, 23, 0.12);
   --scrollbar-thumb: rgba(23, 23, 23, 0.18);
   --text: var(--neutral-1000);
-  --text-secondary: var(--neutral-600);
+  --text-secondary: var(--neutral-700);
   --text-tertiary: var(--neutral-500);
   --sidebar-text: var(--neutral-1000);
   --sidebar-text-muted: var(--neutral-600);
@@ -378,7 +378,7 @@
   --border-on-panel: rgba(250, 250, 250, 0.12);
   --scrollbar-thumb: rgba(250, 250, 250, 0.22);
   --text: var(--neutral-200);
-  --text-secondary: var(--neutral-500);
+  --text-secondary: var(--neutral-600);
   --text-tertiary: var(--neutral-600);
   --sidebar-text: var(--neutral-300);
   --sidebar-text-muted: var(--neutral-600);
@@ -561,8 +561,8 @@ button {
 }
 
 .btn-icon {
-  width: 25px;
-  height: 25px;
+  width: 27px;
+  height: 27px;
   padding: 0;
   display: grid;
   place-items: center;
@@ -614,13 +614,13 @@ button {
   gap: 6px;
   min-width: 0;
   max-width: 100%;
-  min-height: 25px;
+  min-height: 27px;
   padding: 2px 8px;
   border-radius: var(--radius-md);
   border: 1px solid var(--soft-border);
   background: var(--soft-fill);
   color: var(--sidebar-text);
-  font-size: var(--type-caption);
+  font-size: var(--type-body);
   font-weight: 400;
 }
 
@@ -750,7 +750,8 @@ button {
   gap: var(--space-sm);
   padding-top: var(--library-chrome-pad-top); /* below traffic lights */
   padding-bottom: var(--library-sidebar-chrome-pad-bottom);
-  padding-left: var(--library-align);
+  /* Group by stays 4px left of the list content line. */
+  padding-left: calc(var(--library-align) - 4px);
   padding-right: var(--library-sidebar-end-inset);
 }
 
@@ -2654,11 +2655,16 @@ button {
   font-weight: 500;
 }
 
-.annotate-pill__btn:hover:not(:disabled) {
+.annotate-pill__btn:hover:not(:disabled):not(.is-active) {
   background: var(--soft-fill-hovered);
 }
 
 .annotate-pill__btn.is-active {
+  background: var(--toast-dark);
+  color: #fff;
+}
+
+.annotate-pill__btn.is-active:hover:not(:disabled) {
   background: var(--toast-dark);
   color: #fff;
 }
@@ -3218,8 +3224,8 @@ button {
 
 /* SoftControlIconDropdown — glyph at rest, fill on hover / open */
 .soft-dropdown .btn-icon {
-  width: 22px;
-  height: 22px;
+  width: 27px;
+  height: 27px;
   border-color: transparent;
   background: transparent;
   color: var(--sidebar-text);
@@ -3343,6 +3349,18 @@ button {
   margin: 4px 2px;
   background: var(--border);
   flex-shrink: 0;
+}
+
+.soft-dropdown__header {
+  padding: 5px 10px 3px;
+  color: var(--text-tertiary);
+  font-size: var(--type-caption);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+  white-space: nowrap;
+  user-select: none;
+  pointer-events: none;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -3479,7 +3497,7 @@ button {
   border: 1px solid var(--soft-border);
   background: var(--soft-fill);
   color: var(--text);
-  font-size: var(--type-caption);
+  font-size: var(--type-body);
   transition: background 0.12s ease-out;
 }
 
@@ -3606,7 +3624,7 @@ button {
   border-radius: var(--radius-md);
   border: 1px solid var(--soft-border);
   background: var(--soft-fill);
-  font-size: var(--type-caption);
+  font-size: var(--type-body);
   transition: background 0.12s ease-out;
 }
 
@@ -3637,12 +3655,14 @@ button {
 
 .tidy-name {
   display: inline-flex;
-  flex-direction: column;
+  align-items: center;
   min-width: 0;
+  min-height: 27px;
+  padding: 4px 6px;
   border-radius: var(--radius-md);
   border: 1px solid var(--soft-border);
   background: var(--soft-fill);
-  font-size: var(--type-caption);
+  font-size: var(--type-body);
   transition: background 0.12s ease-out;
 }
 
@@ -3658,18 +3678,14 @@ button {
   min-width: min(100%, 12rem);
 }
 
-.tidy-name__row,
-.tidy-name__suggest {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 4px 6px;
-}
-
-.tidy-name__suggest {
-  align-items: flex-start;
-  border-top: 1px solid var(--border);
+.tidy-name.has-suggest {
+  position: relative;
+  z-index: 3;
+  /* Stay one line tall so bulk rows do not shift — same as preview rename. */
+  overflow: visible;
+  border-bottom-color: transparent;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
 }
 
 .tidy-name__input {
@@ -3682,38 +3698,6 @@ button {
   line-height: 1.3;
   color: var(--text);
   cursor: text;
-}
-
-.tidy-name__suggest-name {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  font: inherit;
-  line-height: 1.3;
-  text-align: left;
-  white-space: normal;
-  cursor: pointer;
-}
-
-.tidy-name__accept {
-  flex-shrink: 0;
-  margin: 0;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  font: inherit;
-  line-height: 1.3;
-  cursor: pointer;
-}
-
-.tidy-name__accept:hover,
-.tidy-name__suggest-name:hover {
-  color: var(--text);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -3876,6 +3860,18 @@ button {
   pointer-events: none;
 }
 
+.library-group.is-drop-target > .library-group__header {
+  background: color-mix(in srgb, var(--primary) 14%, var(--list-selection));
+}
+
+.library-group__name-btn.is-draggable {
+  cursor: grab;
+}
+
+.library-group__name-btn.is-draggable:active {
+  cursor: grabbing;
+}
+
 .library-group__disclosure {
   /* Hit area: left/top/bottom hover edges + tree gap before the name */
   box-sizing: border-box;
@@ -3924,7 +3920,7 @@ button {
   display: flex;
   align-items: center;
   margin: 0;
-  padding: 4px var(--library-row-pad-x) 4px 0;
+  padding: 4px 0;
   border: none;
   background: transparent;
   color: inherit;
@@ -3955,7 +3951,7 @@ button {
   flex: 1;
   min-width: 0;
   align-self: center;
-  margin: 4px var(--library-row-pad-x) 4px 0;
+  margin: 4px 0;
   padding: 1px var(--library-label-inset);
   border: 1.5px solid var(--soft-border);
   border-radius: var(--radius-sm);
@@ -4032,7 +4028,7 @@ button {
   gap: var(--space-sm);
   min-width: 0;
   margin-bottom: 0;
-  padding: 4px var(--library-row-pad-x) 4px
+  padding: 4px 0 4px
     calc(var(--library-align) - var(--library-hover-inset));
   border-radius: var(--radius-sm);
   color: var(--sidebar-text-muted);
@@ -4228,6 +4224,19 @@ button {
   color: var(--sidebar-text-muted);
 }
 
+.library-banner__line--split {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  width: 100%;
+}
+
+.library-banner__count {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+
 @keyframes library-rise {
   from {
     opacity: 0;
@@ -4267,8 +4276,8 @@ button {
 .library-project__title {
   margin: 0;
   color: var(--text);
-  font-size: var(--type-panel-title);
-  font-weight: 600;
+  font-size: var(--type-body);
+  font-weight: 500;
   line-height: 1.25;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4387,8 +4396,12 @@ button {
   font-size: var(--type-caption);
   font-weight: 500;
   line-height: 1.3;
+  text-align: center;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .library-preview {
@@ -4442,14 +4455,14 @@ button {
   width: max-content;
   max-width: 100%;
   min-width: 0;
-  min-height: 25px;
+  min-height: 27px;
   display: inline-flex;
   align-items: center;
   padding: 4px 6px;
   border: 1px solid transparent;
   border-radius: var(--radius-md);
   color: var(--text);
-  font-size: var(--type-caption);
+  font-size: var(--type-body);
   transition:
     background 0.12s ease-out,
     border-color 0.12s ease-out;
@@ -4494,7 +4507,7 @@ button {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  min-height: 25px;
+  min-height: 27px;
   margin: 0;
   padding: 4px 6px;
   border: 1px solid var(--soft-border);
@@ -4536,16 +4549,16 @@ button {
   display: block;
   min-width: 0;
   max-width: 100%;
-  height: 1.3em;
+  height: calc(1.3em + 4px);
   margin: 0;
-  padding: 0 6px;
+  padding: 2px 6px;
   overflow: hidden;
   border: 1px solid var(--soft-border);
   border-radius: var(--radius-sm);
   background: #fff;
   color: var(--text);
   font: inherit;
-  font-size: var(--type-caption);
+  font-size: var(--type-body);
   line-height: calc(1.3em - 2px);
   text-align: left;
   text-overflow: ellipsis;
@@ -5362,7 +5375,7 @@ button {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--primary);
+  background: var(--blue-600);
   transition: opacity 0.2s var(--tidy-fade-ease);
 }
 
@@ -5634,11 +5647,15 @@ button {
   color: var(--text);
 }
 
-.video-annotate-pill__btn:hover {
+.video-annotate-pill__btn:hover:not(.is-active) {
   background: var(--soft-fill-hovered);
 }
 
 .video-annotate-pill__btn.is-active {
+  background: var(--list-selection);
+}
+
+.video-annotate-pill__btn.is-active:hover {
   background: var(--list-selection);
 }
 

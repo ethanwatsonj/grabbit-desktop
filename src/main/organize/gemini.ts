@@ -121,10 +121,13 @@ export async function geminiOrganize(opts: {
   ocrText: string
   windowInfo?: import('../../shared/types').WindowSignature | null
   existingProjects?: string[]
-  /** When set, skip Keychain decrypt (caller already resolved the key). */
+  /**
+   * Caller must pass a warm key. Do not fall back to getApiKey here —
+   * sync Keychain decrypt can ANR the library during Tidy.
+   */
   apiKey?: string
 }): Promise<GeminiOrganizeResult | null> {
-  const key = opts.apiKey ?? getApiKey('gemini')
+  const key = opts.apiKey?.trim() || null
   if (!key) return null
 
   const imageBase64 = await jpegBase64FromPath(opts.imagePath)

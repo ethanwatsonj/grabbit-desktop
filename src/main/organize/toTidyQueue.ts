@@ -52,6 +52,12 @@ const BACKGROUND_CONCURRENCY = 1
  * failures otherwise leave candidates visible with isWorking=false forever.
  */
 const EMPTY_RETRY_MS = 5 * 60 * 1000
+/**
+ * Preview re-tidy keeps a ready suggestion on an already-filed capture so a
+ * library reload doesn’t wipe it mid-review. After this age, drop it — manual
+ * name/project tidy (and Accept) remove immediately via removeFromToTidy.
+ */
+const USER_REQUESTED_READY_TTL_MS = 30 * 60 * 1000
 
 let timer: ReturnType<typeof setInterval> | null = null
 let startupTimer: ReturnType<typeof setTimeout> | null = null
@@ -232,15 +238,20 @@ function syncFromLibrary(): boolean {
   }
 
   const before = drafts.length
+  const now = Date.now()
   // Background pending only tracks needs-tidying captures. After accept, an
   // organized capture must leave the queue — otherwise hydrate re-applies the
-  // ready suggestion. Keep only in-flight / explicit preview-Tidy drafts.
+  // ready suggestion. Keep only in-flight / recent preview-Tidy drafts.
+  // Manual name+project tidy calls removeFromToTidy directly (ipc handlers).
   drafts = drafts.filter((d) => {
     if (dismissedIds.has(d.captureId)) return false
     if (!existingIds.has(d.captureId)) return false
     if (liveIds.has(d.captureId)) return true
     if (runNow.has(d.captureId) || d.phase === 'loading') return true
-    if (d.userRequested && (d.phase === 'ready' || d.phase === 'empty')) return true
+    if (d.userRequested && d.phase === 'ready' && usable(d.suggestion)) {
+      const updated = Date.parse(d.updatedAt)
+      if (Number.isFinite(updated) && now - updated < USER_REQUESTED_READY_TTL_MS) return true
+    }
     return false
   })
   if (drafts.length !== before) changed = true
@@ -406,8 +417,9 @@ async function pumpRunNow(): Promise<void> {
     if (draft.phase === 'ready' && usable(draft.suggestion)) continue
 
     runNowInflight += 1
-    // User clicked Tidy — Keychain unlock once is OK; key stays cached after.
-    void processDraft(draft, { allowKeychainUnlock: true })
+    // Never sync-decrypt on Tidy — safeStorage/Keychain can ANR the app.
+    // Cloud AI runs when the key is already warm (set this session via Settings).
+    void processDraft(draft, { allowKeychainUnlock: false })
       .catch((err) => console.warn('toTidy run-now failed', err))
       .finally(() => {
         runNowInflight = Math.max(0, runNowInflight - 1)

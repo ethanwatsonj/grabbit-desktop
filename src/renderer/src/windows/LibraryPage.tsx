@@ -45,6 +45,8 @@ import { SidebarReveal } from '../design/SidebarReveal'
 import { SlideUpReplace, SUGGESTION_ACCEPT_MS } from '../design/SlideUpReplace'
 import {
   SoftDropdown,
+  SoftDropdownDivider,
+  SoftDropdownHeader,
   SoftDropdownPanel,
   SoftDropdownRow
 } from '../design/SoftDropdown'
@@ -64,6 +66,7 @@ import {
 const ACCEPT_ALL_MIN_CONFIDENCE = 0.7
 const NONE_GROUP = 'None'
 const DRAG_TYPE = 'application/x-grabbit-capture-ids'
+const PROJECT_DRAG_TYPE = 'application/x-grabbit-project-name'
 
 type SidebarNavItem =
   | { kind: 'group'; name: string }
@@ -83,6 +86,18 @@ function dirname(p: string): string {
 
 function isRecording(entry: CaptureRecord): boolean {
   return entry.kind === 'recording'
+}
+
+/** Extension-based label for sidebar capture context menus (e.g. PNG, MOV). */
+function captureFileTypeLabel(entry: CaptureRecord): string {
+  const base = entry.path.split(/[/\\]/).pop() ?? ''
+  const dot = base.lastIndexOf('.')
+  if (dot > 0 && dot < base.length - 1) {
+    return base.slice(dot + 1).toUpperCase()
+  }
+  if (entry.kind === 'recording') return 'Video'
+  if (entry.kind === 'audio') return 'Audio'
+  return 'Image'
 }
 
 /** Empty-folder copy when a single media filter is active. */
@@ -472,6 +487,8 @@ export function LibraryPage() {
   navFocusGroupRef.current = navFocusGroup
   const [dropTarget, setDropTarget] = useState<string | null>(null)
   const draggingIdsRef = useRef<string[] | null>(null)
+  const draggingProjectRef = useRef<string | null>(null)
+  const [mergeConfirm, setMergeConfirm] = useState<{ from: string; to: string } | null>(null)
 
   const [rows, setRows] = useState<Record<string, RowState>>({})
   const rowsRef = useRef(rows)
@@ -695,6 +712,15 @@ export function LibraryPage() {
     }
   }, [reload, scheduleReload])
 
+  useEffect(() => {
+    if (!mergeConfirm) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMergeConfirm(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [mergeConfirm])
+
   const filteredEntries = useMemo(() => {
     if (mediaFilters.length === 0) return entries
     return entries.filter((e) =>
@@ -785,10 +811,19 @@ export function LibraryPage() {
     (snapshot: ToTidySnapshot) => {
       const draftIds = new Set(snapshot.drafts.map((d) => d.captureId))
       // Draft left the queue (accept / dismiss / delete) — drop stale chrome.
+      // Keep a rename suggestion while the capture still needs tidying (e.g. user
+      // filed a project first; macOS Screenshot names must stay renameable).
       for (const id of Object.keys(rowsRef.current)) {
         const row = rowsRef.current[id]
         if (!row || draftIds.has(id)) continue
         if (row.isAccepting || row.acceptedSnapshot || row.trashed) continue
+        const entry = entriesRef.current.find((e) => e.id === id)
+        if (entry && needsTidying(entry) && row.suggestion) {
+          updateRow(id, (r) => {
+            r.isLoading = false
+          })
+          continue
+        }
         scheduledRef.current = scheduledRef.current.filter((x) => x !== id)
         if (row.isLoading || row.suggestion || row.didCompleteWithoutSuggestion) {
           updateRow(id, (r) => {
@@ -863,15 +898,29 @@ export function LibraryPage() {
       const snap = raw as ToTidySnapshot
       setToTidy(snap)
       hydrateFromToTidy(snap)
-      // Keep an open To Tidy review list in sync when files land in None.
+      // Keep an open To Tidy review list in sync: add new queue drafts, and
+      // drop captures that left the queue after manual name/project tidy
+      // (tombstones from Accept / trash stay until the session ends).
       if (reviewFromQueueRef.current && reviewIdsRef.current) {
+        const draftIds = new Set(snap.drafts.map((d) => d.captureId))
         const seen = new Set(reviewIdsRef.current)
+        const kept = reviewIdsRef.current.filter((id) => {
+          if (draftIds.has(id)) return true
+          const row = rowsRef.current[id]
+          if (row?.acceptedSnapshot || row?.trashed || row?.isAccepting) return true
+          const entry = entriesRef.current.find((e) => e.id === id)
+          return Boolean(entry && needsTidying(entry))
+        })
         const additions = snap.drafts.map((d) => d.captureId).filter((id) => id && !seen.has(id))
-        if (additions.length > 0) {
-          const next = [...reviewIdsRef.current, ...additions]
-          reviewIdsRef.current = next
-          setReviewIds(next)
-          bumpReview()
+        if (kept.length !== reviewIdsRef.current.length || additions.length > 0) {
+          const next = [...kept, ...additions]
+          if (next.length === 0) {
+            clearReviewSession()
+          } else {
+            reviewIdsRef.current = next
+            setReviewIds(next)
+            bumpReview()
+          }
         }
       }
     })
@@ -879,7 +928,7 @@ export function LibraryPage() {
       cancelled = true
       unsub()
     }
-  }, [hydrateFromToTidy, bumpReview])
+  }, [hydrateFromToTidy, bumpReview, clearReviewSession])
 
   /** File ids are path hashes — follow a capture to its new id after rename / move. */
   const remapId = useCallback(
@@ -1269,6 +1318,7 @@ export function LibraryPage() {
 
   const clearDragState = useCallback(() => {
     draggingIdsRef.current = null
+    draggingProjectRef.current = null
     setDropTarget(null)
   }, [])
 
@@ -1282,6 +1332,13 @@ export function LibraryPage() {
       const current = projectOf(entry) ?? NONE_GROUP
       return !sameCI(current, groupName)
     })
+  }, [])
+
+  /** True when dropping a project folder would merge into this group. */
+  const canDropProjectOnGroup = useCallback((groupName: string) => {
+    const from = draggingProjectRef.current
+    if (!from || groupName === NONE_GROUP) return false
+    return !sameCI(from, groupName)
   }, [])
 
   const moveCaptures = async (ids: string[], groupName: string) => {
@@ -1769,6 +1826,41 @@ export function LibraryPage() {
     scheduleReload()
   }
 
+  const confirmMergeProjects = async () => {
+    const pending = mergeConfirm
+    setMergeConfirm(null)
+    if (!pending) return
+    const result = (await window.grabbit.libraryMergeProjects(pending.from, pending.to)) as {
+      ok: boolean
+      from?: string
+      to?: string
+      remaps?: Array<{ fromId: string; toId: string }>
+    }
+    if (!result?.ok || !result.to) return
+
+    setExpandedGroups((prev) => {
+      const next = new Set(prev)
+      next.delete(pending.from)
+      next.add(result.to!)
+      return next
+    })
+    if (navFocusGroupRef.current && sameCI(navFocusGroupRef.current, pending.from)) {
+      navFocusGroupRef.current = result.to
+      setNavFocusGroup(result.to)
+    }
+    rewriteSuggestionProjects(pending.from, result.to)
+    setProjects((prev) => {
+      const without = prev.filter((p) => !sameCI(p, pending.from) && !sameCI(p, result.to!))
+      return [...without, result.to!].sort((a, b) =>
+        a.localeCompare(b, undefined, { sensitivity: 'base' })
+      )
+    })
+    for (const remap of result.remaps ?? []) {
+      remapId(remap.fromId, remap.toId)
+    }
+    scheduleReload()
+  }
+
   const deleteProjectFolder = async (name: string) => {
     if (name === NONE_GROUP) return
     const result = (await window.grabbit.libraryDeleteProject(name)) as {
@@ -2160,6 +2252,7 @@ export function LibraryPage() {
       onCancelRename={() => setRenameTarget(null)}
       onClick={(e) => handleRowClick(e, entry)}
       onContextMenu={(e) => {
+        if (isTypingTarget(e.target)) return
         e.preventDefault()
         if (rowsRef.current[entry.id]?.trashed) return
         setContextMenu({
@@ -2177,6 +2270,7 @@ export function LibraryPage() {
       onDragStart={(e) => {
         const ids = selection.has(entry.id) ? Array.from(selection) : [entry.id]
         draggingIdsRef.current = ids
+        draggingProjectRef.current = null
         e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(ids))
         e.dataTransfer.effectAllowed = 'move'
       }}
@@ -2200,7 +2294,6 @@ export function LibraryPage() {
                 label="Group by"
                 value={groupBy === 'project' ? 'Project' : 'None'}
                 align="leading"
-                size="sm"
                 title="Group captures in the sidebar"
               >
                 {({ close }) => (
@@ -2229,7 +2322,6 @@ export function LibraryPage() {
             {hasEntries ? (
               <SoftDropdown
                 iconOnly
-                size="sm"
                 active={mediaFilters.length > 0}
                 value={<MixerHorizontalIcon />}
                 title="Filter by media type"
@@ -2259,7 +2351,7 @@ export function LibraryPage() {
             ) : null}
             <button
               type="button"
-              className="btn-icon btn-icon--sm"
+              className="btn-icon"
               title="Settings"
               aria-label="Settings"
               onClick={() => {
@@ -2282,11 +2374,21 @@ export function LibraryPage() {
                     return (
                       <div
                         key={group.name}
-                        className="library-group"
+                        className={[
+                          'library-group',
+                          dropTarget === group.name ? 'is-drop-target' : ''
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
                         onDragOver={(e) => {
-                          if (!e.dataTransfer.types.includes(DRAG_TYPE)) return
+                          const types = e.dataTransfer.types
+                          const isProject = types.includes(PROJECT_DRAG_TYPE)
+                          const isCapture = types.includes(DRAG_TYPE)
+                          if (!isProject && !isCapture) return
                           e.preventDefault()
-                          const valid = canDropOnGroup(group.name)
+                          const valid = isProject
+                            ? canDropProjectOnGroup(group.name)
+                            : canDropOnGroup(group.name)
                           if (valid) {
                             e.dataTransfer.dropEffect = 'move'
                             setDropTarget(group.name)
@@ -2301,6 +2403,17 @@ export function LibraryPage() {
                           }
                         }}
                         onDrop={(e) => {
+                          const projectName = e.dataTransfer.getData(PROJECT_DRAG_TYPE)
+                          if (projectName) {
+                            if (!canDropProjectOnGroup(group.name)) {
+                              clearDragState()
+                              return
+                            }
+                            e.preventDefault()
+                            clearDragState()
+                            setMergeConfirm({ from: projectName, to: group.name })
+                            return
+                          }
                           const raw = e.dataTransfer.getData(DRAG_TYPE)
                           if (!raw) return
                           if (!canDropOnGroup(group.name)) {
@@ -2376,8 +2489,22 @@ export function LibraryPage() {
                             </button>
                             <button
                               type="button"
-                              className="library-group__name-btn"
+                              className={[
+                                'library-group__name-btn',
+                                canEditProject ? 'is-draggable' : ''
+                              ]
+                                .filter(Boolean)
+                                .join(' ')}
                               data-group-name={group.name}
+                              draggable={canEditProject}
+                              onDragStart={(e) => {
+                                if (!canEditProject) return
+                                draggingProjectRef.current = group.name
+                                draggingIdsRef.current = null
+                                e.dataTransfer.setData(PROJECT_DRAG_TYPE, group.name)
+                                e.dataTransfer.effectAllowed = 'move'
+                              }}
+                              onDragEnd={clearDragState}
                               onClick={() => {
                                 focusGroupHeader(group.name)
                                 setExpandedGroups((prev) => {
@@ -2461,10 +2588,10 @@ export function LibraryPage() {
                 title={
                   showToTidyEntry
                     ? waitingCount > 0
-                      ? `To Tidy — ${waitingCount} waiting to tidy`
+                      ? `To Tidy — ${waitingCount}`
                       : loadingCount > 0 || toTidy.isWorking
                         ? 'To Tidy — preparing suggestions…'
-                        : `To Tidy — ${toTidy.candidateCount} to review`
+                        : `To Tidy — ${toTidy.candidateCount}`
                     : 'Review Tidy activity in bulk'
                 }
               >
@@ -2478,17 +2605,15 @@ export function LibraryPage() {
                   ) : null}
                   {waitingCount > 0 ? (
                     <span
-                      className={`library-banner__line ${loadingCount > 0 ? 'is-secondary' : 'is-primary'}`}
+                      className={`library-banner__line library-banner__line--split ${loadingCount > 0 ? 'is-secondary' : 'is-primary'}`}
                     >
-                      {waitingCount === 1
-                        ? '1 waiting to tidy'
-                        : `${waitingCount} waiting to tidy`}
+                      <span>To Tidy</span>
+                      <span className="library-banner__count">{waitingCount}</span>
                     </span>
                   ) : loadingCount === 0 && !toTidy.isWorking && toTidy.candidateCount > 0 ? (
-                    <span className="library-banner__line is-primary">
-                      {toTidy.candidateCount === 1
-                        ? '1 to tidy'
-                        : `${toTidy.candidateCount} to tidy`}
+                    <span className="library-banner__line library-banner__line--split is-primary">
+                      <span>To Tidy</span>
+                      <span className="library-banner__count">{toTidy.candidateCount}</span>
                     </span>
                   ) : null}
                 </span>
@@ -2516,6 +2641,18 @@ export function LibraryPage() {
             rows={rows}
             projectOptions={projectOptions}
             onBack={() => {
+              if (reviewFromQueueRef.current) {
+                if (groupByRef.current !== 'project') {
+                  setGroupByState('project')
+                  persist({ libraryGroupBy: 'project' })
+                }
+                setExpandedGroups((prev) => {
+                  if (prev.has(NONE_GROUP)) return prev
+                  return new Set(prev).add(NONE_GROUP)
+                })
+                focusGroupHeader(NONE_GROUP)
+                return
+              }
               clearReviewSession()
               const anchor = anchorRef.current
               const keep =
@@ -2585,6 +2722,7 @@ export function LibraryPage() {
               renameIsLatestRef.current = false
             }}
             onContextMenu={(e) => {
+              if (isTypingTarget(e.target)) return
               e.preventDefault()
               if (rows[selectedEntry.id]?.trashed) return
               setContextMenu({
@@ -2645,25 +2783,27 @@ export function LibraryPage() {
           className="is-context"
           style={{
             position: 'fixed',
-            top: Math.min(contextMenu.y, window.innerHeight - 190),
+            top: Math.min(contextMenu.y, window.innerHeight - 230),
             left: Math.min(contextMenu.x, window.innerWidth - 200),
             zIndex: 90
           }}
         >
           <div ref={contextMenuRef} onMouseDown={(e) => e.stopPropagation()}>
+            <SoftDropdownHeader title={captureFileTypeLabel(contextEntry)} />
+            <SoftDropdownDivider />
             <SoftDropdownRow
-              title="Auto-Rename"
+              title="Tidy"
               onSelect={() => requestSuggestions([contextEntry.id])}
-              onRequestClose={() => setContextMenu(null)}
-            />
-            <SoftDropdownRow
-              title="Show in Finder"
-              onSelect={() => showInFinder(contextEntry.id)}
               onRequestClose={() => setContextMenu(null)}
             />
             <SoftDropdownRow
               title="Rename"
               onSelect={() => beginRename(contextEntry, 'sidebar')}
+              onRequestClose={() => setContextMenu(null)}
+            />
+            <SoftDropdownRow
+              title="Show in Finder"
+              onSelect={() => showInFinder(contextEntry.id)}
               onRequestClose={() => setContextMenu(null)}
             />
             <SoftDropdownRow
@@ -2721,6 +2861,41 @@ export function LibraryPage() {
               </button>
               <button type="button" className="btn" onClick={confirmCreateProject}>
                 Create
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {mergeConfirm ? (
+        <div
+          className="modal-backdrop"
+          onMouseDown={() => setMergeConfirm(null)}
+          role="presentation"
+        >
+          <div
+            className="modal-card"
+            role="alertdialog"
+            aria-labelledby="merge-project-title"
+            aria-describedby="merge-project-desc"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <h3 id="merge-project-title">Merge projects?</h3>
+            <p id="merge-project-desc">
+              Merge “{mergeConfirm.from}” into “{mergeConfirm.to}”? Captures move into “
+              {mergeConfirm.to}”, and “{mergeConfirm.from}” is removed.
+            </p>
+            <div className="modal-actions">
+              <button type="button" className="btn" onClick={() => setMergeConfirm(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn solid"
+                autoFocus
+                onClick={() => void confirmMergeProjects()}
+              >
+                Merge
               </button>
             </div>
           </div>
