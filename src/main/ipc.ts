@@ -35,7 +35,7 @@ import {
 import { browseLibraryFolder, listProjectFolders, stableId } from './storage/libraryBrowser'
 import { resolveDestination } from './storage/destination'
 import { restartLibraryWatch } from './storage/libraryWatch'
-import { getApiKey, setApiKey } from './storage/secrets'
+import { getApiKey, hasApiKey, setApiKey } from './storage/secrets'
 import { takeScreenshot, listWindowsForPicker } from './capture/captureService'
 import {
   beginRecording,
@@ -105,10 +105,12 @@ export function registerIpc(): void {
   })
 
   ipcMain.handle(IPC.historyList, () => {
-    // Files dropped into None / project folders should enter To Tidy as soon
-    // as the Library lists them, not on the next slow background interval.
-    nudgeToTidyQueue()
-    return listCaptures()
+    // Return disk list first — never block Library open on To Tidy / Keychain.
+    const list = listCaptures()
+    // Files dropped into None / project folders should enter To Tidy soon after
+    // listing, without stalling this IPC on the main-thread Keychain path.
+    setImmediate(() => nudgeToTidyQueue())
+    return list
   })
   ipcMain.handle(IPC.libraryBrowse, (_e, relativePath: string, view: LibraryPrimaryView) =>
     browseLibraryFolder(relativePath || '', view || 'all')
@@ -257,18 +259,30 @@ export function registerIpc(): void {
     showAnnotate({ captureId: item.id, path: item.path, kind: item.kind })
     return true
   })
-  ipcMain.handle(IPC.annotateSave, async (_e, captureId: string, dataUrl: string) => {
-    const item = getCapture(captureId)
-    if (!item) return false
-    const base64 = dataUrl.replace(/^data:image\/\w+;base64,/, '')
-    fs.writeFileSync(item.path, Buffer.from(base64, 'base64'))
-    try {
-      clipboard.writeImage(nativeImage.createFromPath(item.path))
-    } catch {
-      /* ignore */
+  ipcMain.handle(
+    IPC.annotateSave,
+    async (_e, captureId: string, dataUrl: string, opts?: { copy?: boolean }) => {
+      const item = getCapture(captureId)
+      if (!item) return false
+      const base64 = dataUrl.replace(/^data:image\/\w+;base64,/, '')
+      fs.writeFileSync(item.path, Buffer.from(base64, 'base64'))
+      if (item.thumbnailPath) {
+        try {
+          fs.copyFileSync(item.path, item.thumbnailPath)
+        } catch {
+          /* thumbnail is disposable cache */
+        }
+      }
+      if (opts?.copy !== false) {
+        try {
+          clipboard.writeImage(nativeImage.createFromPath(item.path))
+        } catch {
+          /* ignore */
+        }
+      }
+      return true
     }
-    return true
-  })
+  )
 
   ipcMain.handle(IPC.libraryShow, () => {
     showLibrary()
@@ -311,8 +325,9 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.aiStatus, async () => {
     const helper = await getHelperStatus()
     return {
-      geminiConnected: Boolean(getApiKey('gemini')),
-      openAICompatConnected: Boolean(getApiKey('openAICompat')),
+      // File presence only — decrypting here can freeze Settings on Keychain prompts.
+      geminiConnected: hasApiKey('gemini'),
+      openAICompatConnected: hasApiKey('openAICompat'),
       appleFMAvailable: helper.appleFMAvailable,
       provider: getSettings().organizeProvider,
       helper
@@ -321,7 +336,7 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.aiConnectGemini, (_e, apiKey: string) => {
     setApiKey('gemini', apiKey)
     nudgeToTidyQueue()
-    return { geminiConnected: Boolean(getApiKey('gemini')) }
+    return { geminiConnected: hasApiKey('gemini') }
   })
   ipcMain.handle(IPC.aiDisconnectGemini, () => {
     setApiKey('gemini', null)
@@ -330,7 +345,7 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.aiConnectOpenAICompat, (_e, apiKey: string) => {
     setApiKey('openAICompat', apiKey)
     nudgeToTidyQueue()
-    return { openAICompatConnected: Boolean(getApiKey('openAICompat')) }
+    return { openAICompatConnected: hasApiKey('openAICompat') }
   })
   ipcMain.handle(IPC.aiDisconnectOpenAICompat, () => {
     setApiKey('openAICompat', null)
@@ -343,7 +358,7 @@ export function registerIpc(): void {
   })
 
   ipcMain.handle(IPC.organizeSuggest, async (_e, captureId: string) =>
-    suggestOrganize(captureId, { allowDownload: true })
+    suggestOrganize(captureId, { allowDownload: true, allowKeychainUnlock: true })
   )
   ipcMain.handle(IPC.organizeApply, (_e, suggestion: OrganizeSuggestion) => {
     const fromId = suggestion.captureId
@@ -459,10 +474,11 @@ export function registerIpc(): void {
       if (!isVideo) {
         const image = nativeImage.createFromPath(filePath)
         if (image.isEmpty()) return null
+        const fullResolution = opts?.fullResolution === true
         const { width, height } = image.getSize()
         const maxEdge = 512
         const scaled =
-          width > maxEdge || height > maxEdge
+          !fullResolution && (width > maxEdge || height > maxEdge)
             ? image.resize({
                 width: width >= height ? maxEdge : undefined,
                 height: height > width ? maxEdge : undefined,
@@ -473,7 +489,15 @@ export function registerIpc(): void {
         // Backfill a local Application Support thumb the first time a local
         // destination image is opened, so later iCloud eviction stays grid-friendly.
         if (allowDownload && availability.state === 'local') {
-          tryBackfillThumb(filePath, scaled)
+          const thumb =
+            width > maxEdge || height > maxEdge
+              ? image.resize({
+                  width: width >= height ? maxEdge : undefined,
+                  height: height > width ? maxEdge : undefined,
+                  quality: 'better'
+                })
+              : image
+          tryBackfillThumb(filePath, thumb)
         }
 
         return scaled.toDataURL()

@@ -11,6 +11,7 @@
 const { execFileSync } = require('child_process')
 const fs = require('fs')
 const path = require('path')
+const { stampAppBundle } = require('./stamp-macos-sdk')
 
 if (process.platform !== 'darwin') process.exit(0)
 
@@ -51,6 +52,12 @@ if (appPath === electronApp) {
 }
 
 fs.writeFileSync(pathTxt, `${NAME}.app/Contents/MacOS/${NAME}`)
+
+// Electron 35 records SDK 15, so macOS 26+ draws legacy flat traffic lights.
+// Stamp a modern linked SDK, then re-sign — vtool invalidates the ad-hoc signature.
+if (stampAppBundle(finalApp, NAME)) {
+  execFileSync('codesign', ['--force', '--sign', '-', '--timestamp=none', finalApp])
+}
 
 // Drop Launch Services / Dock cache for this bundle so the tooltip updates.
 try {

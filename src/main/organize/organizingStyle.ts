@@ -5,7 +5,7 @@
 import path from 'path'
 import type { AppSettings, OrganizingStyleProvider } from '../../shared/types'
 import { getHelperStatus, helperAppleFMDescribe } from '../helper/nativeHelper'
-import { getApiKey } from '../storage/secrets'
+import { getApiKey, hasApiKey } from '../storage/secrets'
 import { getSettings, setSettings } from '../storage/settings'
 import { listFilesInDestination, listProjectFolders } from '../storage/libraryBrowser'
 import { resolveDestination } from '../storage/destination'
@@ -88,7 +88,7 @@ async function fromAppleFM(prompt: string): Promise<{ description: string } | { 
 }
 
 async function fromGemini(prompt: string): Promise<{ description: string } | { error: string }> {
-  if (!getApiKey('gemini')) return { error: 'Gemini API key missing' }
+  if (!hasApiKey('gemini')) return { error: 'Gemini API key missing' }
   const result = await geminiDescribeText(prompt)
   if (result.ok) return { description: result.description }
   return { error: result.error }
@@ -125,7 +125,7 @@ export async function describeOrganizingStyle(): Promise<DescribeOrganizingStyle
   const settings = getSettings()
   const preferred = settings.organizeProvider
   const helper = await getHelperStatus()
-  const geminiReady = Boolean(getApiKey('gemini'))
+  const geminiReady = hasApiKey('gemini')
   const appleReady = helper.appleFMAvailable
 
   if (!geminiReady && !appleReady) {

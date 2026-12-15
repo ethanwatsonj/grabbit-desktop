@@ -5,6 +5,7 @@ import {
   Elevation,
   PALETTE_ORDER,
   Palette,
+  Radius,
   RecordingGradients,
   SEMANTIC_SWATCHES,
   SCREENSHOT_TOOLS,
@@ -14,8 +15,9 @@ import {
   type RecordingBackgroundStyle,
   type TypeStyle
 } from '../design/tokens'
+import { ToolIcon } from '../design/Icons'
 import { RabbitHopLoader, RabbitIcon } from '../design/RabbitHopLoader'
-import { TagKindDropdown } from '../design/TagControls'
+import { TagKindDropdown, TidyNameField } from '../design/TagControls'
 
 type Appearance = 'system' | 'light' | 'dark'
 
@@ -105,8 +107,7 @@ export function KitchenSinkPage({ embedded = false }: { embedded?: boolean }) {
   const [suggestedName, setSuggestedName] = useState('Autumn Scene')
   const [renaming, setRenaming] = useState(false)
   const [renameDraft, setRenameDraft] = useState('autumn')
-  const [bulkRenaming, setBulkRenaming] = useState(false)
-  const [bulkRenameDraft, setBulkRenameDraft] = useState('autumn')
+  const [bulkName, setBulkName] = useState('autumn')
 
   useEffect(() => {
     const root = document.documentElement
@@ -204,9 +205,9 @@ export function KitchenSinkPage({ embedded = false }: { embedded?: boolean }) {
           <div className="ks-radius-row">
             {(
               [
-                ['sm', 4],
-                ['md', 8],
-                ['lg', 12]
+                ['sm', Radius.sm],
+                ['md', Radius.md],
+                ['lg', Radius.lg]
               ] as const
             ).map(([name, r]) => (
               <div key={name} className="ks-radius-sample">
@@ -385,7 +386,7 @@ export function KitchenSinkPage({ embedded = false }: { embedded?: boolean }) {
                   title={t.label}
                   onClick={() => setTool(t.id)}
                 >
-                  {t.symbol}
+                  <ToolIcon tool={t.id} />
                 </button>
               ))}
               <span className="ks-toolbar-pill__sep" />
@@ -520,10 +521,11 @@ export function KitchenSinkPage({ embedded = false }: { embedded?: boolean }) {
                   />
                   {suggestedName !== committedName && suggestedName !== renameDraft.trim() ? (
                     <div className="library-name-cell__suggest">
-                      <span className="library-name-cell__suggest-name">{suggestedName}</span>
+                      <span className="library-name-cell__suggest-label">Suggested</span>
                       <button
                         type="button"
-                        className="btn ghost compact"
+                        className="library-name-cell__suggest-chip"
+                        title={`Rename to ${suggestedName}`}
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => {
                           setCommittedName(suggestedName)
@@ -531,7 +533,7 @@ export function KitchenSinkPage({ embedded = false }: { embedded?: boolean }) {
                           setRenaming(false)
                         }}
                       >
-                        Accept suggestion
+                        {suggestedName}
                       </button>
                     </div>
                   ) : null}
@@ -559,71 +561,15 @@ export function KitchenSinkPage({ embedded = false }: { embedded?: boolean }) {
               }}
             />
             <span className="library-slash">/</span>
-            <div
-              className={[
-                'library-name-cell',
-                bulkRenaming ? 'is-renaming' : 'is-editable',
-                bulkRenaming &&
-                suggestedName !== committedName &&
-                suggestedName !== bulkRenameDraft.trim()
-                  ? 'has-suggest'
-                  : ''
-              ]
-                .filter(Boolean)
-                .join(' ')}
-              title={bulkRenaming ? undefined : 'Edit suggested name'}
-              onClick={() => {
-                if (bulkRenaming) return
-                setBulkRenameDraft(committedName)
-                setBulkRenaming(true)
+            <TidyNameField
+              value={bulkName}
+              suggestedName={suggestedName}
+              onCommit={setBulkName}
+              onAccept={(name) => {
+                setBulkName(name)
+                setSuggestedName(name)
               }}
-            >
-              {bulkRenaming ? (
-                <>
-                  <input
-                    className="library-name-cell__input"
-                    autoFocus
-                    value={bulkRenameDraft}
-                    spellCheck={false}
-                    onFocus={(e) => e.target.select()}
-                    onChange={(e) => setBulkRenameDraft(e.target.value)}
-                    onBlur={() => {
-                      const next = bulkRenameDraft.trim() || committedName
-                      setCommittedName(next)
-                      setBulkRenaming(false)
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault()
-                        ;(e.target as HTMLInputElement).blur()
-                      } else if (e.key === 'Escape') {
-                        setBulkRenaming(false)
-                      }
-                    }}
-                  />
-                  {suggestedName !== committedName && suggestedName !== bulkRenameDraft.trim() ? (
-                    <div className="library-name-cell__suggest">
-                      <span className="library-name-cell__suggest-name">{suggestedName}</span>
-                      <button
-                        type="button"
-                        className="btn ghost compact"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => {
-                          setCommittedName(suggestedName)
-                          setBulkRenameDraft(suggestedName)
-                          setSuggestedName(suggestedName)
-                          setBulkRenaming(false)
-                        }}
-                      >
-                        Accept suggestion
-                      </button>
-                    </div>
-                  ) : null}
-                </>
-              ) : (
-                <span className="library-name-cell__text">{committedName}</span>
-              )}
-            </div>
+            />
           </div>
 
           <p className="ks-sublabel" style={{ marginTop: Spacing.md }}>

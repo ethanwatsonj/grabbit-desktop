@@ -121,8 +121,10 @@ export async function geminiOrganize(opts: {
   ocrText: string
   windowInfo?: import('../../shared/types').WindowSignature | null
   existingProjects?: string[]
+  /** When set, skip Keychain decrypt (caller already resolved the key). */
+  apiKey?: string
 }): Promise<GeminiOrganizeResult | null> {
-  const key = getApiKey('gemini')
+  const key = opts.apiKey ?? getApiKey('gemini')
   if (!key) return null
 
   const imageBase64 = await jpegBase64FromPath(opts.imagePath)

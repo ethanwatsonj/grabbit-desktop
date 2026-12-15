@@ -134,9 +134,10 @@ function ensureLibraryWindow(initialRoute: 'library' | 'settings' = 'library'): 
     height: settings.libraryHeight || 740,
     minWidth: 800,
     minHeight: 520,
-    titleBarStyle: 'hiddenInset',
-    // Sit traffic lights inside the primary rail
-    trafficLightPosition: { x: 20, y: 18 },
+    titleBarStyle: 'hidden',
+    // Keep a visible corner inset: tighter than the old hiddenInset chrome,
+    // looser than the native minimum.
+    trafficLightPosition: { x: 16, y: 14 },
     backgroundColor: '#F5F5F5',
     skipTaskbar: false
   })

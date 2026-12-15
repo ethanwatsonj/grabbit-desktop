@@ -9,6 +9,7 @@ import path from 'path'
 import { IPC } from '../../shared/ipc'
 import { resolveDestination } from './destination'
 import { nudgeToTidyQueue } from '../organize/toTidyQueue'
+import { invalidateCaptureListCache } from './history'
 import { refreshTrayMenu } from '../tray'
 
 const DEBOUNCE_MS = 350
@@ -75,6 +76,7 @@ function broadcastLibraryChanged(): void {
 function onLibraryMutated(): void {
   const root = resolveDestination()
   lastFingerprint = fingerprint(root)
+  invalidateCaptureListCache()
   nudgeToTidyQueue()
   broadcastLibraryChanged()
   try {

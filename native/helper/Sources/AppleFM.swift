@@ -111,6 +111,8 @@ private func appleFMSuggest(prompt: String) async throws -> [String: String] {
         instructions: """
             You help organize screenshots and screen recordings on macOS. \
             Suggest a filename and a project folder from the capture signals. \
+            Folder and file names are plain words only — no bullets, degree signs, \
+            quotes, or other leading symbols. \
             Prefer visible product/brand content over host IDE chrome. \
             Use People ONLY for real faces or video calls; Artwork ONLY for \
             paintings, drawings, sculptures, or other fine art (filename = \
@@ -125,8 +127,8 @@ private func appleFMSuggest(prompt: String) async throws -> [String: String] {
     }
     let content = response.content
     var result: [String: String] = [:]
-    let name = content.name.trimmingCharacters(in: .whitespacesAndNewlines)
-    let project = content.project.trimmingCharacters(in: .whitespacesAndNewlines)
+    let name = stripLabelJunk(content.name)
+    let project = stripLabelJunk(content.project)
     let rationale = content.rationale.trimmingCharacters(in: .whitespacesAndNewlines)
     if !name.isEmpty, !isPlaceholder(name) { result["name"] = String(name.prefix(120)) }
     if !project.isEmpty, !isPlaceholder(project) { result["project"] = String(project.prefix(120)) }
@@ -189,6 +191,36 @@ private func isCatalogId(_ raw: String) -> Bool {
     guard token.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return false }
     let digits = token.filter { $0.isNumber }.count
     return digits >= 3
+}
+
+/// Drop bullets, degree signs, and other leading/trailing symbols from a label.
+private func stripLabelJunk(_ raw: String) -> String {
+    var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    var previous = ""
+    let numbered = try? NSRegularExpression(pattern: #"^\d+[.)]\s*"#)
+    while !text.isEmpty, text != previous {
+        previous = text
+        if let numbered {
+            let range = NSRange(text.startIndex..., in: text)
+            text = numbered.stringByReplacingMatches(in: text, range: range, withTemplate: "")
+        }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        while let first = text.unicodeScalars.first, isLabelJunk(first) {
+            text.removeFirst()
+            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        while let last = text.unicodeScalars.last, isLabelJunk(last), last != "+", last != "#" {
+            text.removeLast()
+            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+    return text
+}
+
+private func isLabelJunk(_ scalar: Unicode.Scalar) -> Bool {
+    let punctuation = CharacterSet.punctuationCharacters
+    let symbols = CharacterSet.symbols
+    return punctuation.contains(scalar) || symbols.contains(scalar)
 }
 
 private func isPlaceholder(_ raw: String) -> Bool {

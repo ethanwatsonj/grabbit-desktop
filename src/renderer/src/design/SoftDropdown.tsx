@@ -32,18 +32,24 @@ export function SoftDropdownRow({
   onSelect: () => void
   onRequestClose?: () => void
 }) {
+  // Context menus omit icons, so skip the reserved checkmark column and let
+  // the label sit at the normal left inset.
+  const showLeading = Boolean(icon) || isSelected
+
   return (
     <button
       type="button"
-      className="soft-dropdown__row"
+      className={`soft-dropdown__row${showLeading ? '' : ' soft-dropdown__row--plain'}`}
       onClick={() => {
         onSelect()
         if (dismissesMenu) onRequestClose?.()
       }}
     >
-      <span className="soft-dropdown__leading">
-        {isSelected ? '✓' : icon ?? null}
-      </span>
+      {showLeading ? (
+        <span className="soft-dropdown__leading">
+          {isSelected ? '✓' : icon ?? null}
+        </span>
+      ) : null}
       <span className="soft-dropdown__title">{title}</span>
       {badge ? <span className="soft-dropdown__badge">{badge}</span> : null}
       {shortcut ? <span className="soft-dropdown__shortcut">{shortcut}</span> : null}
@@ -84,6 +90,7 @@ export function SoftDropdown({
   className = '',
   iconOnly = false,
   active = false,
+  size = 'md',
   title
 }: {
   label?: string
@@ -95,6 +102,8 @@ export function SoftDropdown({
   className?: string
   iconOnly?: boolean
   active?: boolean
+  /** `sm` shares one control height with small icon buttons. */
+  size?: 'sm' | 'md'
   title?: string
 }) {
   const [uncontrolled, setUncontrolled] = useState(false)
@@ -125,13 +134,16 @@ export function SoftDropdown({
   const close = () => setOpen(false)
 
   return (
-    <div className={`soft-dropdown titlebar-no-drag ${className}`.trim()} ref={rootRef}>
+    <div
+      className={`soft-dropdown titlebar-no-drag ${size === 'sm' ? 'soft-dropdown--sm' : ''} ${className}`.trim()}
+      ref={rootRef}
+    >
       <button
         type="button"
         className={
           iconOnly
-            ? `btn-icon ${active ? 'is-active' : ''} ${open ? 'is-open' : ''}`
-            : `soft-control ${open ? 'is-open' : ''}`
+            ? `btn-icon ${size === 'sm' ? 'btn-icon--sm' : ''} ${active ? 'is-active' : ''} ${open ? 'is-open' : ''}`
+            : `soft-control ${size === 'sm' ? 'soft-control--sm' : ''} ${open ? 'is-open' : ''}`
         }
         aria-expanded={open}
         aria-controls={menuId}
@@ -145,7 +157,7 @@ export function SoftDropdown({
             {label ? <span className="soft-control__label">{label}</span> : null}
             {value ? <span className="soft-control__value">{value}</span> : null}
             <span className="soft-control__chevron" aria-hidden>
-              <ChevronDownIcon />
+              <ChevronDownIcon padding="none" />
             </span>
           </>
         )}

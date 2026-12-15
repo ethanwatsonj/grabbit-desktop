@@ -20,6 +20,14 @@ import { listFilesInDestination, stableId } from './libraryBrowser'
 const execFileAsync = promisify(execFile)
 
 const MAX_ITEMS = 500
+/** Short TTL so repeated getCapture / To Tidy ticks reuse one disk walk. */
+const LIST_CACHE_TTL_MS = 1500
+
+let listCache: { at: number; items: CaptureRecord[] } | null = null
+
+export function invalidateCaptureListCache(): void {
+  listCache = null
+}
 
 function emptyManifest(): HistoryManifest {
   return { version: 1, items: [] }
@@ -139,6 +147,7 @@ export function loadManifest(): HistoryManifest {
 
 function saveManifest(manifest: HistoryManifest): void {
   fs.writeFileSync(manifestPath(), JSON.stringify(manifest, null, 2), 'utf8')
+  invalidateCaptureListCache()
 }
 
 /** One-shot rewrite of Swift array manifest into Electron shape (keeps same path). */
@@ -156,28 +165,36 @@ function persistNormalizedIfNeeded(items: CaptureRecord[]): void {
 }
 
 export function listCaptures(): CaptureRecord[] {
+  if (listCache && Date.now() - listCache.at < LIST_CACHE_TTL_MS) {
+    return listCache.items
+  }
+
   // Library / tray source of truth: files under the Settings destination folder.
   const fromDisk = listFilesInDestination('all')
+  let items: CaptureRecord[]
   if (fromDisk.length) {
     // Disk walk has no thumbnailPath — merge manifest so To Tidy / grids can
     // show persisted covers instead of loading full video files as data URLs.
     const manifest = loadManifest()
-    return fromDisk
+    items = fromDisk
       .slice(0, MAX_ITEMS)
       .map((disk) => mergeDiskWithManifest(disk, manifest))
+  } else {
+    // Fallback: migrated Swift manifest paths that still exist
+    const manifest = loadManifest()
+    const existing = manifest.items.filter((item) => {
+      try {
+        return fs.existsSync(item.path)
+      } catch {
+        return false
+      }
+    })
+    if (existing.length) persistNormalizedIfNeeded(existing)
+    items = existing.slice(0, MAX_ITEMS)
   }
 
-  // Fallback: migrated Swift manifest paths that still exist
-  const manifest = loadManifest()
-  const existing = manifest.items.filter((item) => {
-    try {
-      return fs.existsSync(item.path)
-    } catch {
-      return false
-    }
-  })
-  if (existing.length) persistNormalizedIfNeeded(existing)
-  return existing.slice(0, MAX_ITEMS)
+  listCache = { at: Date.now(), items }
+  return items
 }
 
 /**
@@ -217,8 +234,10 @@ function mergeDiskWithManifest(
 }
 
 export function getCapture(id: string): CaptureRecord | undefined {
-  const fromDisk = listCaptures().find((c) => c.id === id)
-  if (fromDisk) return mergeDiskWithManifest(fromDisk)
+  const list = listCaptures()
+  const fromDisk = list.find((c) => c.id === id)
+  // listCaptures already merges manifest metadata — no second walk.
+  if (fromDisk) return fromDisk
 
   const manifest = loadManifest()
   const idx = findManifestIndex(manifest, id)
@@ -227,8 +246,8 @@ export function getCapture(id: string): CaptureRecord | undefined {
   // Prefer live disk row when the file still exists (ids are path hashes).
   if (fs.existsSync(item.path)) {
     const liveId = stableId(item.path)
-    const live = listCaptures().find((c) => c.id === liveId || c.path === item.path)
-    if (live) return mergeDiskWithManifest(live)
+    const live = list.find((c) => c.id === liveId || c.path === item.path)
+    if (live) return live
   }
   return item
 }

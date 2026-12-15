@@ -11,6 +11,10 @@ function isEmptyProject(value: string): boolean {
   return t === '' || t.toLowerCase() === 'none'
 }
 
+function sameLabel(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase()
+}
+
 /**
  * TagKindDropdown (kind: project) — folder icon + editable name | divider | chevron menu.
  * Read-only / loading keep the chrome but block editing and the menu.
@@ -270,6 +274,133 @@ export function TagKindDropdown({
             document.body
           )
         : null}
+    </div>
+  )
+}
+
+/** To Tidy filename: input + suggested name in one box, with a quiet Accept. */
+export function TidyNameField({
+  value,
+  suggestedName,
+  fillsAvailableWidth = true,
+  onCommit,
+  onAccept
+}: {
+  value: string
+  suggestedName?: string | null
+  fillsAvailableWidth?: boolean
+  onCommit: (name: string) => void
+  onAccept: (name: string) => void
+}) {
+  const [draft, setDraft] = useState(value)
+  const [focused, setFocused] = useState(false)
+  const skipCommitRef = useRef(false)
+  const suggestion = suggestedName?.trim() ? stripLeadingListMarker(suggestedName) : ''
+  const showsSuggestion = Boolean(suggestion) && !sameLabel(suggestion, draft)
+  const customDraft = Boolean(draft.trim()) && !sameLabel(draft, value) && !sameLabel(draft, suggestion)
+  const showsInputAccept = !showsSuggestion || customDraft
+
+  useEffect(() => {
+    if (!focused) setDraft(value)
+  }, [value, focused])
+
+  const commit = (raw = draft) => {
+    const trimmed = raw.trim()
+    if (!trimmed || sameLabel(trimmed, value)) {
+      setDraft(value)
+      return trimmed || value
+    }
+    setDraft(trimmed)
+    onCommit(trimmed)
+    return trimmed
+  }
+
+  const accept = (nextName: string) => {
+    const next = nextName.trim() || value
+    skipCommitRef.current = true
+    setDraft(next)
+    setFocused(false)
+    onAccept(next)
+  }
+
+  return (
+    <div
+      className={[
+        'tidy-name',
+        'titlebar-no-drag',
+        focused ? 'is-focused' : '',
+        showsSuggestion ? 'has-suggest' : '',
+        fillsAvailableWidth ? 'is-fill' : ''
+      ]
+        .filter(Boolean)
+        .join(' ')}
+    >
+      <div className="tidy-name__row">
+        <input
+          className="tidy-name__input"
+          value={draft}
+          placeholder="Name"
+          spellCheck={false}
+          title="Edit file name"
+          aria-label="File name"
+          onFocus={(e) => {
+            setFocused(true)
+            requestAnimationFrame(() => e.target.select())
+          }}
+          onBlur={() => {
+            setFocused(false)
+            if (skipCommitRef.current) {
+              skipCommitRef.current = false
+              return
+            }
+            commit()
+          }}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              ;(e.target as HTMLInputElement).blur()
+            } else if (e.key === 'Escape') {
+              skipCommitRef.current = true
+              setDraft(value)
+              ;(e.target as HTMLInputElement).blur()
+            }
+          }}
+        />
+        {showsInputAccept ? (
+          <button
+            type="button"
+            className="tidy-name__accept"
+            title="Accept file name"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => accept(draft)}
+          >
+            Accept
+          </button>
+        ) : null}
+      </div>
+      {showsSuggestion ? (
+        <div className="tidy-name__suggest">
+          <button
+            type="button"
+            className="tidy-name__suggest-name"
+            title={suggestion}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => accept(suggestion)}
+          >
+            {suggestion}
+          </button>
+          <button
+            type="button"
+            className="tidy-name__accept"
+            title="Accept suggested file name"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => accept(suggestion)}
+          >
+            Accept
+          </button>
+        </div>
+      ) : null}
     </div>
   )
 }

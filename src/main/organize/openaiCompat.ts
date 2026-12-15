@@ -107,8 +107,10 @@ export async function openAICompatOrganize(opts: {
   ocrText: string
   windowInfo?: WindowSignature | null
   existingProjects?: string[]
+  /** When set, skip Keychain decrypt (caller already resolved the key). */
+  apiKey?: string
 }): Promise<OpenAICompatOrganizeResult | null> {
-  const key = getApiKey('openAICompat')
+  const key = opts.apiKey ?? getApiKey('openAICompat')
   if (!key) return null
 
   const settings = getSettings()

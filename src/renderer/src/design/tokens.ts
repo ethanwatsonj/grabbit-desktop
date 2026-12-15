@@ -4,9 +4,9 @@
  */
 
 export const Radius = {
-  sm: 0,
-  md: 0,
-  lg: 0
+  sm: 2,
+  md: 4,
+  lg: 6
 } as const
 
 export const Spacing = {
@@ -179,13 +179,13 @@ export const RecordingGradients = {
 export type RecordingBackgroundStyle = 'none' | 'warm' | 'cool' | 'midnight' | 'custom'
 
 export const Typography = {
-  caption: { size: 13, weight: 400, label: 'Switzer Regular' },
-  label: { size: 14, weight: 500, label: 'Switzer Medium' },
-  body: { size: 14, weight: 500, label: 'Switzer Medium' },
-  bodyEmphasized: { size: 14, weight: 600, label: 'Switzer Semibold' },
-  title: { size: 14, weight: 600, label: 'Switzer Semibold' },
-  windowTitle: { size: 12, weight: 600, label: 'Switzer Semibold' },
-  panelTitle: { size: 18, weight: 600, label: 'Switzer Semibold' }
+  caption: { size: 13, weight: 400, label: 'Geist Regular' },
+  label: { size: 14, weight: 500, label: 'Geist Medium' },
+  body: { size: 14, weight: 500, label: 'Geist Medium' },
+  bodyEmphasized: { size: 14, weight: 600, label: 'Geist Semibold' },
+  title: { size: 14, weight: 600, label: 'Geist Semibold' },
+  windowTitle: { size: 12, weight: 600, label: 'Geist Semibold' },
+  panelTitle: { size: 18, weight: 600, label: 'Geist Semibold' }
 } as const
 
 export type TypeStyle = keyof typeof Typography
@@ -219,11 +219,8 @@ export const SEMANTIC_SWATCHES = [
 
 export const SCREENSHOT_TOOLS = [
   { id: 'select', label: 'Select', symbol: '↖' },
-  { id: 'spotlight', label: 'Spotlight', symbol: '◎' },
+  { id: 'spotlight', label: 'Spotlight', symbol: '▣' },
   { id: 'crop', label: 'Crop', symbol: '⬚' },
   { id: 'text', label: 'Text', symbol: 'T' },
-  { id: 'emoji', label: 'Sticker', symbol: '☺' },
-  { id: 'draw', label: 'Draw', symbol: '✎' },
-  { id: 'arrow', label: 'Arrow', symbol: '→' },
-  { id: 'rect', label: 'Rectangle', symbol: '▭' }
+  { id: 'emoji', label: 'Sticker', symbol: '☺' }
 ] as const

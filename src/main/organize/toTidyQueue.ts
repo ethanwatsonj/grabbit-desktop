@@ -11,12 +11,17 @@
  */
 import { BrowserWindow } from 'electron'
 import fs from 'fs'
-import type { OrganizeSuggestion, ToTidyDraft, ToTidySnapshot } from '../../shared/types'
+import type {
+  CaptureRecord,
+  OrganizeSuggestion,
+  ToTidyDraft,
+  ToTidySnapshot
+} from '../../shared/types'
 import { needsTidying } from '../../shared/needsTidying'
 import { IPC } from '../../shared/ipc'
 import { listCaptures, getCapture } from '../storage/history'
 import { getSettings } from '../storage/settings'
-import { getApiKey } from '../storage/secrets'
+import { hasApiKey } from '../storage/secrets'
 import { getHelperStatus } from '../helper/nativeHelper'
 import { appSupportDir } from '../storage/paths'
 import { suggestOrganize } from './organizeService'
@@ -68,10 +73,15 @@ function usable(s: OrganizeSuggestion | null | undefined): boolean {
   return Boolean(s?.suggestedName?.trim() || s?.suggestedProject?.trim())
 }
 
+type CaptureLookup = Map<string, CaptureRecord>
+
 /** Drop catalog IDs / prompt-echo junk / ungrounded library attractors. */
-function scrubSuggestion(s: OrganizeSuggestion | null | undefined): OrganizeSuggestion | null {
+function scrubSuggestion(
+  s: OrganizeSuggestion | null | undefined,
+  captureById?: CaptureLookup
+): OrganizeSuggestion | null {
   if (!s) return null
-  const capture = getCapture(s.captureId)
+  const capture = captureById?.get(s.captureId) ?? getCapture(s.captureId)
   const signals = capture
     ? {
         ocr: '',
@@ -136,10 +146,14 @@ function load(): void {
     const raw = fs.readFileSync(queuePath(), 'utf8')
     const parsed = JSON.parse(raw) as PersistedQueue
     if (parsed?.version !== 1 || !Array.isArray(parsed.drafts)) return
+    // One library walk for all draft scrubs — avoid getCapture → listCaptures per draft.
+    const captureById: CaptureLookup = new Map(
+      listCaptures().map((c) => [c.id, c] as const)
+    )
     drafts = parsed.drafts
       .filter((d) => d && typeof d.captureId === 'string')
       .map((d) => {
-        const suggestion = scrubSuggestion(d.suggestion)
+        const suggestion = scrubSuggestion(d.suggestion, captureById)
         const phase =
           d.phase === 'ready' || d.phase === 'empty' || d.phase === 'pending' ? d.phase : 'pending'
         return {
@@ -186,9 +200,11 @@ function broadcast(): void {
 
 async function aiConfigured(): Promise<boolean> {
   const settings = getSettings()
-  if (settings.organizeProvider === 'gemini' && getApiKey('gemini')) return true
-  if (settings.organizeProvider === 'openAICompat' && getApiKey('openAICompat')) return true
-  if (getApiKey('gemini') || getApiKey('openAICompat')) return true
+  // Use hasApiKey (file presence) — never decrypt here. safeStorage can block
+  // the main thread on a Keychain prompt and freeze the library on open.
+  if (settings.organizeProvider === 'gemini' && hasApiKey('gemini')) return true
+  if (settings.organizeProvider === 'openAICompat' && hasApiKey('openAICompat')) return true
+  if (hasApiKey('gemini') || hasApiKey('openAICompat')) return true
   if (settings.organizeProvider === 'appleFM') {
     const helper = await getHelperStatus()
     return Boolean(helper.appleFMAvailable)
@@ -324,17 +340,25 @@ function scheduleBackgroundDrain(): void {
   }, BACKGROUND_GAP_MS)
 }
 
-async function processDraft(draft: ToTidyDraft): Promise<void> {
+async function processDraft(
+  draft: ToTidyDraft,
+  opts?: { allowKeychainUnlock?: boolean }
+): Promise<void> {
   const gen = bumpGeneration(draft.captureId)
   draft.phase = 'loading'
   draft.suggestion = null
   draft.updatedAt = new Date().toISOString()
   broadcast()
 
+  const allowKeychainUnlock = opts?.allowKeychainUnlock === true
   let suggestion: OrganizeSuggestion | null = null
   try {
     // Batch drain never materializes iCloud originals — thumbs / heuristics only.
-    suggestion = await suggestOrganize(draft.captureId, { allowDownload: false })
+    // Background never unlocks Keychain (safeStorage can ANR the main thread).
+    suggestion = await suggestOrganize(draft.captureId, {
+      allowDownload: false,
+      allowKeychainUnlock
+    })
   } catch (err) {
     console.warn('toTidy suggest failed', err)
     suggestion = null
@@ -382,7 +406,8 @@ async function pumpRunNow(): Promise<void> {
     if (draft.phase === 'ready' && usable(draft.suggestion)) continue
 
     runNowInflight += 1
-    void processDraft(draft)
+    // User clicked Tidy — Keychain unlock once is OK; key stays cached after.
+    void processDraft(draft, { allowKeychainUnlock: true })
       .catch((err) => console.warn('toTidy run-now failed', err))
       .finally(() => {
         runNowInflight = Math.max(0, runNowInflight - 1)
@@ -404,7 +429,7 @@ async function pumpBackground(): Promise<void> {
   backgroundInflight += 1
   broadcast()
   try {
-    await processDraft(draft)
+    await processDraft(draft, { allowKeychainUnlock: false })
   } catch (err) {
     console.warn('toTidy background failed', err)
   } finally {

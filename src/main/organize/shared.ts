@@ -223,6 +223,9 @@ export function isFolderStyleProjectName(raw: string): boolean {
   const text = raw.trim()
   if (!text) return false
   if (text.length > MAX_PROJECT_NAME_CHARS) return false
+  // Folder labels start with a letter or digit, and do not keep model marks.
+  if (!/^[A-Za-z0-9\u00C0-\u024F\u0370-\u1FFF\u2E80-\u9FFF\uAC00-\uD7AF]/.test(text)) return false
+  if (/[°ºª˚•·‣▪◦●○*]/.test(text)) return false
   if (/[.!?;,]/.test(text)) return false
   if (/[—–]/.test(text)) return false
   // Conversational / reasoning bleed into the project field.
@@ -622,6 +625,7 @@ Return JSON only with suggestedName, suggestedProject, confidence, and projectRe
 
 suggestedProject (required for usable captures):
 - This is a FOLDER name, not a description. Keep it short: 1–4 words, Title Case, max ~40 characters. Examples: "Snipsnap", "Handwerk Center", "Maritime Art", "Creative Playground".
+- Use plain words only. No bullets, degree signs, quotes, emoji, or other leading symbols. Write "Personal", never "° Personal" or "• Personal".
 - NEVER write a sentence, clause, or explanation as suggestedProject. No periods, commas, "Wait…", "let's keep it simple", or thinking aloud.
 - NEVER use placeholders like "New Project", "New Folder", "Untitled", or "My Project". Always invent a real name from what is visible.
 - Name the product, client, brand, site title, codebase, or workspace identity visible IN THE IMAGE (e.g. a page saying "Welcome To My Playground" → "Playground" or "Creative Playground").

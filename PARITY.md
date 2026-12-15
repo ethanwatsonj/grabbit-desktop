@@ -30,7 +30,7 @@ Reference: `archive/swiftui/` · branch `archive/swiftui` · tag `swiftui-archiv
 - [ ] Recording backgrounds live composite (UI toggle present; encode path TBD)
 
 ## Annotate
-- [x] Screenshot tools: select, spotlight, crop, text, stickers, draw, arrow, rect
+- [x] Screenshot tools: select, spotlight, crop, text, stickers
 - [x] Ship It export (overwrite PNG)
 - [x] Backgrounds + side-by-side
 - [x] Video annotate: timeline, zoom markers, text overlays

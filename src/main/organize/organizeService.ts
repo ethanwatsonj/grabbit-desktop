@@ -18,7 +18,7 @@ import {
   updateCapture
 } from '../storage/history'
 import { getSettings } from '../storage/settings'
-import { getApiKey } from '../storage/secrets'
+import { getApiKey, hasApiKey, peekApiKey } from '../storage/secrets'
 import { helperAppleFMSuggest, helperOcr, getHelperStatus } from '../helper/nativeHelper'
 import { ensureLocalFile, getCloudAvailability } from '../storage/cloudFile'
 import { geminiOrganize } from './gemini'
@@ -26,6 +26,8 @@ import { openAICompatOrganize } from './openaiCompat'
 import {
   ensureProjectRecommendations,
   inventProjectFromSignals,
+  sanitized,
+  sanitizedProject,
   scrubOrganizeFields,
   scrubProjectRecommendations
 } from './shared'
@@ -39,6 +41,12 @@ export interface SuggestOrganizeOptions {
    * use local thumbs for vision and skip OCR. Default true for explicit AO.
    */
   allowDownload?: boolean
+  /**
+   * When false, cloud providers only run if the API key is already warm in
+   * memory. Avoids sync safeStorage/Keychain decrypt on the main thread
+   * (Application Not Responding). Default true for explicit user Tidy.
+   */
+  allowKeychainUnlock?: boolean
 }
 
 function emptySuggestion(captureId: string, provider: OrganizeSuggestion['provider']): OrganizeSuggestion {
@@ -57,8 +65,8 @@ function usable(s: OrganizeSuggestion): boolean {
 }
 
 function cloudKeyReady(provider: OrganizeProvider): boolean {
-  if (provider === 'gemini') return Boolean(getApiKey('gemini'))
-  if (provider === 'openAICompat') return Boolean(getApiKey('openAICompat'))
+  if (provider === 'gemini') return hasApiKey('gemini')
+  if (provider === 'openAICompat') return hasApiKey('openAICompat')
   return false
 }
 
@@ -106,6 +114,9 @@ export async function suggestOrganize(
   if (!capture) return emptySuggestion(captureId, 'heuristic')
 
   const allowDownload = opts?.allowDownload !== false
+  const allowKeychainUnlock = opts?.allowKeychainUnlock !== false
+  const resolveCloudKey = (provider: 'gemini' | 'openAICompat'): string | null =>
+    allowKeychainUnlock ? getApiKey(provider) : peekApiKey(provider)
   const availability = await getCloudAvailability(capture.path)
   const cloudOnly =
     availability.state === 'cloudOnly' || availability.state === 'downloading'
@@ -220,13 +231,15 @@ export async function suggestOrganize(
   }
 
   const fromGemini = async (): Promise<OrganizeSuggestion | null> => {
-    if (!getApiKey('gemini') || !imagePath) return null
+    const key = resolveCloudKey('gemini')
+    if (!key || !imagePath) return null
     try {
       const result = await geminiOrganize({
         imagePath,
         ocrText: ocr,
         windowInfo: sig,
-        existingProjects
+        existingProjects,
+        apiKey: key
       })
       if (!result) return null
       return finalize(result, 'gemini')
@@ -237,13 +250,15 @@ export async function suggestOrganize(
   }
 
   const fromOpenAICompat = async (): Promise<OrganizeSuggestion | null> => {
-    if (!getApiKey('openAICompat') || !imagePath) return null
+    const key = resolveCloudKey('openAICompat')
+    if (!key || !imagePath) return null
     try {
       const result = await openAICompatOrganize({
         imagePath,
         ocrText: ocr,
         windowInfo: sig,
-        existingProjects
+        existingProjects,
+        apiKey: key
       })
       if (!result) return null
       return finalize(result, 'openAICompat')
@@ -391,7 +406,7 @@ function toApplyResult(record: CaptureRecord | undefined): OrganizeApplyResult |
 export function applyOrganize(suggestion: OrganizeSuggestion): OrganizeApplyResult | null {
   let latest: CaptureRecord | undefined = getCapture(suggestion.captureId)
   if (!latest) return null
-  const name = suggestion.suggestedName?.trim()
+  const name = sanitized(suggestion.suggestedName)
   if (name) {
     // Prefer the live record id (path hash) — suggestion.captureId can lag after remaps.
     const renamed = renameCaptureFile(latest.id, name)
@@ -399,7 +414,9 @@ export function applyOrganize(suggestion: OrganizeSuggestion): OrganizeApplyResu
     latest = renamed
   }
   if (suggestion.suggestedProject !== undefined && suggestion.suggestedProject !== null) {
-    const project = suggestion.suggestedProject.trim()
+    // Strip model junk, but keep a user-chosen existing folder even if it is longer
+    // than the invent-new limit.
+    const project = sanitizedProject(suggestion.suggestedProject, listProjectFolders()) ?? ''
     const moved = moveCaptureToProject(latest.id, project || undefined)
     if (!moved) return null
     latest = moved

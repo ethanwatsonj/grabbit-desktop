@@ -41,7 +41,8 @@ const api = {
   recordTempPath: () => ipcRenderer.invoke('record:temp-path'),
   recordWriteAndFinalize: (base64: string) => ipcRenderer.invoke('record:write-and-finalize', base64),
   annotateOpen: (id: string) => ipcRenderer.invoke(IPC.annotateOpen, id),
-  annotateSave: (id: string, dataUrl: string) => ipcRenderer.invoke(IPC.annotateSave, id, dataUrl),
+  annotateSave: (id: string, dataUrl: string, opts?: { copy?: boolean }) =>
+    ipcRenderer.invoke(IPC.annotateSave, id, dataUrl, opts),
   libraryShow: () => ipcRenderer.invoke(IPC.libraryShow),
   settingsShow: () => ipcRenderer.invoke(IPC.settingsShow),
   kitchenSinkShow: () => ipcRenderer.invoke(IPC.kitchenSinkShow),
@@ -83,8 +84,10 @@ const api = {
   windowCancel: () => ipcRenderer.send(IPC.windowCancel),
   helperStatus: () => ipcRenderer.invoke(IPC.helperStatus),
   getRoutePayload: () => ipcRenderer.invoke(IPC.getRoutePayload),
-  readFileDataUrl: (filePath: string, opts?: { allowDownload?: boolean }) =>
-    ipcRenderer.invoke(IPC.fileReadDataUrl, filePath, opts),
+  readFileDataUrl: (
+    filePath: string,
+    opts?: { allowDownload?: boolean; fullResolution?: boolean }
+  ) => ipcRenderer.invoke(IPC.fileReadDataUrl, filePath, opts),
   cloudStatus: (filePath: string) => ipcRenderer.invoke(IPC.fileCloudStatus, filePath),
   ensureLocal: (filePath: string) => ipcRenderer.invoke(IPC.fileEnsureLocal, filePath),
   quit: () => ipcRenderer.invoke(IPC.appQuit),

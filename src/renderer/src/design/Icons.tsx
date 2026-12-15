@@ -1,9 +1,9 @@
 /**
- * Design-system icons — @radix-ui/react-icons at native 15×15 (pairs with Switzer).
+ * Design-system icons — @radix-ui/react-icons at native 15×15 (pairs with Geist).
  *
  * Prefer these exports over importing Radix directly so size / a11y defaults stay consistent.
  */
-import type { ElementType } from 'react'
+import { useLayoutEffect, useRef, useState, type ElementType, type Ref } from 'react'
 import {
   ArrowLeftIcon as RadixArrowLeftIcon,
   ArrowTopRightIcon as RadixArrowTopRightIcon,
@@ -43,15 +43,75 @@ import {
 /** Radix Icons are drawn on a 15×15 canvas. */
 export const ICON_SIZE = 15
 
+export type IconPadding = 'default' | 'none'
+
 export type IconProps = {
   size?: number
   className?: string
+  /**
+   * `default` keeps the 15×15 canvas (optical inset around the glyph).
+   * `none` crops the box to the drawn path so inline chrome can hug the icon.
+   */
+  padding?: IconPadding
+}
+
+type RadixIconComponent = ElementType<{
+  width?: number | string
+  height?: number | string
+  viewBox?: string
+  className?: string
+  style?: { overflow?: string }
+  'aria-hidden'?: boolean | 'true'
+  ref?: Ref<SVGSVGElement>
+}>
+
+type TightCrop = {
+  viewBox: string
+  width: number
+  height: number
 }
 
 /** Wrap a Radix icon with design-system defaults (15px, decorative). */
-export function createIcon(RadixIcon: ElementType, displayName: string) {
-  function Icon({ size = ICON_SIZE, className }: IconProps) {
-    return <RadixIcon width={size} height={size} className={className} aria-hidden />
+export function createIcon(RadixIcon: RadixIconComponent, displayName: string) {
+  function Icon({ size = ICON_SIZE, className, padding = 'default' }: IconProps) {
+    const svgRef = useRef<SVGSVGElement>(null)
+    const [crop, setCrop] = useState<TightCrop | null>(null)
+
+    useLayoutEffect(() => {
+      if (padding !== 'none') {
+        setCrop(null)
+        return
+      }
+      const svg = svgRef.current
+      if (!svg) return
+      let bbox: DOMRect
+      try {
+        bbox = svg.getBBox()
+      } catch {
+        return
+      }
+      if (bbox.width <= 0 || bbox.height <= 0) return
+      const scale = size / ICON_SIZE
+      setCrop({
+        viewBox: `${bbox.x} ${bbox.y} ${bbox.width} ${bbox.height}`,
+        width: bbox.width * scale,
+        height: bbox.height * scale
+      })
+    }, [padding, size])
+
+    const tight = padding === 'none' ? crop : null
+
+    return (
+      <RadixIcon
+        ref={padding === 'none' ? svgRef : undefined}
+        width={tight?.width ?? size}
+        height={tight?.height ?? size}
+        viewBox={tight?.viewBox}
+        className={className}
+        style={tight ? { overflow: 'visible' } : undefined}
+        aria-hidden
+      />
+    )
   }
   Icon.displayName = displayName
   return Icon
@@ -139,6 +199,30 @@ export function ModeIcon({
   )
 }
 
+/** Spotlight glyph — native SF Symbol `squareshape.on.pattern.diagonalline`. */
+export function SpotlightIcon({ size = ICON_SIZE, className }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 15 15"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      aria-hidden
+    >
+      <rect x="1.5" y="1.5" width="12" height="12" rx="1.5" stroke="currentColor" strokeWidth="1.2" />
+      <path
+        d="M4 12.2 12.2 4M6.2 12.2 12.2 6.2M2.8 9.4 9.4 2.8"
+        stroke="currentColor"
+        strokeWidth="1.1"
+        strokeLinecap="round"
+      />
+      <rect x="4.2" y="4.2" width="6.6" height="6.6" rx="1" stroke="currentColor" strokeWidth="1.2" />
+    </svg>
+  )
+}
+
 /** Annotate toolbar tools. */
 export function ToolIcon({
   tool,
@@ -157,6 +241,7 @@ export function ToolIcon({
     case 'rect':
       return <SquareIcon size={size} />
     case 'spotlight':
+      return <SpotlightIcon size={size} />
     case 'zoom':
       return <ZoomInIcon size={size} />
     case 'crop':

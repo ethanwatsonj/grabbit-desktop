@@ -56,6 +56,8 @@ export interface EnsureLocalResult {
 export interface ReadFileDataUrlOptions {
   /** When false, cloud-only files return unavailable instead of downloading. Default true. */
   allowDownload?: boolean
+  /** When true, skip the 512px cover downscale (annotation / full preview). */
+  fullResolution?: boolean
 }
 
 export type ReadFileDataUrlResult =

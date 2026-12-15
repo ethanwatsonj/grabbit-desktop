@@ -12,6 +12,9 @@ const SECRET_FILES: Record<SecretProvider, string> = {
 
 const LEGACY_HINT = 'legacy-keychain-migrated'
 
+/** Decrypted keys stay in process memory so safeStorage/keychain is hit once. */
+const decryptedCache = new Map<SecretProvider, string | null>()
+
 function secretPath(provider: SecretProvider): string {
   return path.join(appSupportDir(), SECRET_FILES[provider])
 }
@@ -52,12 +55,39 @@ function writeEncryptedSecret(filePath: string, key: string | null): void {
   fs.writeFileSync(filePath, safeStorage.encryptString(trimmed))
 }
 
+/**
+ * True when a secret file exists. Does not touch the Keychain — safe on the
+ * library / IPC hot path where safeStorage.decryptString can block the UI.
+ */
+export function hasApiKey(provider: SecretProvider): boolean {
+  if (decryptedCache.has(provider)) return Boolean(decryptedCache.get(provider))
+  try {
+    return fs.existsSync(secretPath(provider))
+  } catch {
+    return false
+  }
+}
+
+/**
+ * In-memory key only — never decrypts. Use for background / auto paths so
+ * safeStorage cannot freeze the main thread behind a SecurityAgent prompt.
+ */
+export function peekApiKey(provider: SecretProvider): string | null {
+  if (!decryptedCache.has(provider)) return null
+  return decryptedCache.get(provider) ?? null
+}
+
+/** Decrypt on first use; later calls reuse the in-memory value. */
 export function getApiKey(provider: SecretProvider): string | null {
-  return readEncryptedSecret(secretPath(provider))
+  if (decryptedCache.has(provider)) return decryptedCache.get(provider) ?? null
+  const value = readEncryptedSecret(secretPath(provider))
+  decryptedCache.set(provider, value)
+  return value
 }
 
 export function setApiKey(provider: SecretProvider, key: string | null): void {
   writeEncryptedSecret(secretPath(provider), key)
+  decryptedCache.set(provider, key?.trim() ? key.trim() : null)
 }
 
 /** @deprecated Prefer getApiKey('gemini') */

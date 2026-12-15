@@ -50,7 +50,7 @@ function trayIcon(): Electron.NativeImage {
       const img = nativeImage.createFromPath(candidate)
       if (img.isEmpty()) continue
       // Menu bar template: black glyph → system tints for light/dark
-      const sized = img.resize({ width: 22, height: 11, quality: 'best' })
+      const sized = img.resize({ width: 22, height: 18, quality: 'best' })
       sized.setTemplateImage(true)
       return sized
     } catch {
