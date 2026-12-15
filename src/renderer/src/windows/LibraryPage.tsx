@@ -47,14 +47,15 @@ import {
   SoftDropdownRow
 } from '../design/SoftDropdown'
 import { TagKindDropdown } from '../design/TagControls'
+import {
+  clampSidebarWidth,
+  getCachedSidebarWidth,
+  setCachedSidebarWidth
+} from '../librarySidebar'
 
 /* ───────────────────────── constants / small helpers ───────────────────────── */
 
 const ACCEPT_ALL_MIN_CONFIDENCE = 0.7
-/** Fits Group by + filter/to-tidy/settings chrome without clipping the soft control. */
-const SIDEBAR_MIN = 260
-const SIDEBAR_MAX = 420
-const SIDEBAR_DEFAULT = 268
 const NONE_GROUP = 'None'
 const DRAG_TYPE = 'application/x-grabbit-capture-ids'
 
@@ -408,7 +409,7 @@ export function LibraryPage() {
   const [projects, setProjects] = useState<string[]>([])
   const [groupBy, setGroupByState] = useState<LibraryGroupBy>('none')
   const [mediaFilters, setMediaFiltersState] = useState<LibraryMediaKind[]>([])
-  const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT)
+  const [sidebarWidth, setSidebarWidth] = useState(getCachedSidebarWidth)
   const [resizing, setResizing] = useState(false)
   const [resizeHover, setResizeHover] = useState(false)
 
@@ -522,7 +523,7 @@ export function LibraryPage() {
       setMediaFiltersState(Array.isArray(s.libraryMediaFilter) ? s.libraryMediaFilter : [])
       const w = Number(s.librarySidebarWidth)
       if (Number.isFinite(w) && w > 0) {
-        setSidebarWidth(Math.min(Math.max(w, SIDEBAR_MIN), SIDEBAR_MAX))
+        setSidebarWidth(setCachedSidebarWidth(w))
       }
     })()
   }, [])
@@ -1831,14 +1832,15 @@ export function LibraryPage() {
     let latest = startWidth
     setResizing(true)
     const move = (ev: PointerEvent) => {
-      latest = Math.min(Math.max(startWidth + (ev.clientX - startX), SIDEBAR_MIN), SIDEBAR_MAX)
+      latest = clampSidebarWidth(startWidth + (ev.clientX - startX))
       setSidebarWidth(latest)
+      setCachedSidebarWidth(latest)
     }
     const up = () => {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
       setResizing(false)
-      persist({ librarySidebarWidth: Math.round(latest) })
+      persist({ librarySidebarWidth: Math.round(setCachedSidebarWidth(latest)) })
     }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
@@ -1972,7 +1974,7 @@ export function LibraryPage() {
 
   /* ───────── render ───────── */
 
-  const clampedSidebar = Math.min(Math.max(sidebarWidth, SIDEBAR_MIN), SIDEBAR_MAX)
+  const clampedSidebar = clampSidebarWidth(sidebarWidth)
   const hasEntries = entries.length > 0
   const focusedProjectGroup = navFocusGroup
     ? projectGroups.find((g) => g.name === navFocusGroup) ?? { name: navFocusGroup, entries: [] }
