@@ -4660,6 +4660,16 @@ button {
   align-self: flex-start;
 }
 
+.btn.primary.library-preview__save {
+  background: var(--blue-600);
+  border-color: transparent;
+  color: var(--text);
+}
+
+.btn.primary.library-preview__save:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--blue-600) 82%, transparent);
+}
+
 .library-preview__body {
   position: relative;
   z-index: 1;
