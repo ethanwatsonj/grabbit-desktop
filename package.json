@@ -8,6 +8,7 @@
   "homepage": "https://github.com/ethanwatsonj/grabbit-desktop",
   "scripts": {
     "dev": "node scripts/fix-electron-name.js && electron-vite dev",
+    "dev:web": "vite --config vite.web.config.ts",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "dist": "npm run build && electron-builder --mac",
