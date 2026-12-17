@@ -63,6 +63,12 @@ export type LibraryChatMergeNotice = {
   token: number
 }
 
+export type LibraryChatRequest = {
+  kind: 'new' | 'open'
+  id?: string
+  token: number
+}
+
 type ChatAiStatus = {
   geminiConnected: boolean
   appleFMAvailable: boolean
@@ -224,11 +230,15 @@ function getSpeechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
 export function LibraryChatPanel({
   entries,
   lastMerged,
-  onRequestMerge
+  onRequestMerge,
+  request,
+  onThreadsChange
 }: {
   entries: CaptureRecord[]
   lastMerged: LibraryChatMergeNotice | null
   onRequestMerge: (from: string, into: string, as?: string) => void
+  request?: LibraryChatRequest | null
+  onThreadsChange?: (threads: LibraryChatThreadSummary[], activeId: string | null) => void
 }) {
   const [ready, setReady] = useState(false)
   const [chatId, setChatId] = useState(() => newId())
@@ -244,6 +254,10 @@ export function LibraryChatPanel({
   const scrollRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const handledMergeToken = useRef<number | null>(null)
+  const handledRequestToken = useRef<number | null>(null)
+  const onThreadsChangeRef = useRef(onThreadsChange)
+  onThreadsChangeRef.current = onThreadsChange
+  const initialRequestRef = useRef(request)
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
   const draftBeforeListen = useRef('')
   const skipPersist = useRef(true)
@@ -304,7 +318,21 @@ export function LibraryChatPanel({
         const boot = (await window.grabbit.libraryChatBootstrap()) as LibraryChatBootstrap
         if (cancelled) return
         setHistory(boot.threads ?? [])
-        if (boot.active) {
+        const req = initialRequestRef.current
+        if (req) handledRequestToken.current = req.token
+        if (req?.kind === 'open' && req.id) {
+          const opened = (await window.grabbit.libraryChatOpen(req.id)) as {
+            ok: boolean
+            thread?: LibraryChatThread
+            threads?: LibraryChatThreadSummary[]
+          }
+          if (cancelled) return
+          if (opened?.ok && opened.thread) {
+            applyThread(opened.thread, opened.threads ?? boot.threads)
+          } else if (boot.active) {
+            applyThread(boot.active, boot.threads)
+          }
+        } else if (req?.kind !== 'new' && boot.active) {
           applyThread(boot.active, boot.threads)
         } else {
           skipPersist.current = true
@@ -344,6 +372,23 @@ export function LibraryChatPanel({
       if (saveTimer.current) clearTimeout(saveTimer.current)
     }
   }, [thread, ready])
+
+  useEffect(() => {
+    if (!ready) return
+    const saved = history.some((t) => t.id === chatId)
+    onThreadsChangeRef.current?.(history, saved ? chatId : null)
+  }, [ready, history, chatId])
+
+  useEffect(() => {
+    if (!ready || !request) return
+    if (handledRequestToken.current === request.token) return
+    handledRequestToken.current = request.token
+    if (request.kind === 'new') {
+      void startNewChat()
+    } else if (request.kind === 'open' && request.id) {
+      void openChat(request.id)
+    }
+  }, [ready, request])
 
   const threadRef = useRef(thread)
   threadRef.current = thread

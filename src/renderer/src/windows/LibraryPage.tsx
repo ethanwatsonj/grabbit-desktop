@@ -17,6 +17,7 @@ import type {
   CaptureLocationSnapshot,
   CaptureRecord,
   DeleteCaptureResult,
+  LibraryChatThreadSummary,
   LibraryGroupBy,
   LibraryMediaKind,
   OrganizeApplyResult,
@@ -28,6 +29,7 @@ import { stripLeadingListMarker } from '../../../shared/projectLabel'
 import { AutoOrganizeButton } from '../design/AutoOrganizeButton'
 import {
   ArrowLeftIcon,
+  DotsHorizontalIcon,
   FolderIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -35,6 +37,7 @@ import {
   ImageIcon,
   ListBulletIcon,
   MixerHorizontalIcon,
+  Pencil2Icon,
   ResetIcon,
   TrashIcon,
   VideoIcon
@@ -58,7 +61,8 @@ import {
 } from '../librarySidebar'
 import {
   LibraryChatPanel,
-  type LibraryChatMergeNotice
+  type LibraryChatMergeNotice,
+  type LibraryChatRequest
 } from './LibraryChatPanel'
 import {
   ScreenshotAnnotator,
@@ -499,6 +503,10 @@ export function LibraryPage() {
   } | null>(null)
   const [chatOpen, setChatOpen] = useState(false)
   const [chatMergeNotice, setChatMergeNotice] = useState<LibraryChatMergeNotice | null>(null)
+  const [chatThreads, setChatThreads] = useState<LibraryChatThreadSummary[]>([])
+  const [activeChatId, setActiveChatId] = useState<string | null>(null)
+  const [chatRequest, setChatRequest] = useState<LibraryChatRequest | null>(null)
+  const [showAllChats, setShowAllChats] = useState(false)
 
   const [rows, setRows] = useState<Record<string, RowState>>({})
   const rowsRef = useRef(rows)
@@ -1317,13 +1325,43 @@ export function LibraryPage() {
     [clearReviewSession, commitSelection]
   )
 
-  const openChat = useCallback(() => {
+  const openNewChat = useCallback(() => {
     clearReviewSession()
     navFocusGroupRef.current = null
     setNavFocusGroup(null)
     commitSelection(new Set(), null)
+    setActiveChatId(null)
+    setChatRequest({ kind: 'new', token: Date.now() })
     setChatOpen(true)
   }, [clearReviewSession, commitSelection])
+
+  const openChatThread = useCallback(
+    (id: string) => {
+      clearReviewSession()
+      navFocusGroupRef.current = null
+      setNavFocusGroup(null)
+      commitSelection(new Set(), null)
+      setActiveChatId(id)
+      setChatRequest({ kind: 'open', id, token: Date.now() })
+      setChatOpen(true)
+    },
+    [clearReviewSession, commitSelection]
+  )
+
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        const list = (await window.grabbit.libraryChatList()) as LibraryChatThreadSummary[]
+        if (!cancelled && Array.isArray(list)) setChatThreads(list)
+      } catch {
+        /* ignore */
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   /* — moves — */
 
@@ -2415,9 +2453,53 @@ export function LibraryPage() {
           </div>
         </div>
 
-        {hasEntries ? (
-          <>
-            <div className="library-sidebar__list">
+        <div className="library-sidebar__list">
+          <div className="library-sidebar__nav titlebar-no-drag">
+            <button
+              type="button"
+              className={`library-nav-btn${showBulkReview && reviewFromQueueRef.current ? ' is-active' : ''}`}
+              disabled={!showsFooter}
+              aria-pressed={showBulkReview && reviewFromQueueRef.current}
+              onClick={() => {
+                if (showToTidyEntry) void openToTidy()
+                else openActivityInBulk()
+              }}
+              title={
+                showsFooter
+                  ? showToTidyEntry
+                    ? waitingCount > 0
+                      ? `To Tidy — ${waitingCount}`
+                      : loadingCount > 0 || toTidy.isWorking
+                        ? 'To Tidy — preparing suggestions…'
+                        : `To Tidy — ${toTidy.candidateCount}`
+                    : 'Review Tidy activity in bulk'
+                  : 'Nothing to tidy'
+              }
+            >
+              <span className="library-nav-btn__icon" aria-hidden>
+                {loadingCount > 0 || toTidy.isWorking ? (
+                  <RabbitHopLoader size="compact" isAnimating label="Preparing suggestions" />
+                ) : (
+                  <RabbitIcon width={16} />
+                )}
+              </span>
+              <span className="library-nav-btn__label">To Tidy</span>
+              {waitingCount > 0 ? (
+                <span className="library-nav-btn__meta">
+                  <span className="library-dot" aria-hidden />
+                  <span className="library-nav-btn__badge">{waitingCount}</span>
+                </span>
+              ) : toTidy.candidateCount > 0 ? (
+                <span className="library-nav-btn__badge">{toTidy.candidateCount}</span>
+              ) : null}
+            </button>
+          </div>
+
+          {hasEntries ? (
+            <div className="library-sidebar__section">
+              <div className="library-sidebar__section-label">
+                {groupBy === 'project' ? 'Projects' : 'Captures'}
+              </div>
               {groupBy === 'project'
                 ? projectGroups.map((group) => {
                     const isExpanded = expandedGroups.has(group.name)
@@ -2628,59 +2710,47 @@ export function LibraryPage() {
                   })
                 : filteredEntries.map((entry) => renderRow(entry, false))}
             </div>
-          </>
-        ) : null}
-
-        <div className="library-sidebar__footer titlebar-no-drag">
-          <button
-            type="button"
-            className={`library-chat-entry ${chatOpen ? 'is-active' : ''}`}
-            onClick={() => openChat()}
-            title="Chat"
-            aria-pressed={chatOpen}
-          >
-            <span className="library-chat-entry__label">Chat</span>
-          </button>
-          {showsFooter ? (
-            <button
-              type="button"
-              className="library-banner"
-              onClick={() => {
-                if (showToTidyEntry) void openToTidy()
-                else openActivityInBulk()
-              }}
-              title={
-                showToTidyEntry
-                  ? waitingCount > 0
-                    ? `To Tidy — ${waitingCount}`
-                    : loadingCount > 0 || toTidy.isWorking
-                      ? 'To Tidy — preparing suggestions…'
-                      : `To Tidy — ${toTidy.candidateCount}`
-                  : 'Review Tidy activity in bulk'
-              }
-            >
-              <span className="library-banner__text">
-                {waitingCount > 0 ? (
-                  <span className="library-banner__line library-banner__line--split is-primary">
-                    <span>To Tidy</span>
-                    <span className="library-banner__count">{waitingCount}</span>
-                  </span>
-                ) : loadingCount > 0 || toTidy.isWorking ? (
-                  <span className="library-banner__line is-primary">To Tidy</span>
-                ) : toTidy.candidateCount > 0 ? (
-                  <span className="library-banner__line library-banner__line--split is-primary">
-                    <span>To Tidy</span>
-                    <span className="library-banner__count">{toTidy.candidateCount}</span>
-                  </span>
-                ) : null}
-              </span>
-              {loadingCount > 0 || toTidy.isWorking ? (
-                <RabbitHopLoader size="compact" isAnimating label="Preparing suggestions" />
-              ) : waitingCount > 0 ? (
-                <span className="library-dot" aria-hidden />
-              ) : null}
-            </button>
           ) : null}
+
+          <div className="library-sidebar__divider" role="separator" />
+
+          <div className="library-sidebar__section titlebar-no-drag">
+            <div className="library-sidebar__section-label">Chat</div>
+            <div className="library-chat-list">
+              <button
+                type="button"
+                className={`library-chat-row is-action${chatOpen && activeChatId === null ? ' is-active' : ''}`}
+                onClick={openNewChat}
+              >
+                <span className="library-chat-row__icon" aria-hidden>
+                  <Pencil2Icon size={14} />
+                </span>
+                <span className="library-chat-row__title">New Chat</span>
+              </button>
+              {(showAllChats ? chatThreads : chatThreads.slice(0, 3)).map((thread) => (
+                <button
+                  key={thread.id}
+                  type="button"
+                  className={`library-chat-row${chatOpen && activeChatId === thread.id ? ' is-active' : ''}`}
+                  title={thread.title || 'New chat'}
+                  onClick={() => openChatThread(thread.id)}
+                >
+                  <span className="library-chat-row__title">{thread.title || 'New chat'}</span>
+                </button>
+              ))}
+              {chatThreads.length > 3 ? (
+                <button
+                  type="button"
+                  className="library-chat-row is-action"
+                  onClick={() => setShowAllChats((v) => !v)}
+                >
+                  <span className="library-chat-row__title">
+                    {showAllChats ? 'Show less' : 'Show all'}
+                  </span>
+                </button>
+              ) : null}
+            </div>
+          </div>
         </div>
       </aside>
 
@@ -2699,6 +2769,11 @@ export function LibraryPage() {
           <LibraryChatPanel
             entries={entries}
             lastMerged={chatMergeNotice}
+            request={chatRequest}
+            onThreadsChange={(threads, currentId) => {
+              setChatThreads(threads)
+              setActiveChatId(currentId)
+            }}
             onRequestMerge={(from, into, as) => setMergeConfirm({ from, to: into, as })}
           />
         ) : showBulkReview ? (
@@ -2768,6 +2843,8 @@ export function LibraryPage() {
             onCancelRename={() => setRenameTarget(null)}
             onCreateProject={() => beginCreateProject(selectedEntry.id)}
             onMoveToProject={(name) => void moveEntryToProject(selectedEntry.id, name)}
+            onTidy={() => requestSuggestions([selectedEntry.id])}
+            onMoveToTrash={() => void moveToTrash(selectedEntry.id, { revealDestination: true })}
             onBackToProject={() => {
               const project = projectOf(selectedEntry) ?? NONE_GROUP
               if (groupByRef.current !== 'project') {
@@ -2833,11 +2910,6 @@ export function LibraryPage() {
             <SoftDropdownRow
               title={contextEntry.kind === 'screenshot' ? 'Copy as PNG' : 'Copy'}
               onSelect={() => void window.grabbit.historyCopy(contextEntry.id)}
-              onRequestClose={() => setContextMenu(null)}
-            />
-            <SoftDropdownRow
-              title="Move to Trash"
-              onSelect={() => void moveToTrash(contextEntry.id, { revealDestination: true })}
               onRequestClose={() => setContextMenu(null)}
             />
           </div>
@@ -3326,6 +3398,8 @@ function PreviewPane({
   onCancelRename,
   onCreateProject,
   onMoveToProject,
+  onTidy,
+  onMoveToTrash,
   onBackToProject,
   onAnnotated,
   onAnnotatorEdited,
@@ -3342,6 +3416,8 @@ function PreviewPane({
   onCancelRename: () => void
   onCreateProject: () => void
   onMoveToProject: (name: string) => void
+  onTidy: () => void
+  onMoveToTrash: () => void
   onBackToProject: () => void
   onAnnotated: () => void
   onAnnotatorEdited?: () => void
@@ -3492,21 +3568,45 @@ function PreviewPane({
           </div>
           <span className="library-slash">/</span>
           {nameCell}
-          {annotationDirty ? (
-            <button
-              type="button"
-              className="btn compact primary library-preview__save titlebar-no-drag"
-              disabled={savingAnnotation}
-              onClick={() => {
-                setSavingAnnotation(true)
-                void annotatorRef.current
-                  ?.save({ copy: false })
-                  .finally(() => setSavingAnnotation(false))
-              }}
+          <div className="library-preview__actions titlebar-no-drag">
+            {annotationDirty ? (
+              <button
+                type="button"
+                className="btn compact primary library-preview__save titlebar-no-drag"
+                disabled={savingAnnotation}
+                onClick={() => {
+                  setSavingAnnotation(true)
+                  void annotatorRef.current
+                    ?.save({ copy: false })
+                    .finally(() => setSavingAnnotation(false))
+                }}
+              >
+                Save
+              </button>
+            ) : null}
+            <SoftDropdown
+              iconOnly
+              className="library-preview__more"
+              value={<DotsHorizontalIcon />}
+              title="More actions"
+              align="trailing"
             >
-              Save
-            </button>
-          ) : null}
+              {({ close }) => (
+                <>
+                  <SoftDropdownRow
+                    title="Tidy manually"
+                    onSelect={onTidy}
+                    onRequestClose={close}
+                  />
+                  <SoftDropdownRow
+                    title="Move to Trash"
+                    onSelect={onMoveToTrash}
+                    onRequestClose={close}
+                  />
+                </>
+              )}
+            </SoftDropdown>
+          </div>
         </div>
       </div>
 

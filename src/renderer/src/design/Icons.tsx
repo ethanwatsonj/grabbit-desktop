@@ -20,6 +20,7 @@ import {
   CursorArrowIcon as RadixCursorArrowIcon,
   DesktopIcon as RadixDesktopIcon,
   DotFilledIcon as RadixDotFilledIcon,
+  DotsHorizontalIcon as RadixDotsHorizontalIcon,
   EnterFullScreenIcon as RadixEnterFullScreenIcon,
   FaceIcon as RadixFaceIcon,
   GearIcon as RadixGearIcon,
@@ -28,6 +29,7 @@ import {
   MixerHorizontalIcon as RadixMixerHorizontalIcon,
   PauseIcon as RadixPauseIcon,
   Pencil1Icon as RadixPencil1Icon,
+  Pencil2Icon as RadixPencil2Icon,
   PlayIcon as RadixPlayIcon,
   PlusIcon as RadixPlusIcon,
   ResetIcon as RadixResetIcon,
@@ -134,6 +136,7 @@ export const VideoIcon = createIcon(RadixVideoIcon, 'VideoIcon')
 export const MixerHorizontalIcon = createIcon(RadixMixerHorizontalIcon, 'MixerHorizontalIcon')
 export const GearIcon = createIcon(RadixGearIcon, 'GearIcon')
 export const ArrowLeftIcon = createIcon(RadixArrowLeftIcon, 'ArrowLeftIcon')
+export const DotsHorizontalIcon = createIcon(RadixDotsHorizontalIcon, 'DotsHorizontalIcon')
 export const CopyIcon = createIcon(RadixCopyIcon, 'CopyIcon')
 export const SpeakerLoudIcon = createIcon(RadixSpeakerLoudIcon, 'SpeakerLoudIcon')
 export const SpeakerOffIcon = createIcon(RadixSpeakerOffIcon, 'SpeakerOffIcon')
@@ -141,6 +144,7 @@ export const PlayIcon = createIcon(RadixPlayIcon, 'PlayIcon')
 export const PauseIcon = createIcon(RadixPauseIcon, 'PauseIcon')
 export const CursorArrowIcon = createIcon(RadixCursorArrowIcon, 'CursorArrowIcon')
 export const Pencil1Icon = createIcon(RadixPencil1Icon, 'Pencil1Icon')
+export const Pencil2Icon = createIcon(RadixPencil2Icon, 'Pencil2Icon')
 export const ArrowTopRightIcon = createIcon(RadixArrowTopRightIcon, 'ArrowTopRightIcon')
 export const SquareIcon = createIcon(RadixSquareIcon, 'SquareIcon')
 export const ZoomInIcon = createIcon(RadixZoomInIcon, 'ZoomInIcon')
