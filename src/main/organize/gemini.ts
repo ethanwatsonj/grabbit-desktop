@@ -257,3 +257,81 @@ export async function geminiDescribeText(prompt: string): Promise<GeminiDescribe
   }
   return { ok: false, error: lastError }
 }
+
+export type GeminiJsonResult =
+  | { ok: true; json: Record<string, unknown> }
+  | { ok: false; error: string }
+
+function parseLooseJson(text: string): Record<string, unknown> | null {
+  const trimmed = text.trim()
+  if (!trimmed) return null
+  try {
+    return JSON.parse(trimmed) as Record<string, unknown>
+  } catch {
+    const match = trimmed.match(/\{[\s\S]*\}/)
+    if (!match) return null
+    try {
+      return JSON.parse(match[0]) as Record<string, unknown>
+    } catch {
+      return null
+    }
+  }
+}
+
+async function requestJsonModel(
+  modelID: string,
+  apiKey: string,
+  prompt: string
+): Promise<{ json: Record<string, unknown> } | { error: string }> {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelID}:generateContent`
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey
+    },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: {
+        temperature: 0.3,
+        responseMimeType: 'application/json'
+      }
+    })
+  })
+
+  if (!res.ok) {
+    const text = await res.text()
+    const error = summarizeGeminiHttpError(res.status, text)
+    console.warn(`Gemini json ${modelID} ${error}`)
+    return { error: `${modelID} ${error}` }
+  }
+
+  const data = (await res.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
+  }
+  const text =
+    data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('\n')?.trim() ?? ''
+  const json = parseLooseJson(text)
+  if (!json) return { error: `${modelID} returned empty or unparseable JSON` }
+  return { json }
+}
+
+/** Text-only Gemini call that returns arbitrary JSON (library chat, etc.). */
+export async function geminiGenerateJson(prompt: string): Promise<GeminiJsonResult> {
+  const key = getApiKey('gemini')
+  if (!key) return { ok: false, error: 'Gemini API key missing' }
+
+  let lastError = 'all candidate models failed or returned empty'
+  for (const modelID of MODEL_CANDIDATES) {
+    try {
+      const result = await requestJsonModel(modelID, key, prompt)
+      if ('json' in result) return { ok: true, json: result.json }
+      lastError = result.error
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err)
+      console.warn(`Gemini json ${modelID} failed`, err)
+    }
+  }
+  return { ok: false, error: lastError }
+}

@@ -41,27 +41,29 @@ export function SoftDropdownRow({
   onSelect: () => void
   onRequestClose?: () => void
 }) {
-  // Context menus omit icons, so skip the reserved checkmark column and let
-  // the label sit at the normal left inset.
-  const showLeading = Boolean(icon) || isSelected
+  // Context menus omit icons, so skip the leading column and let the label
+  // sit at the normal left inset. Selected rows keep their icon and show a
+  // trailing check instead of replacing it.
+  const showLeading = Boolean(icon)
 
   return (
     <button
       type="button"
-      className={`soft-dropdown__row${showLeading ? '' : ' soft-dropdown__row--plain'}`}
+      className={`soft-dropdown__row${showLeading ? '' : ' soft-dropdown__row--plain'}${isSelected ? ' is-selected' : ''}`}
       onClick={() => {
         onSelect()
         if (dismissesMenu) onRequestClose?.()
       }}
     >
-      {showLeading ? (
-        <span className="soft-dropdown__leading">
-          {isSelected ? '✓' : icon ?? null}
-        </span>
-      ) : null}
+      {showLeading ? <span className="soft-dropdown__leading">{icon}</span> : null}
       <span className="soft-dropdown__title">{title}</span>
       {badge ? <span className="soft-dropdown__badge">{badge}</span> : null}
       {shortcut ? <span className="soft-dropdown__shortcut">{shortcut}</span> : null}
+      {isSelected ? (
+        <span className="soft-dropdown__check" aria-hidden>
+          ✓
+        </span>
+      ) : null}
     </button>
   )
 }

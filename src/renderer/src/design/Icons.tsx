@@ -3,7 +3,7 @@
  *
  * Prefer these exports over importing Radix directly so size / a11y defaults stay consistent.
  */
-import { useLayoutEffect, useRef, useState, type ElementType, type Ref } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ElementType, type Ref } from 'react'
 import {
   ArrowLeftIcon as RadixArrowLeftIcon,
   ArrowTopRightIcon as RadixArrowTopRightIcon,
@@ -11,6 +11,7 @@ import {
   CheckIcon as RadixCheckIcon,
   ChevronDownIcon as RadixChevronDownIcon,
   ChevronRightIcon as RadixChevronRightIcon,
+  ChatBubbleIcon as RadixChatBubbleIcon,
   ChevronUpIcon as RadixChevronUpIcon,
   CircleBackslashIcon as RadixCircleBackslashIcon,
   CopyIcon as RadixCopyIcon,
@@ -121,6 +122,7 @@ export const ChevronDownIcon = createIcon(RadixChevronDownIcon, 'ChevronDownIcon
 export const ChevronRightIcon = createIcon(RadixChevronRightIcon, 'ChevronRightIcon')
 export const ChevronUpIcon = createIcon(RadixChevronUpIcon, 'ChevronUpIcon')
 export const CheckIcon = createIcon(RadixCheckIcon, 'CheckIcon')
+export const ChatBubbleIcon = createIcon(RadixChatBubbleIcon, 'ChatBubbleIcon')
 export const Cross2Icon = createIcon(RadixCross2Icon, 'Cross2Icon')
 export const ResetIcon = createIcon(RadixResetIcon, 'ResetIcon')
 export const PlusIcon = createIcon(RadixPlusIcon, 'PlusIcon')
@@ -199,8 +201,11 @@ export function ModeIcon({
   )
 }
 
-/** Spotlight glyph — flashlight (clearer than the hatch-square SF Symbol). */
+/** Spotlight glyph — clear rectangle over diagonal hatch (SF Symbol: squareshape.on.pattern.diagonalline). */
 export function SpotlightIcon({ size = ICON_SIZE, className }: IconProps) {
+  const uid = useId().replace(/:/g, '')
+  const clipId = `spotlight-outer-${uid}`
+  const maskId = `spotlight-hole-${uid}`
   return (
     <svg
       width={size}
@@ -211,29 +216,33 @@ export function SpotlightIcon({ size = ICON_SIZE, className }: IconProps) {
       className={className}
       aria-hidden
     >
-      {/* Head */}
-      <path
-        d="M5.25 1.75h4.5l1.25 3.5H4L5.25 1.75Z"
-        stroke="currentColor"
-        strokeWidth="1.2"
-        strokeLinejoin="round"
-      />
-      {/* Body */}
+      <defs>
+        <clipPath id={clipId}>
+          <rect x="1" y="1" width="13" height="13" rx="1.5" />
+        </clipPath>
+        <mask id={maskId}>
+          <rect x="0" y="0" width="15" height="15" fill="white" />
+          <rect x="4" y="4" width="7" height="7" rx="1" fill="black" />
+        </mask>
+      </defs>
+      {/* Diagonal hatch outside the clear rect */}
+      <g clipPath={`url(#${clipId})`} mask={`url(#${maskId})`}>
+        <path
+          d="M-1 3.5L3.5 -1M-1 7L7 -1M-1 10.5L10.5 -1M-1 14L14 -1M2 16L16 2M5.5 16L16 5.5M9 16L16 9M12.5 16L16 12.5"
+          stroke="currentColor"
+          strokeWidth="1"
+          strokeLinecap="square"
+        />
+      </g>
+      {/* Clear spotlight rectangle */}
       <rect
-        x="5.25"
-        y="5.25"
-        width="4.5"
-        height="7.5"
+        x="4"
+        y="4"
+        width="7"
+        height="7"
         rx="1"
         stroke="currentColor"
         strokeWidth="1.2"
-      />
-      {/* Switch */}
-      <path
-        d="M7.5 7.75v2"
-        stroke="currentColor"
-        strokeWidth="1.2"
-        strokeLinecap="round"
       />
     </svg>
   )
@@ -267,6 +276,29 @@ export function ToolIcon({
     case 'emoji':
       return <FaceIcon size={size} />
   }
+}
+
+/** Send / submit — upward arrow on 15×15. */
+export function ArrowUpIcon({ size = ICON_SIZE, className }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 15 15"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      aria-hidden
+    >
+      <path
+        d="M7.5 2.5v10M3.5 6.5 7.5 2.5l4 4"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
 }
 
 /**
@@ -307,3 +339,58 @@ export function MicIcon({
     </svg>
   )
 }
+
+/** On-device Apple FM — chip / neural mark on 15×15. */
+export function AppleFMIcon({ size = ICON_SIZE, className }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 15 15"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      aria-hidden
+    >
+      <rect x="2" y="2" width="11" height="11" rx="2.5" stroke="currentColor" strokeWidth="1.2" />
+      <circle cx="7.5" cy="7.5" r="2" stroke="currentColor" strokeWidth="1.2" />
+      <path
+        d="M7.5 3.5v1.25M7.5 10.25V11.5M3.5 7.5h1.25M10.25 7.5H11.5"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}
+
+/** Gemini — four-point sparkle on 15×15. */
+export function GeminiIcon({ size = ICON_SIZE, className }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 15 15"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      aria-hidden
+    >
+      <path
+        d="M7.5 1.5c.35 2.4 1.6 3.65 4 4-2.4.35-3.65 1.6-4 4-.35-2.4-1.6-3.65-4-4 2.4-.35 3.65-1.6 4-4Z"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M11.5 9.25c.2 1.15.75 1.7 1.9 1.9-1.15.2-1.7.75-1.9 1.9-.2-1.15-.75-1.7-1.9-1.9 1.15-.2 1.7-.75 1.9-1.9Z"
+        stroke="currentColor"
+        strokeWidth="1.1"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+/** OpenAI-compatible / custom endpoint — reuse gear. */
+export const OpenAICompatIcon = GearIcon

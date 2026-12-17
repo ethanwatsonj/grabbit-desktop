@@ -1,0 +1,262 @@
+/**
+ * Persist library chat threads in Application Support (electron-store).
+ */
+import Store from 'electron-store'
+import { randomUUID } from 'crypto'
+import type {
+  LibraryChatBootstrap,
+  LibraryChatSuggestionStatus,
+  LibraryChatThread,
+  LibraryChatThreadMessage,
+  LibraryChatThreadSummary,
+  MergeProjectSuggestion
+} from '../../shared/types'
+
+type ChatStoreShape = {
+  activeId: string | null
+  threads: LibraryChatThread[]
+}
+
+const store = new Store<ChatStoreShape>({
+  name: 'library-chats',
+  defaults: {
+    activeId: null,
+    threads: []
+  }
+})
+
+const SUGGESTION_STATUSES = new Set<LibraryChatSuggestionStatus>([
+  'pending',
+  'dismissed',
+  'accepted'
+])
+
+function sameCI(a: string, b: string): boolean {
+  return a.localeCompare(b, undefined, { sensitivity: 'base' }) === 0
+}
+
+function titleFromMessages(messages: LibraryChatThreadMessage[]): string {
+  const first = messages.find((m) => m.role === 'user')
+  if (!first) return 'New chat'
+  const compact = first.content.trim().replace(/\s+/g, ' ')
+  if (!compact) return 'New chat'
+  return compact.length > 48 ? `${compact.slice(0, 45)}…` : compact
+}
+
+function previewFromMessages(messages: LibraryChatThreadMessage[]): string {
+  const first = messages.find((m) => m.role === 'user' || m.role === 'assistant')
+  if (!first) return ''
+  return first.content.trim().replace(/\s+/g, ' ').slice(0, 80)
+}
+
+function normalizeSuggestion(
+  raw: unknown
+): (MergeProjectSuggestion & { status: LibraryChatSuggestionStatus }) | null {
+  if (!raw || typeof raw !== 'object') return null
+  const row = raw as Record<string, unknown>
+  const id = typeof row.id === 'string' ? row.id : ''
+  const from = typeof row.from === 'string' ? row.from.trim() : ''
+  const into = typeof row.into === 'string' ? row.into.trim() : ''
+  const name =
+    typeof row.name === 'string' && row.name.trim() ? row.name.trim() : into
+  const reason = typeof row.reason === 'string' ? row.reason.trim() : ''
+  if (!id || !from || !into) return null
+  const statusRaw = typeof row.status === 'string' ? row.status : 'pending'
+  const status = SUGGESTION_STATUSES.has(statusRaw as LibraryChatSuggestionStatus)
+    ? (statusRaw as LibraryChatSuggestionStatus)
+    : 'pending'
+  const previewFromIds = Array.isArray(row.previewFromIds)
+    ? row.previewFromIds.filter((x): x is string => typeof x === 'string')
+    : []
+  const previewIntoIds = Array.isArray(row.previewIntoIds)
+    ? row.previewIntoIds.filter((x): x is string => typeof x === 'string')
+    : []
+  return { id, from, into, name, reason, previewFromIds, previewIntoIds, status }
+}
+
+function normalizeMessage(raw: unknown): LibraryChatThreadMessage | null {
+  if (!raw || typeof raw !== 'object') return null
+  const row = raw as Record<string, unknown>
+  const id = typeof row.id === 'string' ? row.id : ''
+  const role = row.role
+  if (!id || (role !== 'user' && role !== 'assistant' && role !== 'system')) return null
+  const content = typeof row.content === 'string' ? row.content : ''
+  const createdAt =
+    typeof row.createdAt === 'number' && Number.isFinite(row.createdAt)
+      ? row.createdAt
+      : Date.now()
+  const suggestions = Array.isArray(row.suggestions)
+    ? row.suggestions
+        .map(normalizeSuggestion)
+        .filter((s): s is NonNullable<typeof s> => Boolean(s))
+    : undefined
+  return {
+    id,
+    role,
+    content,
+    createdAt,
+    ...(suggestions && suggestions.length ? { suggestions } : {})
+  }
+}
+
+function normalizeThread(raw: unknown): LibraryChatThread | null {
+  if (!raw || typeof raw !== 'object') return null
+  const row = raw as Record<string, unknown>
+  const id = typeof row.id === 'string' ? row.id : ''
+  if (!id) return null
+  const messages = Array.isArray(row.messages)
+    ? row.messages
+        .map(normalizeMessage)
+        .filter((m): m is LibraryChatThreadMessage => Boolean(m))
+    : []
+  if (messages.length === 0) return null
+  const createdAt =
+    typeof row.createdAt === 'number' && Number.isFinite(row.createdAt)
+      ? row.createdAt
+      : messages[0]?.createdAt ?? Date.now()
+  const updatedAt =
+    typeof row.updatedAt === 'number' && Number.isFinite(row.updatedAt)
+      ? row.updatedAt
+      : createdAt
+  const title =
+    typeof row.title === 'string' && row.title.trim()
+      ? row.title.trim()
+      : titleFromMessages(messages)
+  return { id, title, createdAt, updatedAt, messages }
+}
+
+function readThreads(): LibraryChatThread[] {
+  const raw = store.get('threads')
+  if (!Array.isArray(raw)) return []
+  const out: LibraryChatThread[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    const thread = normalizeThread(item)
+    if (!thread || seen.has(thread.id)) continue
+    seen.add(thread.id)
+    out.push(thread)
+  }
+  return out
+}
+
+function writeThreads(threads: LibraryChatThread[]): void {
+  store.set('threads', threads)
+}
+
+function toSummary(thread: LibraryChatThread): LibraryChatThreadSummary {
+  return {
+    id: thread.id,
+    title: thread.title,
+    createdAt: thread.createdAt,
+    updatedAt: thread.updatedAt,
+    preview: previewFromMessages(thread.messages)
+  }
+}
+
+function listSorted(threads: LibraryChatThread[]): LibraryChatThreadSummary[] {
+  return [...threads]
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .map(toSummary)
+}
+
+export function bootstrapLibraryChats(): LibraryChatBootstrap {
+  const threads = readThreads()
+  const activeIdRaw = store.get('activeId')
+  const activeId = typeof activeIdRaw === 'string' ? activeIdRaw : null
+  const active = activeId ? threads.find((t) => t.id === activeId) ?? null : null
+  if (activeId && !active) store.set('activeId', null)
+  return {
+    activeId: active?.id ?? null,
+    active,
+    threads: listSorted(threads)
+  }
+}
+
+export function listLibraryChatThreads(): LibraryChatThreadSummary[] {
+  return listSorted(readThreads())
+}
+
+export function getLibraryChatThread(id: string): LibraryChatThread | null {
+  const trimmed = id?.trim()
+  if (!trimmed) return null
+  return readThreads().find((t) => t.id === trimmed) ?? null
+}
+
+export function saveLibraryChatThread(
+  input: LibraryChatThread
+): { ok: true; thread: LibraryChatThread; threads: LibraryChatThreadSummary[] } | { ok: false } {
+  const messages = Array.isArray(input.messages)
+    ? input.messages
+        .map(normalizeMessage)
+        .filter((m): m is LibraryChatThreadMessage => Boolean(m))
+    : []
+  if (!input.id || messages.length === 0) return { ok: false }
+
+  const now = Date.now()
+  const existing = readThreads()
+  const prev = existing.find((t) => t.id === input.id)
+  const thread: LibraryChatThread = {
+    id: input.id,
+    title: titleFromMessages(messages),
+    createdAt: prev?.createdAt ?? input.createdAt ?? now,
+    updatedAt: now,
+    messages
+  }
+
+  const next = existing.filter((t) => t.id !== thread.id)
+  next.push(thread)
+  writeThreads(next)
+  store.set('activeId', thread.id)
+  return { ok: true, thread, threads: listSorted(next) }
+}
+
+export function openLibraryChatThread(
+  id: string
+): { ok: true; thread: LibraryChatThread; threads: LibraryChatThreadSummary[] } | { ok: false } {
+  const thread = getLibraryChatThread(id)
+  if (!thread) return { ok: false }
+  store.set('activeId', thread.id)
+  return { ok: true, thread, threads: listLibraryChatThreads() }
+}
+
+export function createLibraryChatThread(): {
+  ok: true
+  thread: LibraryChatThread
+  threads: LibraryChatThreadSummary[]
+} {
+  // Empty draft — not written until the first message is saved.
+  store.set('activeId', null)
+  const now = Date.now()
+  return {
+    ok: true,
+    thread: {
+      id: randomUUID(),
+      title: 'New chat',
+      createdAt: now,
+      updatedAt: now,
+      messages: []
+    },
+    threads: listLibraryChatThreads()
+  }
+}
+
+/** Drop a saved thread; clears active pointer when it was open. */
+export function deleteLibraryChatThread(
+  id: string
+): { ok: true; threads: LibraryChatThreadSummary[]; activeId: string | null } | { ok: false } {
+  const trimmed = id?.trim()
+  if (!trimmed) return { ok: false }
+  const existing = readThreads()
+  if (!existing.some((t) => t.id === trimmed)) return { ok: false }
+  const next = existing.filter((t) => t.id !== trimmed)
+  writeThreads(next)
+  const activeId = store.get('activeId')
+  if (typeof activeId === 'string' && sameCI(activeId, trimmed)) {
+    store.set('activeId', null)
+  }
+  return {
+    ok: true,
+    threads: listSorted(next),
+    activeId: typeof store.get('activeId') === 'string' ? (store.get('activeId') as string) : null
+  }
+}

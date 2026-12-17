@@ -5,7 +5,8 @@ import {
   useImperativeHandle,
   useLayoutEffect,
   useRef,
-  useState
+  useState,
+  type ReactNode
 } from 'react'
 import type { CaptureRecord } from '../../../shared/types'
 import { MixerHorizontalIcon, ToolIcon } from '../design/Icons'
@@ -737,6 +738,113 @@ export interface ScreenshotAnnotatorProps {
 }
 
 type Popover = 'color' | 'custom' | 'stickers' | 'size' | 'spotlight' | null
+
+/** Matches CSS `--annotate-pill-accessory-collapse` / Swift collapse 0.22s. */
+const PILL_ACCESSORY_COLLAPSE_MS = 220
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+/**
+ * Trailing pill settings (color / spotlight / sticker) — width slides open/closed
+ * instead of mounting abruptly. Keeps last content visible while collapsing.
+ */
+function AnnotatePillAccessory({ open, children }: { open: boolean; children: ReactNode }) {
+  const reducedRef = useRef(prefersReducedMotion())
+  const innerRef = useRef<HTMLDivElement>(null)
+  const frozenRef = useRef<ReactNode>(children)
+  const [mounted, setMounted] = useState(open)
+  const [width, setWidth] = useState(0)
+  // Always start closed so the open effect can paint 0→target.
+  const [visible, setVisible] = useState(false)
+  const [collapsing, setCollapsing] = useState(false)
+  const unmountTimer = useRef<number | null>(null)
+
+  if (open) frozenRef.current = children
+
+  useLayoutEffect(() => {
+    if (open) setMounted(true)
+  }, [open])
+
+  // Keep width in sync while open (e.g. sticker 2-btn ↔ color 1-btn). Skip until
+  // `visible` so the initial 0→target paint can transition.
+  useLayoutEffect(() => {
+    if (!mounted || !open || !visible) return
+    const el = innerRef.current
+    if (!el) return
+
+    const measure = () => setWidth(el.scrollWidth)
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [mounted, open, visible, children])
+
+  useEffect(() => {
+    const clearUnmount = () => {
+      if (unmountTimer.current != null) {
+        window.clearTimeout(unmountTimer.current)
+        unmountTimer.current = null
+      }
+    }
+
+    if (open) {
+      clearUnmount()
+      setCollapsing(false)
+      if (reducedRef.current) {
+        const w = innerRef.current?.scrollWidth ?? 0
+        setWidth(w)
+        setVisible(true)
+        return
+      }
+      // Start at width 0, then expand after paint so the slide runs.
+      setWidth(0)
+      setVisible(false)
+      let raf2 = 0
+      const raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => {
+          const w = innerRef.current?.scrollWidth ?? 0
+          setWidth(w)
+          setVisible(true)
+        })
+      })
+      return () => {
+        cancelAnimationFrame(raf1)
+        cancelAnimationFrame(raf2)
+      }
+    }
+
+    setVisible(false)
+    setCollapsing(true)
+    setWidth(0)
+    if (reducedRef.current) {
+      setMounted(false)
+      setCollapsing(false)
+      return
+    }
+    unmountTimer.current = window.setTimeout(() => {
+      setMounted(false)
+      setCollapsing(false)
+      unmountTimer.current = null
+    }, PILL_ACCESSORY_COLLAPSE_MS)
+    return clearUnmount
+  }, [open])
+
+  if (!mounted) return null
+
+  return (
+    <div
+      className={`annotate-pill__accessory${visible ? ' is-open' : ''}${collapsing ? ' is-collapsing' : ''}`}
+      style={{ width }}
+      aria-hidden={!open}
+    >
+      <div className="annotate-pill__accessory-inner" ref={innerRef}>
+        {open ? children : frozenRef.current}
+      </div>
+    </div>
+  )
+}
 
 export const ScreenshotAnnotator = forwardRef<ScreenshotAnnotatorHandle, ScreenshotAnnotatorProps>(
   function ScreenshotAnnotator(
@@ -1840,60 +1948,62 @@ export const ScreenshotAnnotator = forwardRef<ScreenshotAnnotatorHandle, Screens
             </button>
           ))}
 
-          {showsColor || showsSpotlight || showsSticker ? <span className="annotate-pill__sep" /> : null}
+          <AnnotatePillAccessory open={showsColor || showsSpotlight || showsSticker}>
+            <span className="annotate-pill__sep" />
 
-          {showsColor ? (
-            <button
-              type="button"
-              className={`annotate-pill__btn ${popover === 'color' || popover === 'custom' ? 'is-active' : ''}`}
-              title="Color"
-              aria-label="Color"
-              onClick={() => setPopover((p) => (p === 'color' || p === 'custom' ? null : 'color'))}
-            >
-              <span className="annotate-pill__swatch" style={{ background: color }} />
-            </button>
-          ) : null}
-
-          {showsSpotlight ? (
-            <button
-              type="button"
-              className={`annotate-pill__btn ${popover === 'spotlight' ? 'is-active' : ''}`}
-              title="Spotlight options"
-              aria-label="Spotlight options"
-              onClick={() => setPopover((p) => (p === 'spotlight' ? null : 'spotlight'))}
-            >
-              <MixerHorizontalIcon />
-            </button>
-          ) : null}
-
-          {showsSticker ? (
-            <>
+            {showsColor ? (
               <button
                 type="button"
-                className={`annotate-pill__btn ${popover === 'stickers' ? 'is-active' : ''}`}
-                title={`Current sticker: ${armedEmoji}`}
-                aria-label="Current sticker"
-                onClick={() => setPopover((p) => (p === 'stickers' ? null : 'stickers'))}
+                className={`annotate-pill__btn ${popover === 'color' || popover === 'custom' ? 'is-active' : ''}`}
+                title="Color"
+                aria-label="Color"
+                onClick={() => setPopover((p) => (p === 'color' || p === 'custom' ? null : 'color'))}
               >
-                <span className="annotate-pill__sticker">{armedEmoji}</span>
+                <span className="annotate-pill__swatch" style={{ background: color }} />
               </button>
+            ) : null}
+
+            {showsSpotlight ? (
               <button
                 type="button"
-                className={`annotate-pill__btn ${popover === 'size' ? 'is-active' : ''}`}
-                title={`Sticker size: ${STICKER_SIZES.find((s) => s.id === stickerSize)?.label}`}
-                aria-label="Sticker size"
-                onClick={() => setPopover((p) => (p === 'size' ? null : 'size'))}
+                className={`annotate-pill__btn ${popover === 'spotlight' ? 'is-active' : ''}`}
+                title="Spotlight options"
+                aria-label="Spotlight options"
+                onClick={() => setPopover((p) => (p === 'spotlight' ? null : 'spotlight'))}
               >
-                <i
-                  className="annotate-pill__size"
-                  style={{
-                    width: STICKER_SIZES.find((s) => s.id === stickerSize)?.glyph,
-                    height: STICKER_SIZES.find((s) => s.id === stickerSize)?.glyph
-                  }}
-                />
+                <MixerHorizontalIcon />
               </button>
-            </>
-          ) : null}
+            ) : null}
+
+            {showsSticker ? (
+              <>
+                <button
+                  type="button"
+                  className={`annotate-pill__btn ${popover === 'stickers' ? 'is-active' : ''}`}
+                  title={`Current sticker: ${armedEmoji}`}
+                  aria-label="Current sticker"
+                  onClick={() => setPopover((p) => (p === 'stickers' ? null : 'stickers'))}
+                >
+                  <span className="annotate-pill__sticker">{armedEmoji}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`annotate-pill__btn ${popover === 'size' ? 'is-active' : ''}`}
+                  title={`Sticker size: ${STICKER_SIZES.find((s) => s.id === stickerSize)?.label}`}
+                  aria-label="Sticker size"
+                  onClick={() => setPopover((p) => (p === 'size' ? null : 'size'))}
+                >
+                  <i
+                    className="annotate-pill__size"
+                    style={{
+                      width: STICKER_SIZES.find((s) => s.id === stickerSize)?.glyph,
+                      height: STICKER_SIZES.find((s) => s.id === stickerSize)?.glyph
+                    }}
+                  />
+                </button>
+              </>
+            ) : null}
+          </AnnotatePillAccessory>
         </div>
 
         {tooltip ? (

@@ -7,6 +7,8 @@ import type {
   AppSettings,
   CaptureLocationSnapshot,
   CaptureRecord,
+  LibraryChatMessage,
+  LibraryChatThread,
   LibraryPrimaryView,
   OrganizeProvider,
   OrganizeSuggestion,
@@ -21,6 +23,16 @@ import {
   ORGANIZING_STYLE_KEYS
 } from './storage/settings'
 import { describeOrganizingStyle } from './organize/organizingStyle'
+import { askLibraryChat } from './organize/libraryChat'
+import {
+  bootstrapLibraryChats,
+  createLibraryChatThread,
+  deleteLibraryChatThread,
+  getLibraryChatThread,
+  listLibraryChatThreads,
+  openLibraryChatThread,
+  saveLibraryChatThread
+} from './storage/libraryChatStore'
 import {
   deleteCapture,
   deleteProject,
@@ -409,6 +421,24 @@ export function registerIpc(): void {
     }
   )
   ipcMain.handle(IPC.organizeDescribeStyle, () => describeOrganizingStyle())
+  ipcMain.handle(
+    IPC.libraryChatAsk,
+    (
+      _e,
+      message: string,
+      history: LibraryChatMessage[] = [],
+      preferredProvider?: 'appleFM' | 'gemini' | null
+    ) => askLibraryChat(message, history, preferredProvider)
+  )
+  ipcMain.handle(IPC.libraryChatBootstrap, () => bootstrapLibraryChats())
+  ipcMain.handle(IPC.libraryChatList, () => listLibraryChatThreads())
+  ipcMain.handle(IPC.libraryChatGet, (_e, id: string) => getLibraryChatThread(id))
+  ipcMain.handle(IPC.libraryChatSave, (_e, thread: LibraryChatThread) =>
+    saveLibraryChatThread(thread)
+  )
+  ipcMain.handle(IPC.libraryChatOpen, (_e, id: string) => openLibraryChatThread(id))
+  ipcMain.handle(IPC.libraryChatCreate, () => createLibraryChatThread())
+  ipcMain.handle(IPC.libraryChatDelete, (_e, id: string) => deleteLibraryChatThread(id))
 
   ipcMain.handle(IPC.toTidyGet, () => getToTidySnapshot())
   ipcMain.handle(IPC.toTidyDismiss, (_e, captureId: string) => dismissToTidy(captureId))

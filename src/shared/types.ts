@@ -217,3 +217,65 @@ export interface ToastPayload {
   message?: string
   actionTitle?: string
 }
+
+/** Turn sent to the library chat model (not the persisted thread shape). */
+export interface LibraryChatMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+/** Suggested merge of one project folder into another. */
+export interface MergeProjectSuggestion {
+  id: string
+  from: string
+  into: string
+  /** Resulting project name: one of the two, or a short name that represents both. */
+  name: string
+  reason: string
+  previewFromIds: string[]
+  previewIntoIds: string[]
+}
+
+export type LibraryChatSuggestionStatus = 'pending' | 'dismissed' | 'accepted'
+
+/** Persisted message in a library chat thread. */
+export interface LibraryChatThreadMessage {
+  id: string
+  role: 'user' | 'assistant' | 'system'
+  content: string
+  suggestions?: Array<MergeProjectSuggestion & { status: LibraryChatSuggestionStatus }>
+  createdAt: number
+}
+
+/** Full persisted library chat thread. */
+export interface LibraryChatThread {
+  id: string
+  title: string
+  createdAt: number
+  updatedAt: number
+  messages: LibraryChatThreadMessage[]
+}
+
+/** Sidebar / history list row for a saved chat. */
+export interface LibraryChatThreadSummary {
+  id: string
+  title: string
+  createdAt: number
+  updatedAt: number
+  preview: string
+}
+
+export type LibraryChatBootstrap = {
+  activeId: string | null
+  active: LibraryChatThread | null
+  threads: LibraryChatThreadSummary[]
+}
+
+export type LibraryChatAskResult =
+  | {
+      ok: true
+      reply: string
+      suggestions: MergeProjectSuggestion[]
+      provider: OrganizingStyleProvider
+    }
+  | { ok: false; error: string }

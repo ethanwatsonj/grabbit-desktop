@@ -57,6 +57,10 @@ import {
   setCachedSidebarWidth
 } from '../librarySidebar'
 import {
+  LibraryChatPanel,
+  type LibraryChatMergeNotice
+} from './LibraryChatPanel'
+import {
   ScreenshotAnnotator,
   type ScreenshotAnnotatorHandle
 } from './ScreenshotAnnotator'
@@ -488,7 +492,13 @@ export function LibraryPage() {
   const [dropTarget, setDropTarget] = useState<string | null>(null)
   const draggingIdsRef = useRef<string[] | null>(null)
   const draggingProjectRef = useRef<string | null>(null)
-  const [mergeConfirm, setMergeConfirm] = useState<{ from: string; to: string } | null>(null)
+  const [mergeConfirm, setMergeConfirm] = useState<{
+    from: string
+    to: string
+    as?: string
+  } | null>(null)
+  const [chatOpen, setChatOpen] = useState(false)
+  const [chatMergeNotice, setChatMergeNotice] = useState<LibraryChatMergeNotice | null>(null)
 
   const [rows, setRows] = useState<Record<string, RowState>>({})
   const rowsRef = useRef(rows)
@@ -812,7 +822,7 @@ export function LibraryPage() {
       const draftIds = new Set(snapshot.drafts.map((d) => d.captureId))
       // Draft left the queue (accept / dismiss / delete) — drop stale chrome.
       // Keep a rename suggestion while the capture still needs tidying (e.g. user
-      // filed a project first; macOS Screenshot names must stay renameable).
+      // filed a project first; macOS Screenshot / opaque CDN names stay renameable).
       for (const id of Object.keys(rowsRef.current)) {
         const row = rowsRef.current[id]
         if (!row || draftIds.has(id)) continue
@@ -1240,6 +1250,7 @@ export function LibraryPage() {
   )
 
   const handleRowClick = (e: ReactMouseEvent, entry: CaptureRecord) => {
+    setChatOpen(false)
     // Tombstones are single-select only (undo chrome).
     if (rowsRef.current[entry.id]?.trashed) {
       clearReviewSession()
@@ -1290,6 +1301,7 @@ export function LibraryPage() {
 
   const focusGroupHeader = useCallback(
     (name: string) => {
+      setChatOpen(false)
       navFocusGroupRef.current = name
       setNavFocusGroup(name)
       commitSelection(new Set(), null)
@@ -1304,6 +1316,14 @@ export function LibraryPage() {
     },
     [clearReviewSession, commitSelection]
   )
+
+  const openChat = useCallback(() => {
+    clearReviewSession()
+    navFocusGroupRef.current = null
+    setNavFocusGroup(null)
+    commitSelection(new Set(), null)
+    setChatOpen(true)
+  }, [clearReviewSession, commitSelection])
 
   /* — moves — */
 
@@ -1661,6 +1681,7 @@ export function LibraryPage() {
   const showsFooter = showToTidyEntry || loadingCount > 0 || waitingCount > 0
 
   const openActivityInBulk = () => {
+    setChatOpen(false)
     const active = new Set(
       Object.entries(rows)
         .filter(([, r]) => r.isLoading || r.suggestion || r.acceptedSnapshot)
@@ -1685,6 +1706,7 @@ export function LibraryPage() {
 
   /** Open the To Tidy review list — select candidates and hydrate pre-queued suggestions. */
   const openToTidy = (excludeIds?: Iterable<string>): boolean => {
+    setChatOpen(false)
     const exclude = new Set(excludeIds ?? [])
     const snap = toTidyRef.current
     hydrateFromToTidy(snap)
@@ -1838,26 +1860,56 @@ export function LibraryPage() {
     }
     if (!result?.ok || !result.to) return
 
+    let finalName = result.to
+    const remaps = [...(result.remaps ?? [])]
+    const renameTo = pending.as?.trim()
+    if (renameTo && !sameCI(renameTo, result.to)) {
+      const renamed = (await window.grabbit.libraryRenameProject(result.to, renameTo)) as {
+        ok: boolean
+        from?: string
+        to?: string
+        remaps?: Array<{ fromId: string; toId: string }>
+      }
+      if (renamed?.ok && renamed.to) {
+        finalName = renamed.to
+        for (const remap of renamed.remaps ?? []) remaps.push(remap)
+      }
+    }
+
     setExpandedGroups((prev) => {
       const next = new Set(prev)
       next.delete(pending.from)
-      next.add(result.to!)
+      next.delete(result.to!)
+      next.add(finalName)
       return next
     })
-    if (navFocusGroupRef.current && sameCI(navFocusGroupRef.current, pending.from)) {
-      navFocusGroupRef.current = result.to
-      setNavFocusGroup(result.to)
+    if (
+      navFocusGroupRef.current &&
+      (sameCI(navFocusGroupRef.current, pending.from) ||
+        sameCI(navFocusGroupRef.current, result.to!))
+    ) {
+      navFocusGroupRef.current = finalName
+      setNavFocusGroup(finalName)
     }
-    rewriteSuggestionProjects(pending.from, result.to)
+    rewriteSuggestionProjects(pending.from, finalName)
+    if (!sameCI(result.to, finalName)) rewriteSuggestionProjects(result.to, finalName)
     setProjects((prev) => {
-      const without = prev.filter((p) => !sameCI(p, pending.from) && !sameCI(p, result.to!))
-      return [...without, result.to!].sort((a, b) =>
+      const without = prev.filter(
+        (p) =>
+          !sameCI(p, pending.from) && !sameCI(p, result.to!) && !sameCI(p, finalName)
+      )
+      return [...without, finalName].sort((a, b) =>
         a.localeCompare(b, undefined, { sensitivity: 'base' })
       )
     })
-    for (const remap of result.remaps ?? []) {
+    for (const remap of remaps) {
       remapId(remap.fromId, remap.toId)
     }
+    setChatMergeNotice({
+      from: pending.from,
+      into: finalName,
+      token: Date.now()
+    })
     scheduleReload()
   }
 
@@ -2576,52 +2628,60 @@ export function LibraryPage() {
                   })
                 : filteredEntries.map((entry) => renderRow(entry, false))}
             </div>
-
-            {showsFooter ? (
-              <button
-                type="button"
-                className="library-banner titlebar-no-drag"
-                onClick={() => {
-                  if (showToTidyEntry) void openToTidy()
-                  else openActivityInBulk()
-                }}
-                title={
-                  showToTidyEntry
-                    ? waitingCount > 0
-                      ? `To Tidy — ${waitingCount}`
-                      : loadingCount > 0 || toTidy.isWorking
-                        ? 'To Tidy — preparing suggestions…'
-                        : `To Tidy — ${toTidy.candidateCount}`
-                    : 'Review Tidy activity in bulk'
-                }
-              >
-                <span className="library-banner__text">
-                  {loadingCount > 0 ? (
-                    <span className="library-banner__line is-primary">
-                      {loadingCount === 1 ? '1 in progress' : `${loadingCount} in progress`}
-                    </span>
-                  ) : toTidy.isWorking && waitingCount === 0 ? (
-                    <span className="library-banner__line is-primary">Preparing suggestions…</span>
-                  ) : null}
-                  {waitingCount > 0 ? (
-                    <span
-                      className={`library-banner__line library-banner__line--split ${loadingCount > 0 ? 'is-secondary' : 'is-primary'}`}
-                    >
-                      <span>To Tidy</span>
-                      <span className="library-banner__count">{waitingCount}</span>
-                    </span>
-                  ) : loadingCount === 0 && !toTidy.isWorking && toTidy.candidateCount > 0 ? (
-                    <span className="library-banner__line library-banner__line--split is-primary">
-                      <span>To Tidy</span>
-                      <span className="library-banner__count">{toTidy.candidateCount}</span>
-                    </span>
-                  ) : null}
-                </span>
-                {waitingCount > 0 ? <span className="library-dot" aria-hidden /> : null}
-              </button>
-            ) : null}
           </>
         ) : null}
+
+        <div className="library-sidebar__footer titlebar-no-drag">
+          <button
+            type="button"
+            className={`library-chat-entry ${chatOpen ? 'is-active' : ''}`}
+            onClick={() => openChat()}
+            title="Chat"
+            aria-pressed={chatOpen}
+          >
+            <span className="library-chat-entry__label">Chat</span>
+          </button>
+          {showsFooter ? (
+            <button
+              type="button"
+              className="library-banner"
+              onClick={() => {
+                if (showToTidyEntry) void openToTidy()
+                else openActivityInBulk()
+              }}
+              title={
+                showToTidyEntry
+                  ? waitingCount > 0
+                    ? `To Tidy — ${waitingCount}`
+                    : loadingCount > 0 || toTidy.isWorking
+                      ? 'To Tidy — preparing suggestions…'
+                      : `To Tidy — ${toTidy.candidateCount}`
+                  : 'Review Tidy activity in bulk'
+              }
+            >
+              <span className="library-banner__text">
+                {waitingCount > 0 ? (
+                  <span className="library-banner__line library-banner__line--split is-primary">
+                    <span>To Tidy</span>
+                    <span className="library-banner__count">{waitingCount}</span>
+                  </span>
+                ) : loadingCount > 0 || toTidy.isWorking ? (
+                  <span className="library-banner__line is-primary">To Tidy</span>
+                ) : toTidy.candidateCount > 0 ? (
+                  <span className="library-banner__line library-banner__line--split is-primary">
+                    <span>To Tidy</span>
+                    <span className="library-banner__count">{toTidy.candidateCount}</span>
+                  </span>
+                ) : null}
+              </span>
+              {loadingCount > 0 || toTidy.isWorking ? (
+                <RabbitHopLoader size="compact" isAnimating label="Preparing suggestions" />
+              ) : waitingCount > 0 ? (
+                <span className="library-dot" aria-hidden />
+              ) : null}
+            </button>
+          ) : null}
+        </div>
       </aside>
 
       <div
@@ -2635,7 +2695,13 @@ export function LibraryPage() {
       </div>
 
       <main className="library-detail">
-        {showBulkReview ? (
+        {chatOpen ? (
+          <LibraryChatPanel
+            entries={entries}
+            lastMerged={chatMergeNotice}
+            onRequestMerge={(from, into, as) => setMergeConfirm({ from, to: into, as })}
+          />
+        ) : showBulkReview ? (
           <MultiSelectPane
             entries={reviewEntries}
             rows={rows}
@@ -2882,8 +2948,17 @@ export function LibraryPage() {
           >
             <h3 id="merge-project-title">Merge projects?</h3>
             <p id="merge-project-desc">
-              Merge “{mergeConfirm.from}” into “{mergeConfirm.to}”? Captures move into “
-              {mergeConfirm.to}”, and “{mergeConfirm.from}” is removed.
+              {mergeConfirm.as && !sameCI(mergeConfirm.as, mergeConfirm.to) ? (
+                <>
+                  Merge “{mergeConfirm.from}” and “{mergeConfirm.to}” into “{mergeConfirm.as}
+                  ”? Captures move into the new project, and “{mergeConfirm.from}” is removed.
+                </>
+              ) : (
+                <>
+                  Merge “{mergeConfirm.from}” into “{mergeConfirm.to}”? Captures move into “
+                  {mergeConfirm.to}”, and “{mergeConfirm.from}” is removed.
+                </>
+              )}
             </p>
             <div className="modal-actions">
               <button type="button" className="btn" onClick={() => setMergeConfirm(null)}>
