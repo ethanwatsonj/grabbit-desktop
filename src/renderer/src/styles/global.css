@@ -210,9 +210,12 @@
   --library-chrome-pad-top: 41px;
   /* Sidebar chrome (Group by + action buttons) bottom padding above the list */
   --library-sidebar-chrome-pad-bottom: var(--space-sm);
+  /* Sidebar icon slot: uniform wrapper size and gap so every row's icon & text align. */
+  --library-icon-size: 16px;
+  --library-icon-gap: 8px;
   /* Sidebar tree: disclosure column + gap so group labels & nested items share one text edge */
-  --library-disclosure: 10px;
-  --library-tree-gap: 2px;
+  --library-disclosure: var(--library-icon-size);
+  --library-tree-gap: var(--library-icon-gap);
   --library-row-pad-x: 8px;
   --library-label-inset: 4px;
 
@@ -461,8 +464,6 @@ button {
 .section-label {
   font-size: var(--type-caption);
   font-weight: 400;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
   color: var(--text-secondary);
   margin: 0;
 }
@@ -4034,10 +4035,9 @@ button {
   );
   min-height: calc(var(--library-disclosure) + 8px);
   display: grid;
-  justify-items: start;
-  align-items: center;
+  place-items: center;
   margin: 0;
-  padding: 4px 0 4px calc(var(--library-align) - var(--library-hover-inset));
+  padding: 4px var(--library-tree-gap) 4px calc(var(--library-align) - var(--library-hover-inset));
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -4047,9 +4047,6 @@ button {
 }
 
 .library-group__disclosure svg {
-  /* Tight crop: the SVG edge is the chevron stroke, aligned with the Group by box. */
-  width: auto;
-  height: auto;
   display: block;
 }
 
@@ -4086,6 +4083,7 @@ button {
 .library-group__name {
   min-width: 0;
   overflow: hidden;
+  margin-left: calc((var(--library-label-inset) + 1.5px) * -1);
   padding: 1px var(--library-label-inset);
   /* Match item rename chrome so group & nested labels share one ink edge */
   border: 1.5px solid transparent;
@@ -4099,7 +4097,7 @@ button {
   flex: 1;
   min-width: 0;
   align-self: center;
-  margin: 4px 0;
+  margin: 4px 0 4px calc((var(--library-label-inset) + 1.5px) * -1);
   padding: 1px var(--library-label-inset);
   border: 1.5px solid var(--soft-border);
   border-radius: var(--radius-sm);
@@ -4207,6 +4205,7 @@ button {
   flex: 1;
   min-width: 0;
   overflow: hidden;
+  margin-left: calc((var(--library-label-inset) + 1.5px) * -1);
   padding: 1px var(--library-label-inset);
   border: 1.5px solid transparent;
   border-radius: var(--radius-sm);
@@ -4312,6 +4311,11 @@ button {
   flex: 0 0 7px;
   border-radius: 50%;
   background: var(--blue-600);
+  transition: background 0.14s ease-out;
+}
+
+.library-dot.is-muted {
+  background: color-mix(in srgb, var(--sidebar-text) 20%, transparent);
 }
 
 .library-sidebar__nav {
@@ -4324,10 +4328,10 @@ button {
 .library-nav-btn {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--library-icon-gap);
   width: 100%;
   margin: 0;
-  padding: 6px 8px;
+  padding: 6px 8px 6px calc(var(--library-align) - var(--library-hover-inset));
   border: none;
   border-radius: var(--radius-md);
   background: transparent;
@@ -4360,13 +4364,18 @@ button {
   outline-offset: -1px;
 }
 
-.library-nav-btn__icon {
-  width: 16px;
-  height: 16px;
-  flex: 0 0 16px;
+.library-sidebar__icon,
+.library-nav-btn__icon,
+.library-chat-row__icon {
+  width: var(--library-icon-size);
+  height: var(--library-icon-size);
+  flex: 0 0 var(--library-icon-size);
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.library-nav-btn__icon {
   color: var(--sidebar-text-muted);
 }
 
@@ -4376,13 +4385,6 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.library-nav-btn__meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: 0 0 auto;
 }
 
 .library-nav-btn__badge {
@@ -4397,7 +4399,12 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
-.library-nav-btn.is-active .library-nav-btn__badge {
+.library-nav-btn__badge.is-accent {
+  background: var(--blue-600);
+  color: var(--neutral-1000);
+}
+
+.library-nav-btn.is-active .library-nav-btn__badge:not(.is-accent) {
   background: color-mix(in srgb, var(--sidebar-text) 10%, transparent);
   color: var(--sidebar-text);
 }
@@ -4423,8 +4430,8 @@ button {
 
 .library-sidebar__divider {
   height: 1px;
-  margin: var(--space-md) calc(var(--library-list-pad-end) * -1) var(--space-md)
-    calc(var(--library-hover-inset) * -1);
+  margin: var(--space-md) var(--library-row-pad-x) var(--space-md)
+    calc(var(--library-align) - var(--library-hover-inset));
   background: var(--border-on-panel);
   flex: 0 0 auto;
 }
@@ -4438,11 +4445,11 @@ button {
 .library-chat-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--library-icon-gap);
   width: 100%;
   min-width: 0;
   margin: 0;
-  padding: 5px 8px;
+  padding: 5px 8px 5px calc(var(--library-align) - var(--library-hover-inset));
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -4476,15 +4483,6 @@ button {
 .library-chat-row:focus-visible {
   outline: 1.5px solid var(--soft-border);
   outline-offset: -1px;
-}
-
-.library-chat-row__icon {
-  width: 15px;
-  height: 15px;
-  flex: 0 0 15px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .library-chat-row__title {
@@ -6087,16 +6085,6 @@ button {
   justify-content: center;
   align-items: center;
   padding-top: var(--library-chrome-pad-top);
-}
-
-.library-chat__chrome {
-  position: absolute;
-  top: calc(var(--library-chrome-pad-top) - 12px);
-  right: var(--space-md);
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 4px;
 }
 
 .library-chat__landing {

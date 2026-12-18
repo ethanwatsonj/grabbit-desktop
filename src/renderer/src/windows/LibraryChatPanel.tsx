@@ -22,8 +22,7 @@ import {
   AppleFMIcon,
   ArrowUpIcon,
   GeminiIcon,
-  MicIcon,
-  PlusIcon
+  MicIcon
 } from '../design/Icons'
 import { RabbitHopLoader } from '../design/RabbitHopLoader'
 
@@ -232,13 +231,19 @@ export function LibraryChatPanel({
   lastMerged,
   onRequestMerge,
   request,
-  onThreadsChange
+  onThreadsChange,
+  loadingChatIds,
+  onLoadingChange,
+  onReplyReady
 }: {
   entries: CaptureRecord[]
   lastMerged: LibraryChatMergeNotice | null
   onRequestMerge: (from: string, into: string, as?: string) => void
   request?: LibraryChatRequest | null
   onThreadsChange?: (threads: LibraryChatThreadSummary[], activeId: string | null) => void
+  loadingChatIds?: ReadonlySet<string>
+  onLoadingChange?: (id: string, loading: boolean, threads?: LibraryChatThreadSummary[]) => void
+  onReplyReady?: (id: string, threads?: LibraryChatThreadSummary[]) => void
 }) {
   const [ready, setReady] = useState(false)
   const [chatId, setChatId] = useState(() => newId())
@@ -246,7 +251,8 @@ export function LibraryChatPanel({
   const [thread, setThread] = useState<ThreadItem[]>([])
   const [history, setHistory] = useState<LibraryChatThreadSummary[]>([])
   const [draft, setDraft] = useState('')
-  const [pending, setPending] = useState(false)
+  const [localPendingIds, setLocalPendingIds] = useState<Set<string>>(() => new Set())
+  const pending = loadingChatIds ? loadingChatIds.has(chatId) : localPendingIds.has(chatId)
   const [model, setModel] = useState<OrganizingStyleProvider | null>(null)
   const [ai, setAi] = useState<ChatAiStatus | null>(null)
   const [listening, setListening] = useState(false)
@@ -257,13 +263,34 @@ export function LibraryChatPanel({
   const handledRequestToken = useRef<number | null>(null)
   const onThreadsChangeRef = useRef(onThreadsChange)
   onThreadsChangeRef.current = onThreadsChange
+  const onLoadingChangeRef = useRef(onLoadingChange)
+  onLoadingChangeRef.current = onLoadingChange
+  const onReplyReadyRef = useRef(onReplyReady)
+  onReplyReadyRef.current = onReplyReady
   const initialRequestRef = useRef(request)
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
   const draftBeforeListen = useRef('')
   const skipPersist = useRef(true)
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const mountedRef = useRef(true)
+  const inFlightLocalIdsRef = useRef<Set<string>>(new Set())
+  const prevPendingRef = useRef<{ id: string; pending: boolean }>({ id: chatId, pending })
   const chatMetaRef = useRef({ id: chatId, createdAt: chatCreatedAt })
   chatMetaRef.current = { id: chatId, createdAt: chatCreatedAt }
+
+  const setThreadLoading = (id: string, loading: boolean, threads?: LibraryChatThreadSummary[]) => {
+    if (mountedRef.current) {
+      setLocalPendingIds((prev) => {
+        const has = prev.has(id)
+        if (has === loading) return prev
+        const next = new Set(prev)
+        if (loading) next.add(id)
+        else next.delete(id)
+        return next
+      })
+    }
+    onLoadingChangeRef.current?.(id, loading, threads)
+  }
 
   const entriesById = new Map(entries.map((e) => [e.id, e]))
   const connectedModels: OrganizingStyleProvider[] = []
@@ -281,16 +308,19 @@ export function LibraryChatPanel({
     setThread(toThreadItems(next.messages))
     if (summaries) setHistory(summaries)
     setDraft('')
-    setPending(false)
     setHistoryOpen(false)
   }
 
-  const persistThread = async (items: ThreadItem[]) => {
-    if (items.length === 0) return
+  const persistThreadItems = async (
+    id: string,
+    createdAt: number,
+    items: ThreadItem[]
+  ): Promise<{ thread?: LibraryChatThread; threads?: LibraryChatThreadSummary[] } | null> => {
+    if (items.length === 0) return null
     const payload: LibraryChatThread = {
-      id: chatMetaRef.current.id,
+      id,
       title: 'New chat',
-      createdAt: chatMetaRef.current.createdAt,
+      createdAt,
       updatedAt: Date.now(),
       messages: toPersistedMessages(items)
     }
@@ -300,14 +330,25 @@ export function LibraryChatPanel({
         thread?: LibraryChatThread
         threads?: LibraryChatThreadSummary[]
       }
-      if (!result?.ok || !result.thread) return
-      if (result.threads) setHistory(result.threads)
-      if (result.thread.id !== chatMetaRef.current.id) {
-        setChatId(result.thread.id)
-        setChatCreatedAt(result.thread.createdAt)
-      }
+      if (!result?.ok || !result.thread) return null
+      return result
     } catch {
       /* ignore persistence errors */
+      return null
+    }
+  }
+
+  const persistThread = async (items: ThreadItem[]) => {
+    const result = await persistThreadItems(
+      chatMetaRef.current.id,
+      chatMetaRef.current.createdAt,
+      items
+    )
+    if (!result?.thread) return
+    if (result.threads && mountedRef.current) setHistory(result.threads)
+    if (mountedRef.current && result.thread.id !== chatMetaRef.current.id) {
+      setChatId(result.thread.id)
+      setChatCreatedAt(result.thread.createdAt)
     }
   }
 
@@ -393,11 +434,38 @@ export function LibraryChatPanel({
   const threadRef = useRef(thread)
   threadRef.current = thread
   useEffect(() => {
+    mountedRef.current = true
     return () => {
+      mountedRef.current = false
       if (saveTimer.current) clearTimeout(saveTimer.current)
-      if (threadRef.current.length > 0) void persistThread(threadRef.current)
+      if (threadRef.current.length > 0 && !inFlightLocalIdsRef.current.has(chatMetaRef.current.id)) {
+        void persistThread(threadRef.current)
+      }
     }
   }, [])
+
+  useEffect(() => {
+    const prev = prevPendingRef.current
+    prevPendingRef.current = { id: chatId, pending }
+    if (!ready) return
+    if (prev.id === chatId && prev.pending && !pending && !inFlightLocalIdsRef.current.has(chatId)) {
+      void (async () => {
+        try {
+          const result = (await window.grabbit.libraryChatOpen(chatId)) as {
+            ok: boolean
+            thread?: LibraryChatThread
+            threads?: LibraryChatThreadSummary[]
+          }
+          if (!mountedRef.current || chatMetaRef.current.id !== chatId) return
+          if (result?.ok && result.thread) {
+            applyThread(result.thread, result.threads)
+          }
+        } catch {
+          /* ignore */
+        }
+      })()
+    }
+  }, [ready, chatId, pending])
 
   useLayoutEffect(() => {
     const el = scrollRef.current
@@ -504,7 +572,9 @@ export function LibraryChatPanel({
       return
     }
     if (saveTimer.current) clearTimeout(saveTimer.current)
-    if (thread.length > 0) await persistThread(thread)
+    if (thread.length > 0 && !inFlightLocalIdsRef.current.has(chatMetaRef.current.id)) {
+      await persistThread(thread)
+    }
     try {
       const created = (await window.grabbit.libraryChatCreate()) as {
         ok: boolean
@@ -523,14 +593,15 @@ export function LibraryChatPanel({
     setChatCreatedAt(Date.now())
     setThread([])
     setDraft('')
-    setPending(false)
   }
 
   const openChat = async (id: string) => {
     if (id === chatId) return
     if (listening) stopListening()
     if (saveTimer.current) clearTimeout(saveTimer.current)
-    if (thread.length > 0) await persistThread(thread)
+    if (thread.length > 0 && !inFlightLocalIdsRef.current.has(chatMetaRef.current.id)) {
+      await persistThread(thread)
+    }
     try {
       const result = (await window.grabbit.libraryChatOpen(id)) as {
         ok: boolean
@@ -549,7 +620,10 @@ export function LibraryChatPanel({
     const trimmed = text.trim()
     if (!trimmed || pending) return
     if (listening) stopListening()
+    if (saveTimer.current) clearTimeout(saveTimer.current)
     const prior = historyForAsk()
+    const targetId = chatMetaRef.current.id
+    const targetCreatedAt = chatMetaRef.current.createdAt
     setDraft('')
     const userItem: ThreadItem = {
       id: newId(),
@@ -557,51 +631,85 @@ export function LibraryChatPanel({
       content: trimmed,
       createdAt: Date.now()
     }
-    setThread((prev) => [...prev, userItem])
-    setPending(true)
+    const baseItems = [...threadRef.current, userItem]
+    skipPersist.current = true
+    setThread(baseItems)
+
+    let effectiveId = targetId
+    let effectiveCreatedAt = targetCreatedAt
+    inFlightLocalIdsRef.current.add(effectiveId)
+    setThreadLoading(effectiveId, true)
+
     try {
-      const result = (await window.grabbit.libraryChatAsk(
-        trimmed,
-        prior,
-        activeModel
-      )) as LibraryChatAskResult
-      if (!result?.ok) {
-        setThread((prev) => [
-          ...prev,
-          {
+      const savedUser = await persistThreadItems(targetId, targetCreatedAt, baseItems)
+      if (savedUser?.thread) {
+        effectiveId = savedUser.thread.id
+        effectiveCreatedAt = savedUser.thread.createdAt
+        if (effectiveId !== targetId) {
+          inFlightLocalIdsRef.current.delete(targetId)
+          inFlightLocalIdsRef.current.add(effectiveId)
+          setThreadLoading(targetId, false)
+          setThreadLoading(effectiveId, true, savedUser.threads)
+          if (mountedRef.current && chatMetaRef.current.id === targetId) {
+            setChatId(effectiveId)
+            setChatCreatedAt(effectiveCreatedAt)
+          }
+        } else if (savedUser.threads) {
+          setThreadLoading(effectiveId, true, savedUser.threads)
+        }
+        if (mountedRef.current && savedUser.threads) {
+          setHistory(savedUser.threads)
+        }
+      }
+
+      let replyItem: ThreadItem
+      try {
+        const result = (await window.grabbit.libraryChatAsk(
+          trimmed,
+          prior,
+          activeModel
+        )) as LibraryChatAskResult
+        if (!result?.ok) {
+          replyItem = {
             id: newId(),
             role: 'assistant',
             content: result?.error || 'Something went wrong.',
             createdAt: Date.now()
           }
-        ])
-        return
-      }
-      setThread((prev) => [
-        ...prev,
-        {
-          id: newId(),
-          role: 'assistant',
-          content: result.reply,
-          createdAt: Date.now(),
-          suggestions: (result.suggestions ?? []).map((s) => ({
-            ...s,
-            status: 'pending' as const
-          }))
+        } else {
+          replyItem = {
+            id: newId(),
+            role: 'assistant',
+            content: result.reply,
+            createdAt: Date.now(),
+            suggestions: (result.suggestions ?? []).map((s) => ({
+              ...s,
+              status: 'pending' as const
+            }))
+          }
         }
-      ])
-    } catch (err) {
-      setThread((prev) => [
-        ...prev,
-        {
+      } catch (err) {
+        replyItem = {
           id: newId(),
           role: 'assistant',
           content: err instanceof Error ? err.message : 'Something went wrong.',
           createdAt: Date.now()
         }
-      ])
+      }
+
+      const finalItems = [...baseItems, replyItem]
+      if (mountedRef.current && chatMetaRef.current.id === effectiveId) {
+        skipPersist.current = true
+        setThread(finalItems)
+      }
+      const savedReply = await persistThreadItems(effectiveId, effectiveCreatedAt, finalItems)
+      if (mountedRef.current && savedReply?.threads) {
+        setHistory(savedReply.threads)
+      }
+      onReplyReadyRef.current?.(effectiveId, savedReply?.threads)
     } finally {
-      setPending(false)
+      inFlightLocalIdsRef.current.delete(effectiveId)
+      setThreadLoading(effectiveId, false)
     }
   }
 
@@ -681,21 +789,6 @@ export function LibraryChatPanel({
   const speechAvailable = Boolean(getSpeechRecognitionCtor())
   const canSend = Boolean(draft.trim()) && !pending
   const isLanding = thread.length === 0 && !pending
-
-  const chrome = (
-    <div className="library-chat__chrome titlebar-no-drag">
-      <button
-        type="button"
-        className="library-chat__icon-btn"
-        title="New chat"
-        aria-label="New chat"
-        disabled={pending}
-        onClick={() => void startNewChat()}
-      >
-        <PlusIcon size={15} />
-      </button>
-    </div>
-  )
 
   const composer = (
     <div className="library-chat__composer">
@@ -827,7 +920,6 @@ export function LibraryChatPanel({
   if (isLanding) {
     return (
       <div className="library-chat is-landing">
-        {chrome}
         <div className="library-chat__landing">
           <h1 className="library-chat__landing-title">What should we tidy?</h1>
           <div className="library-chat__preprompts">
@@ -849,7 +941,6 @@ export function LibraryChatPanel({
 
   return (
     <div className="library-chat">
-      {chrome}
       <div className="library-chat__scroll" ref={scrollRef}>
         <div className="library-chat__messages">
           {thread.map((item) => (

@@ -507,6 +507,12 @@ export function LibraryPage() {
   const [activeChatId, setActiveChatId] = useState<string | null>(null)
   const [chatRequest, setChatRequest] = useState<LibraryChatRequest | null>(null)
   const [showAllChats, setShowAllChats] = useState(false)
+  const [loadingChatIds, setLoadingChatIds] = useState<Set<string>>(() => new Set())
+  const [unreadChatIds, setUnreadChatIds] = useState<Set<string>>(() => new Set())
+  const chatOpenRef = useRef(chatOpen)
+  chatOpenRef.current = chatOpen
+  const activeChatIdRef = useRef(activeChatId)
+  activeChatIdRef.current = activeChatId
 
   const [rows, setRows] = useState<Record<string, RowState>>({})
   const rowsRef = useRef(rows)
@@ -1335,17 +1341,58 @@ export function LibraryPage() {
     setChatOpen(true)
   }, [clearReviewSession, commitSelection])
 
+  const clearChatUnread = useCallback((id: string) => {
+    setUnreadChatIds((prev) => {
+      if (!prev.has(id)) return prev
+      const next = new Set(prev)
+      next.delete(id)
+      return next
+    })
+  }, [])
+
   const openChatThread = useCallback(
     (id: string) => {
       clearReviewSession()
       navFocusGroupRef.current = null
       setNavFocusGroup(null)
       commitSelection(new Set(), null)
+      clearChatUnread(id)
       setActiveChatId(id)
       setChatRequest({ kind: 'open', id, token: Date.now() })
       setChatOpen(true)
     },
-    [clearReviewSession, commitSelection]
+    [clearChatUnread, clearReviewSession, commitSelection]
+  )
+
+  const handleChatLoadingChange = useCallback(
+    (id: string, loading: boolean, threads?: LibraryChatThreadSummary[]) => {
+      if (threads) setChatThreads(threads)
+      setLoadingChatIds((prev) => {
+        const has = prev.has(id)
+        if (has === loading) return prev
+        const next = new Set(prev)
+        if (loading) next.add(id)
+        else next.delete(id)
+        return next
+      })
+      if (loading) clearChatUnread(id)
+    },
+    [clearChatUnread]
+  )
+
+  const handleChatReplyReady = useCallback(
+    (id: string, threads?: LibraryChatThreadSummary[]) => {
+      if (threads) setChatThreads(threads)
+      if (!(chatOpenRef.current && activeChatIdRef.current === id)) {
+        setUnreadChatIds((prev) => {
+          if (prev.has(id)) return prev
+          const next = new Set(prev)
+          next.add(id)
+          return next
+        })
+      }
+    },
+    []
   )
 
   useEffect(() => {
@@ -2485,10 +2532,7 @@ export function LibraryPage() {
               </span>
               <span className="library-nav-btn__label">To Tidy</span>
               {waitingCount > 0 ? (
-                <span className="library-nav-btn__meta">
-                  <span className="library-dot" aria-hidden />
-                  <span className="library-nav-btn__badge">{waitingCount}</span>
-                </span>
+                <span className="library-nav-btn__badge is-accent">{waitingCount}</span>
               ) : toTidy.candidateCount > 0 ? (
                 <span className="library-nav-btn__badge">{toTidy.candidateCount}</span>
               ) : null}
@@ -2565,11 +2609,13 @@ export function LibraryPage() {
                         {isRenaming ? (
                           <div className="library-group__header is-renaming">
                             <span className="library-group__disclosure" aria-hidden>
-                              {isExpanded ? (
-                                <ChevronDownIcon padding="none" />
-                              ) : (
-                                <ChevronRightIcon padding="none" />
-                              )}
+                              <span className="library-sidebar__icon">
+                                {isExpanded ? (
+                                  <ChevronDownIcon padding="none" />
+                                ) : (
+                                  <ChevronRightIcon padding="none" />
+                                )}
+                              </span>
                             </span>
                             <input
                               className="library-group__input"
@@ -2615,11 +2661,13 @@ export function LibraryPage() {
                                 toggleGroupExpanded(group.name)
                               }}
                             >
-                              {isExpanded ? (
-                                <ChevronDownIcon padding="none" />
-                              ) : (
-                                <ChevronRightIcon padding="none" />
-                              )}
+                              <span className="library-sidebar__icon" aria-hidden>
+                                {isExpanded ? (
+                                  <ChevronDownIcon padding="none" />
+                                ) : (
+                                  <ChevronRightIcon padding="none" />
+                                )}
+                              </span>
                             </button>
                             <button
                               type="button"
@@ -2727,23 +2775,39 @@ export function LibraryPage() {
                 </span>
                 <span className="library-chat-row__title">New Chat</span>
               </button>
-              {(showAllChats ? chatThreads : chatThreads.slice(0, 3)).map((thread) => (
-                <button
-                  key={thread.id}
-                  type="button"
-                  className={`library-chat-row${chatOpen && activeChatId === thread.id ? ' is-active' : ''}`}
-                  title={thread.title || 'New chat'}
-                  onClick={() => openChatThread(thread.id)}
-                >
-                  <span className="library-chat-row__title">{thread.title || 'New chat'}</span>
-                </button>
-              ))}
+              {(showAllChats ? chatThreads : chatThreads.slice(0, 3)).map((thread) => {
+                const isLoading = loadingChatIds.has(thread.id)
+                const isUnread = !isLoading && unreadChatIds.has(thread.id)
+                return (
+                  <button
+                    key={thread.id}
+                    type="button"
+                    className={`library-chat-row${chatOpen && activeChatId === thread.id ? ' is-active' : ''}`}
+                    title={thread.title || 'New chat'}
+                    onClick={() => openChatThread(thread.id)}
+                  >
+                    <span className="library-chat-row__icon">
+                      {isLoading ? (
+                        <RabbitHopLoader width={16} height={14} isAnimating label="Generating reply" />
+                      ) : (
+                        <span
+                          className={`library-dot${isUnread ? '' : ' is-muted'}`}
+                          aria-label={isUnread ? 'Unread reply' : undefined}
+                          aria-hidden={isUnread ? undefined : true}
+                        />
+                      )}
+                    </span>
+                    <span className="library-chat-row__title">{thread.title || 'New chat'}</span>
+                  </button>
+                )
+              })}
               {chatThreads.length > 3 ? (
                 <button
                   type="button"
                   className="library-chat-row is-action"
                   onClick={() => setShowAllChats((v) => !v)}
                 >
+                  <span className="library-chat-row__icon" aria-hidden />
                   <span className="library-chat-row__title">
                     {showAllChats ? 'Show less' : 'Show all'}
                   </span>
@@ -2770,9 +2834,13 @@ export function LibraryPage() {
             entries={entries}
             lastMerged={chatMergeNotice}
             request={chatRequest}
+            loadingChatIds={loadingChatIds}
+            onLoadingChange={handleChatLoadingChange}
+            onReplyReady={handleChatReplyReady}
             onThreadsChange={(threads, currentId) => {
               setChatThreads(threads)
               setActiveChatId(currentId)
+              if (chatOpenRef.current && currentId) clearChatUnread(currentId)
             }}
             onRequestMerge={(from, into, as) => setMergeConfirm({ from, to: into, as })}
           />

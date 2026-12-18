@@ -849,6 +849,7 @@ function createMockApi(): Window['grabbit'] {
       return { ok: true, settings: { ...state.settings } }
     },
     libraryChatAsk: async (message): Promise<LibraryChatAskResult> => {
+      await new Promise((resolve) => setTimeout(resolve, 900))
       const lower = (message || '').toLowerCase()
       const wantsMerge = lower.includes('merge') || lower.includes('folder')
       return {
