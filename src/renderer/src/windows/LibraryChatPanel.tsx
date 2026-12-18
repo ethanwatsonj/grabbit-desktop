@@ -415,6 +415,15 @@ export function LibraryChatPanel({
   }, [thread, ready])
 
   useEffect(() => {
+    const unsubscribe = window.grabbit.onLibraryChatChanged?.((threads) => {
+      if (Array.isArray(threads)) setHistory(threads as LibraryChatThreadSummary[])
+    })
+    return () => {
+      unsubscribe?.()
+    }
+  }, [])
+
+  useEffect(() => {
     if (!ready) return
     const saved = history.some((t) => t.id === chatId)
     onThreadsChangeRef.current?.(history, saved ? chatId : null)
@@ -899,7 +908,9 @@ export function LibraryChatPanel({
                   className={`library-chat__history-item${item.id === chatId ? ' is-current' : ''}`}
                   onClick={() => void openChat(item.id)}
                 >
-                  <span className="library-chat__history-item-title">{item.title}</span>
+                  <span className="library-chat__history-item-title">
+                    {(item.title || '').trim().replace(/[.]+$/, '') || 'New chat'}
+                  </span>
                   {item.preview && item.preview !== item.title ? (
                     <span className="library-chat__history-item-preview">{item.preview}</span>
                   ) : null}

@@ -76,7 +76,7 @@ function queuePath(): string {
 }
 
 function usable(s: OrganizeSuggestion | null | undefined): boolean {
-  return Boolean(s?.suggestedName?.trim() || s?.suggestedProject?.trim())
+  return Boolean(s?.suggestedName?.trim() || s?.suggestedProject?.trim() || s?.recommendDiscard)
 }
 
 type CaptureLookup = Map<string, CaptureRecord>
@@ -109,13 +109,32 @@ function scrubSuggestion(
     const invented = signals
       ? inventProjectFromSignals(signals, { suggestedName: s.suggestedName })
       : null
-    if (!invented) return null
+    if (!invented) {
+      if (s.recommendDiscard) {
+        return {
+          ...s,
+          suggestedName: null,
+          suggestedProject: null,
+          projectRecommendations: undefined
+        }
+      }
+      return null
+    }
     scrubbed = { name: null, project: invented }
   } else if (!scrubbed.project) {
     const invented = signals
       ? inventProjectFromSignals(signals, { suggestedName: scrubbed.name ?? s.suggestedName })
       : null
-    if (!invented) return scrubbed.name ? scrubbed : null
+    if (!invented) {
+      return scrubbed.name || s.recommendDiscard
+        ? {
+            ...s,
+            suggestedName: scrubbed.name,
+            suggestedProject: null,
+            projectRecommendations: undefined
+          }
+        : null
+    }
     scrubbed = { ...scrubbed, project: invented }
   }
   let projectRecommendations = scrubProjectRecommendations({
@@ -273,9 +292,10 @@ function syncFromLibrary(): boolean {
     changed = true
   }
 
-  // Keep library order (newest-first typical of listCaptures).
-  const order = new Map(captures.map((c, i) => [c.id, i]))
-  drafts.sort((a, b) => (order.get(a.captureId) ?? 0) - (order.get(b.captureId) ?? 0))
+  // Sort latest activity first (descending file mtime / createdAt) across all
+  // captures so user-requested drafts on older files don't pin to index 0.
+  const captureTime = new Map(allCaptures.map((c) => [c.id, Date.parse(c.createdAt) || 0]))
+  drafts.sort((a, b) => (captureTime.get(b.captureId) ?? 0) - (captureTime.get(a.captureId) ?? 0))
 
   return changed
 }

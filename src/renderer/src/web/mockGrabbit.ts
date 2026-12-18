@@ -7,6 +7,7 @@ import {
   type CaptureLocationSnapshot,
   type CaptureRecord,
   type DeleteCaptureResult,
+  type ImportImageInput,
   type LibraryBrowseResult,
   type LibraryChatAskResult,
   type LibraryChatBootstrap,
@@ -214,6 +215,18 @@ function createInitialState(): MockState {
   const imgWire = makeWireframeSvg('Onboarding Split Layout')
   const imgRevenue = makeDashboardSvg('#16a34a', 'Workspace Usage', 'Weekly active teams')
   const imgToast = makePosterSvg('#14b8a6', '#0f766e', 'Saved to Grabbit', 'Click to annotate')
+  const imgDockCrop = svgDataUrl(`
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="168" viewBox="0 0 320 168">
+  <rect width="320" height="168" fill="#c7c9cc"/>
+  <rect x="-18" y="16" width="356" height="136" rx="28" fill="#a8abb0" fill-opacity="0.72" stroke="#ffffff" stroke-opacity="0.45"/>
+  <rect x="-46" y="34" width="96" height="96" rx="22" fill="#18181b"/>
+  <rect x="64" y="34" width="96" height="96" rx="22" fill="#2563eb"/>
+  <rect x="92" y="54" width="40" height="56" rx="8" fill="#93c5fd" fill-opacity="0.8"/>
+  <rect x="174" y="34" width="96" height="96" rx="22" fill="#9bcaf6"/>
+  <circle cx="222" cy="82" r="24" fill="#171717"/>
+  <circle cx="222" cy="141" r="4" fill="#171717" fill-opacity="0.7"/>
+  <rect x="284" y="34" width="96" height="96" rx="22" fill="#e4e4e7"/>
+</svg>`)
 
   const captures: CaptureRecord[] = [
     {
@@ -291,6 +304,15 @@ function createInitialState(): MockState {
       projectTag: 'Brand',
       customTags: ['tokens'],
       displayName: 'Color accent card'
+    },
+    {
+      id: 'cap-9',
+      kind: 'screenshot',
+      path: `${MOCK_ROOT}/Screenshot 2026-11-27 at 1.01.41 PM.png`,
+      createdAt: new Date(now - 21 * day).toISOString(),
+      customTags: [],
+      displayName: 'Screenshot 2026-11-27 at 1.01.41 PM',
+      windowSignature: { appName: 'Dock' }
     }
   ]
 
@@ -302,7 +324,8 @@ function createInitialState(): MockState {
     [captures[4].path, imgRevenue],
     [captures[5].path, imgPoster],
     [captures[6].path, imgMobile],
-    [captures[7].path, imgToast]
+    [captures[7].path, imgToast],
+    [captures[8].path, imgDockCrop]
   ])
 
   const drafts = new Map<string, ToTidyDraft>([
@@ -352,6 +375,24 @@ function createInitialState(): MockState {
         phase: 'pending',
         updatedAt: new Date(now - 2 * hour).toISOString(),
         suggestion: null
+      }
+    ],
+    [
+      'cap-9',
+      {
+        captureId: 'cap-9',
+        phase: 'ready',
+        updatedAt: new Date(now - 2 * hour).toISOString(),
+        suggestion: {
+          captureId: 'cap-9',
+          suggestedName: null,
+          suggestedProject: null,
+          confidence: 0.91,
+          recommendDiscard: {
+            reason: 'This looks like an accidental partial crop of the Dock.'
+          },
+          provider: 'gemini'
+        }
       }
     ]
   ])
@@ -431,6 +472,7 @@ function createInitialState(): MockState {
 let state: MockState = createInitialState()
 const historyListeners = new Set<() => void>()
 const toTidyListeners = new Set<(snapshot: ToTidySnapshot) => void>()
+const libraryChatListeners = new Set<(threads: LibraryChatThreadSummary[]) => void>()
 const routeListeners = new Set<(route: string) => void>()
 const recordStopListeners = new Set<() => void>()
 const noticeListeners = new Set<(message: string) => void>()
@@ -687,6 +729,37 @@ function createMockApi(): Window['grabbit'] {
       emitNotice('Copied capture (mocked)')
       return true
     },
+    historyImportImages: async (rawItems) => {
+      const items = Array.isArray(rawItems) ? (rawItems as ImportImageInput[]) : []
+      const imported: CaptureRecord[] = []
+      for (const item of items) {
+        const id = `mock-import-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+        const rawName =
+          'path' in item ? item.path.split(/[\\/]/).pop() || 'Imported.png' : item.name || 'Imported.png'
+        const displayName = rawName.replace(/\.[^.]+$/, '') || 'Imported'
+        const filePath = `/Users/demo/Desktop/${rawName}`
+        if ('bytes' in item && item.bytes instanceof Uint8Array && item.bytes.byteLength > 0) {
+          const blob = new Blob([new Uint8Array(item.bytes)], { type: item.mimeType || 'image/png' })
+          state.fileUrls.set(filePath, URL.createObjectURL(blob))
+        }
+        const record: CaptureRecord = {
+          id,
+          kind: 'screenshot',
+          path: filePath,
+          createdAt: new Date().toISOString(),
+          customTags: [],
+          displayName
+        }
+        imported.push(record)
+      }
+      if (imported.length > 0) {
+        state.captures = [...imported, ...state.captures]
+        emitHistory()
+        emitToTidy()
+      }
+      return imported
+    },
+    getPathForFile: () => '',
     captureFullscreen: async () => {
       emitNotice('Fullscreen capture is mocked in browser preview')
       return null
@@ -884,11 +957,11 @@ function createMockApi(): Window['grabbit'] {
       const now = Date.now()
       const firstUser = input.messages.find((m) => m.role === 'user')
       const title = firstUser
-        ? firstUser.content.trim().replace(/\s+/g, ' ').slice(0, 48)
-        : input.title || 'New chat'
+        ? firstUser.content.trim().replace(/\s+/g, ' ').replace(/[.…]+$/, '').slice(0, 52)
+        : (input.title || 'New chat').replace(/[.…]+$/, '')
       const saved: LibraryChatThread = {
         ...input,
-        title,
+        title: title || 'New chat',
         updatedAt: now
       }
       state.chats = [...state.chats.filter((c) => c.id !== saved.id), saved]
@@ -919,6 +992,12 @@ function createMockApi(): Window['grabbit'] {
       state.chats = state.chats.filter((c) => c.id !== id)
       if (state.activeChatId === id) state.activeChatId = null
       return { ok: true, threads: sortedChatSummaries(), activeId: state.activeChatId }
+    },
+    onLibraryChatChanged: (cb) => {
+      libraryChatListeners.add(cb as (threads: LibraryChatThreadSummary[]) => void)
+      return () => {
+        libraryChatListeners.delete(cb as (threads: LibraryChatThreadSummary[]) => void)
+      }
     },
     toTidyGet: async () => buildToTidySnapshot(),
     toTidyDismiss: async (id) => {

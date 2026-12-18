@@ -29,6 +29,8 @@ func appleFMRun(mode: String, prompt: String) async throws -> [String: String] {
             return try await appleFMDescribe(prompt: prompt)
         case "suggest":
             return try await appleFMSuggest(prompt: prompt)
+        case "title":
+            return try await appleFMTitle(prompt: prompt)
         default:
             throw HelperError.usage
         }
@@ -40,6 +42,20 @@ func appleFMRun(mode: String, prompt: String) async throws -> [String: String] {
 }
 
 #if canImport(FoundationModels)
+
+@available(macOS 26.0, *)
+@Generable
+struct FMChatTitle {
+    @Guide(description: """
+        A very short, plain sidebar label (3–6 words, under 44 characters) summarizing \
+        the chat outcome or specific projects discussed. Only use "Merged" if a merge \
+        was actually completed/accepted; for pending suggestions use "Suggesting". \
+        Examples: "Suggesting 6 projects to merge", "Suggesting Art and Artwork to merge", \
+        "Merged Grabbit Mobile into Grabbit", "No projects to merge". \
+        No trailing period, no quotes, no bullets, no markdown, no emojis.
+        """)
+    var title: String
+}
 
 @available(macOS 26.0, *)
 @Generable
@@ -76,6 +92,57 @@ struct FMOrganizeSuggestion {
 
     @Guide(description: "One short sentence explaining the suggestion.")
     var rationale: String
+}
+
+@available(macOS 26.0, *)
+private func appleFMTitle(prompt: String) async throws -> [String: String] {
+    let model = SystemLanguageModel(useCase: .general)
+    guard case .available = model.availability else { return [:] }
+
+    let session = LanguageModelSession(
+        model: model,
+        instructions: """
+            You write ultra-short sidebar chat labels for a macOS screenshot library app. \
+            Summarize the actual outcome or specific project folders discussed in 3–6 words \
+            (under 44 characters). Prefer concrete details like the count of projects or \
+            specific folder names over generic echoes like "Suggest projects to merge". \
+            Only say "Merged" if a merge was actually accepted or completed; for pending \
+            suggestions say "Suggesting". Never exaggerate counts. \
+            Plain text only: no trailing period, no quotes, no markdown, no bullets or \
+            leading numbers.
+            """
+    )
+
+    let response = try await session.respond(generating: FMChatTitle.self) {
+        prompt
+    }
+    let text = sanitizeChatTitle(response.content.title)
+    guard !text.isEmpty, !isPlaceholder(text) else { return [:] }
+    return ["title": String(text.prefix(64))]
+}
+
+private func sanitizeChatTitle(_ raw: String) -> String {
+    var text = raw
+        .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    var previous = ""
+    let leadingNumber = try? NSRegularExpression(pattern: #"^(?:[-*•·]+|\d+[.)])\s+"#)
+    while !text.isEmpty, text != previous {
+        previous = text
+        if let leadingNumber {
+            let range = NSRange(text.startIndex..., in: text)
+            text = leadingNumber.stringByReplacingMatches(in: text, range: range, withTemplate: "")
+        }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        while let first = text.first, first == "\"" || first == "'" || first == "`" || first == "\u{201C}" || first == "\u{2018}" {
+            text.removeFirst()
+        }
+        while let last = text.last, last == "\"" || last == "'" || last == "`" || last == "\u{201D}" || last == "\u{2019}" || last == "." || last == "\u{2026}" {
+            text.removeLast()
+        }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    return text
 }
 
 @available(macOS 26.0, *)

@@ -127,6 +127,8 @@ export interface OrganizeSuggestion {
   projectRecommendations?: ProjectRecommendation[]
   confidence: number
   rationale?: string
+  /** Set when vision flags the capture as accidental, blurry, blank, or poorly framed. */
+  recommendDiscard?: { reason: string }
   provider: OrganizeProvider | 'heuristic'
 }
 
@@ -184,6 +186,11 @@ export interface RestoreCaptureRequest {
   trashPath?: string
   thumbnailTrashPath?: string
 }
+
+/** Image payload dragged into To Tidy to import a copy into the library root. */
+export type ImportImageInput =
+  | { path: string }
+  | { name?: string; mimeType?: string; bytes: Uint8Array }
 
 export interface CaptureResult {
   record: CaptureRecord

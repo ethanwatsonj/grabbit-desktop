@@ -9,6 +9,7 @@ export interface VisionOrganizeResult {
   project?: string | null
   confidence: number
   rationale?: string
+  recommendDiscard?: { reason: string }
   projectRecommendations?: ProjectRecommendation[]
 }
 
@@ -621,7 +622,7 @@ export function buildOrganizePrompt(opts: {
   const lines: string[] = [
     `You help organize screenshots and screen recordings on macOS.
 Look at the attached image first. OCR below is only a secondary hint.
-Return JSON only with suggestedName, suggestedProject, confidence, and projectRecommendations.
+Return JSON only with suggestedName, suggestedProject, confidence, projectRecommendations, and optionally recommendDiscard / discardReason.
 
 suggestedProject (required for usable captures):
 - This is a FOLDER name, not a description. Keep it short: 1–4 words, Title Case, max ~40 characters. Examples: "Snipsnap", "Handwerk Center", "Maritime Art", "Creative Playground".
@@ -653,6 +654,11 @@ suggestedName (filename, no extension):
 - NEVER echo product, feature, or instruction phrases such as "Auto Organize", "Product Workspace", "Capture Signals", "Suggested Name", or "Suggested Project".
 - MUST differ from suggestedProject when both are filled. Never copy only one OCR line.
 - Leave suggestedName empty only when the capture is truly unusable; suggestedProject should still be filled whenever possible.
+
+recommendDiscard & discardReason (optional):
+- Set recommendDiscard to true ONLY when the image clearly looks accidental, unusable, or severely miscropped — e.g. a blank/solid screen, heavily blurred/unreadable capture, or a tiny partial/cut-off sliver (like a couple of half-cropped dock icons or a stray window edge).
+- Do NOT flag intentional screenshots of UI components, icons, menus, code snippets, or artwork just because they are small or cropped tightly around a clean subject.
+- When recommendDiscard is true, provide discardReason: one short plain sentence explaining why (e.g. "This looks like an accidental partial crop of the Dock."). Otherwise omit both fields or set recommendDiscard to false.
 
 Example for a painting of a stormy shipwreck:
 suggestedProject = "Artwork"
@@ -704,11 +710,21 @@ export function parseOrganizeJson(text: string): VisionOrganizeResult | null {
   }
   if (!json) return null
 
+  const recommendDiscard =
+    json.recommendDiscard === true
+      ? {
+          reason:
+            typeof json.discardReason === 'string' && json.discardReason.trim()
+              ? json.discardReason.trim().slice(0, 180)
+              : 'This capture looks accidental or poorly framed.'
+        }
+      : undefined
+
   const scrubbed = scrubOrganizeFields({
     project: (json.suggestedProject as string | undefined) ?? (json.project as string | undefined),
     name: (json.suggestedName as string | undefined) ?? (json.name as string | undefined)
   })
-  if (!scrubbed) return null
+  if (!scrubbed && !recommendDiscard) return null
 
   let confidence = 0.7
   if (typeof json.confidence === 'number') confidence = json.confidence
@@ -718,19 +734,22 @@ export function parseOrganizeJson(text: string): VisionOrganizeResult | null {
   }
 
   const rawRecs = json.projectRecommendations
-  const projectRecommendations = scrubProjectRecommendations({
-    recommendations: Array.isArray(rawRecs)
-      ? (rawRecs as Array<{ project?: string | null; reason?: string | null }>)
-      : null,
-    primaryProject: scrubbed.project,
-    suggestedName: scrubbed.name
-  })
+  const projectRecommendations = scrubbed
+    ? scrubProjectRecommendations({
+        recommendations: Array.isArray(rawRecs)
+          ? (rawRecs as Array<{ project?: string | null; reason?: string | null }>)
+          : null,
+        primaryProject: scrubbed.project,
+        suggestedName: scrubbed.name
+      })
+    : []
 
   return {
-    name: scrubbed.name,
-    project: scrubbed.project,
+    name: scrubbed?.name ?? null,
+    project: scrubbed?.project ?? null,
     confidence: Math.min(Math.max(confidence, 0), 1),
     rationale: typeof json.rationale === 'string' ? json.rationale : undefined,
+    recommendDiscard,
     projectRecommendations: projectRecommendations.length ? projectRecommendations : undefined
   }
 }

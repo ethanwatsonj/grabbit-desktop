@@ -40,7 +40,7 @@ struct GrabbitHelperMain {
                 guard let first = rest.first else { throw HelperError.usage }
                 let mode: String
                 let prompt: String
-                if first == "describe" || first == "suggest" {
+                if first == "describe" || first == "suggest" || first == "title" {
                     mode = first
                     prompt = rest.dropFirst().joined(separator: " ")
                 } else {

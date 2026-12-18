@@ -3,19 +3,20 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { promisify } from 'util'
-import { shell } from 'electron'
+import { nativeImage, shell } from 'electron'
 import { v4 as uuidv4 } from 'uuid'
 import type {
   CaptureKind,
   CaptureRecord,
   DeleteCaptureResult,
   HistoryManifest,
+  ImportImageInput,
   RestoreCaptureRequest,
   WindowSignature
 } from '../../shared/types'
 import { formatCaptureFilename, manifestPath, thumbsDir } from './paths'
 import { resolveDestination } from './destination'
-import { listFilesInDestination, stableId } from './libraryBrowser'
+import { IMAGE_EXTS, listFilesInDestination, stableId } from './libraryBrowser'
 
 const execFileAsync = promisify(execFile)
 
@@ -788,6 +789,121 @@ function uniquePathInDir(dir: string, basename: string): string {
   }
 }
 
+const MIME_TO_EXT: Record<string, string> = {
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/jpg': '.jpg',
+  'image/gif': '.gif',
+  'image/webp': '.webp',
+  'image/tiff': '.tiff',
+  'image/heic': '.heic',
+  'image/heif': '.heic',
+  'image/bmp': '.bmp'
+}
+
+function sanitizeImportFilename(rawName: string | undefined, mimeType?: string): string | null {
+  const base = path.basename((rawName || '').trim()).replace(/[\\/?:*|"<>]/g, '-').trim()
+  const cleaned = base.replace(/^\.+/, '').trim()
+  const ext = path.extname(cleaned).toLowerCase()
+  const stem = cleaned ? path.parse(cleaned).name.trim() : ''
+  if (ext && IMAGE_EXTS.has(ext)) {
+    return `${stem || path.parse(formatCaptureFilename('screenshot')).name}${ext}`
+  }
+  const fromMime = mimeType ? MIME_TO_EXT[mimeType.toLowerCase().split(';')[0].trim()] : undefined
+  if (!fromMime) return null
+  return `${stem || path.parse(formatCaptureFilename('screenshot')).name}${fromMime}`
+}
+
+function writeImportedThumb(destPath: string): string | undefined {
+  try {
+    const image = nativeImage.createFromPath(destPath)
+    if (image.isEmpty()) return undefined
+    const { width, height } = image.getSize()
+    const maxEdge = 512
+    const scaled =
+      width > maxEdge || height > maxEdge
+        ? image.resize({
+            width: width >= height ? maxEdge : undefined,
+            height: height > width ? maxEdge : undefined,
+            quality: 'better'
+          })
+        : image
+    const thumbPath = path.join(thumbsDir(), `${path.parse(destPath).name}.png`)
+    fs.writeFileSync(thumbPath, scaled.toPNG())
+    return thumbPath
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Copy dragged/dropped images into the library root (unfiled, so they enter To Tidy).
+ * Always uses a unique filename so existing files — including the source itself — are untouched.
+ */
+export function importImageFiles(items: ImportImageInput[]): CaptureRecord[] {
+  const destRoot = resolveDestination()
+  fs.mkdirSync(destRoot, { recursive: true })
+
+  const imported: CaptureRecord[] = []
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue
+    try {
+      let destPath: string | null = null
+      if ('path' in item && typeof item.path === 'string' && item.path.trim()) {
+        const resolved = path.resolve(item.path)
+        if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) continue
+        const ext = path.extname(resolved).toLowerCase()
+        if (!IMAGE_EXTS.has(ext)) continue
+        const filename = path.basename(resolved)
+        destPath = uniquePathInDir(destRoot, filename)
+        fs.copyFileSync(resolved, destPath)
+      } else if ('bytes' in item && ArrayBuffer.isView(item.bytes)) {
+        const buf = Buffer.from(item.bytes.buffer, item.bytes.byteOffset, item.bytes.byteLength)
+        if (buf.length === 0) continue
+        const filename = sanitizeImportFilename(item.name, item.mimeType)
+        if (!filename) continue
+        destPath = uniquePathInDir(destRoot, filename)
+        fs.writeFileSync(destPath, buf)
+      }
+
+      if (!destPath) continue
+      const importedAt = new Date()
+      try {
+        // copyFileSync preserves the source file's old mtime on macOS; stamp the
+        // copy with the import time so it surfaces as the latest activity.
+        fs.utimesSync(destPath, importedAt, importedAt)
+      } catch {
+        /* ignore timestamp errors */
+      }
+      const thumbnailPath = writeImportedThumb(destPath)
+      imported.push({
+        id: stableId(destPath),
+        kind: 'screenshot',
+        path: destPath,
+        createdAt: importedAt.toISOString(),
+        thumbnailPath,
+        projectTag: undefined,
+        customTags: [],
+        displayName: path.parse(destPath).name
+      })
+    } catch (err) {
+      console.warn('[grabbit] import image failed', err)
+    }
+  }
+
+  if (imported.length === 0) return []
+
+  const manifest = loadManifest()
+  const dropIds = new Set(imported.map((r) => r.id))
+  const dropPaths = new Set(imported.map((r) => r.path))
+  manifest.items = [
+    ...imported,
+    ...manifest.items.filter((c) => !dropIds.has(c.id) && !dropPaths.has(c.path))
+  ].slice(0, MAX_ITEMS)
+  saveManifest(manifest)
+  return imported
+}
+
 export function moveCaptureToProject(id: string, projectTag: string | undefined): CaptureRecord | undefined {
   const item = getCapture(id)
   if (!item) return undefined
@@ -802,6 +918,15 @@ export function moveCaptureToProject(id: string, projectTag: string | undefined)
       : uniquePathInDir(projectDir, basename)
   if (item.path !== newPath) {
     fs.renameSync(item.path, newPath)
+    if (!projectTag && item.projectTag) {
+      const movedAt = new Date()
+      try {
+        fs.utimesSync(newPath, movedAt, movedAt)
+      } catch {
+        /* ignore timestamp errors */
+      }
+      return writeCaptureRecord(item, { path: newPath, projectTag, createdAt: movedAt.toISOString() })
+    }
   }
   // Write from the known pre-move record — do not re-query by the old path-hash id.
   return writeCaptureRecord(item, { path: newPath, projectTag })

@@ -90,6 +90,16 @@ async function requestModel(
                 },
                 required: ['project', 'reason']
               }
+            },
+            recommendDiscard: {
+              type: 'BOOLEAN',
+              description:
+                'True only when the capture clearly looks accidental, blank, heavily blurred, or severely miscropped (e.g. a cut-off sliver of a dock or window edge)'
+            },
+            discardReason: {
+              type: 'STRING',
+              description:
+                'When recommendDiscard is true, one short plain sentence explaining why this capture should be moved to Trash or retaken'
             }
           },
           required: ['suggestedName', 'suggestedProject', 'confidence']

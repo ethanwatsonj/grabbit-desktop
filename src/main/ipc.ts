@@ -7,6 +7,7 @@ import type {
   AppSettings,
   CaptureLocationSnapshot,
   CaptureRecord,
+  ImportImageInput,
   LibraryChatMessage,
   LibraryChatThread,
   LibraryPrimaryView,
@@ -23,7 +24,11 @@ import {
   ORGANIZING_STYLE_KEYS
 } from './storage/settings'
 import { describeOrganizingStyle } from './organize/organizingStyle'
-import { askLibraryChat } from './organize/libraryChat'
+import {
+  askLibraryChat,
+  backfillLibraryChatTitles,
+  scheduleLibraryChatTitle
+} from './organize/libraryChat'
 import {
   bootstrapLibraryChats,
   createLibraryChatThread,
@@ -37,6 +42,7 @@ import {
   deleteCapture,
   deleteProject,
   getCapture,
+  importImageFiles,
   listCaptures,
   mergeProjects,
   moveCaptureToProject,
@@ -251,6 +257,15 @@ export function registerIpc(): void {
       return false
     }
   })
+  ipcMain.handle(IPC.historyImportImages, (_e, items: ImportImageInput[]) => {
+    if (!Array.isArray(items) || items.length === 0) return []
+    const imported = importImageFiles(items)
+    if (imported.length > 0) {
+      nudgeToTidyQueue()
+      refreshTrayMenu()
+    }
+    return imported
+  })
 
   ipcMain.handle(IPC.captureFullscreen, async () => takeScreenshot('fullscreen'))
   ipcMain.handle(IPC.captureRegion, async () => {
@@ -430,12 +445,22 @@ export function registerIpc(): void {
       preferredProvider?: 'appleFM' | 'gemini' | null
     ) => askLibraryChat(message, history, preferredProvider)
   )
-  ipcMain.handle(IPC.libraryChatBootstrap, () => bootstrapLibraryChats())
-  ipcMain.handle(IPC.libraryChatList, () => listLibraryChatThreads())
+  ipcMain.handle(IPC.libraryChatBootstrap, () => {
+    const res = bootstrapLibraryChats()
+    backfillLibraryChatTitles()
+    return res
+  })
+  ipcMain.handle(IPC.libraryChatList, () => {
+    const list = listLibraryChatThreads()
+    backfillLibraryChatTitles()
+    return list
+  })
   ipcMain.handle(IPC.libraryChatGet, (_e, id: string) => getLibraryChatThread(id))
-  ipcMain.handle(IPC.libraryChatSave, (_e, thread: LibraryChatThread) =>
-    saveLibraryChatThread(thread)
-  )
+  ipcMain.handle(IPC.libraryChatSave, (_e, thread: LibraryChatThread) => {
+    const res = saveLibraryChatThread(thread)
+    if (res.ok) scheduleLibraryChatTitle(res.thread.id)
+    return res
+  })
   ipcMain.handle(IPC.libraryChatOpen, (_e, id: string) => openLibraryChatThread(id))
   ipcMain.handle(IPC.libraryChatCreate, () => createLibraryChatThread())
   ipcMain.handle(IPC.libraryChatDelete, (_e, id: string) => deleteLibraryChatThread(id))

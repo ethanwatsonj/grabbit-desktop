@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC } from '../shared/ipc'
 
 const api = {
@@ -32,6 +32,14 @@ const api = {
   historyRevealTrashed: (req: { originalPath: string; trashPath?: string }) =>
     ipcRenderer.invoke(IPC.historyRevealTrashed, req),
   historyCopy: (id: string) => ipcRenderer.invoke(IPC.historyCopy, id),
+  historyImportImages: (items: unknown) => ipcRenderer.invoke(IPC.historyImportImages, items),
+  getPathForFile: (file: File): string => {
+    try {
+      return webUtils.getPathForFile(file)
+    } catch {
+      return ''
+    }
+  },
   captureFullscreen: () => ipcRenderer.invoke(IPC.captureFullscreen),
   captureRegion: () => ipcRenderer.invoke(IPC.captureRegion),
   captureWindow: () => ipcRenderer.invoke(IPC.captureWindow),
@@ -75,6 +83,13 @@ const api = {
   libraryChatOpen: (id: string) => ipcRenderer.invoke(IPC.libraryChatOpen, id),
   libraryChatCreate: () => ipcRenderer.invoke(IPC.libraryChatCreate),
   libraryChatDelete: (id: string) => ipcRenderer.invoke(IPC.libraryChatDelete, id),
+  onLibraryChatChanged: (cb: (threads: unknown) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, threads: unknown) => cb(threads)
+    ipcRenderer.on(IPC.libraryChatChanged, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC.libraryChatChanged, listener)
+    }
+  },
   toTidyGet: () => ipcRenderer.invoke(IPC.toTidyGet),
   toTidyDismiss: (id: string) => ipcRenderer.invoke(IPC.toTidyDismiss, id),
   toTidyNudge: () => ipcRenderer.invoke(IPC.toTidyNudge),

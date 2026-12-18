@@ -22,6 +22,7 @@ import {
   DotFilledIcon as RadixDotFilledIcon,
   DotsHorizontalIcon as RadixDotsHorizontalIcon,
   EnterFullScreenIcon as RadixEnterFullScreenIcon,
+  ExclamationTriangleIcon as RadixExclamationTriangleIcon,
   FaceIcon as RadixFaceIcon,
   GearIcon as RadixGearIcon,
   ImageIcon as RadixImageIcon,
@@ -152,6 +153,10 @@ export const CropIcon = createIcon(RadixCropIcon, 'CropIcon')
 export const TextIcon = createIcon(RadixTextIcon, 'TextIcon')
 export const FaceIcon = createIcon(RadixFaceIcon, 'FaceIcon')
 export const TrashIcon = createIcon(RadixTrashIcon, 'TrashIcon')
+export const ExclamationTriangleIcon = createIcon(
+  RadixExclamationTriangleIcon,
+  'ExclamationTriangleIcon'
+)
 
 /**
  * Radix has no folder — custom path on the same 15×15 canvas / evenodd fill style

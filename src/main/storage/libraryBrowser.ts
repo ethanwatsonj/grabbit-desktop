@@ -4,7 +4,7 @@ import path from 'path'
 import type { CaptureKind, CaptureRecord, LibraryPrimaryView } from '../../shared/types'
 import { resolveDestination } from './destination'
 
-const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.tif', '.tiff', '.heic', '.bmp'])
+export const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.tif', '.tiff', '.heic', '.bmp'])
 const VIDEO_EXTS = new Set(['.mp4', '.mov', '.webm', '.m4v', '.avi', '.mkv'])
 const AUDIO_EXTS = new Set(['.m4a', '.mp3', '.wav', '.aac', '.flac', '.aiff', '.ogg'])
 

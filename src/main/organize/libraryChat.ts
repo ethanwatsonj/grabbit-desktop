@@ -2,16 +2,27 @@
  * Library chat — first use case: suggest project merges from folder corpus.
  * Gemini or Apple FM text; preview capture ids attached after validation.
  */
+import { BrowserWindow } from 'electron'
 import { randomUUID } from 'crypto'
 import path from 'path'
+import { IPC } from '../../shared/ipc'
 import type {
   LibraryChatAskResult,
   LibraryChatMessage,
+  LibraryChatThreadMessage,
+  LibraryChatThreadSummary,
   MergeProjectSuggestion,
   OrganizeProvider,
   OrganizingStyleProvider
 } from '../../shared/types'
-import { getHelperStatus, helperAppleFMDescribe } from '../helper/nativeHelper'
+import { getHelperStatus, helperAppleFMDescribe, helperAppleFMTitle } from '../helper/nativeHelper'
+import {
+  cleanChatTitle,
+  getLibraryChatTitleState,
+  isThreadReadyForTitle,
+  listLibraryChatIdsNeedingTitle,
+  updateLibraryChatTitle
+} from '../storage/libraryChatStore'
 import { getSettings } from '../storage/settings'
 import { hasApiKey } from '../storage/secrets'
 import { listFilesInDestination, listProjectFolders } from '../storage/libraryBrowser'
@@ -293,5 +304,126 @@ export async function askLibraryChat(
     error: errors.length
       ? `Could not answer — ${errors.join('; ')}.`
       : 'Could not answer library chat.'
+  }
+}
+
+function buildChatTitlePrompt(messages: LibraryChatThreadMessage[]): string {
+  const lines: string[] = []
+  for (const m of messages.slice(-6)) {
+    const role = m.role === 'user' ? 'User' : m.role === 'assistant' ? 'Assistant' : 'System'
+    const text = m.content.trim().replace(/\s+/g, ' ').slice(0, 260)
+    if (text) lines.push(`${role}: ${text}`)
+    if (m.suggestions && m.suggestions.length > 0) {
+      const pending = m.suggestions.filter((s) => s.status === 'pending')
+      const accepted = m.suggestions.filter((s) => s.status === 'accepted')
+      if (pending.length > 0) {
+        const unique = new Set<string>()
+        for (const s of pending) {
+          unique.add(s.from)
+          unique.add(s.into)
+        }
+        const pairs = pending
+          .slice(0, 5)
+          .map((s) => `${s.from} and ${s.into}`)
+          .join('; ')
+        const extra = pending.length > 5 ? ` (+${pending.length - 5} more)` : ''
+        lines.push(
+          `Pending suggestions (NOT merged yet — ${unique.size} projects): ${pairs}${extra}`
+        )
+      }
+      if (accepted.length > 0) {
+        const done = accepted
+          .slice(0, 4)
+          .map((s) => `${s.from} into ${s.name || s.into}`)
+          .join('; ')
+        lines.push(`Completed merges (${accepted.length}): ${done}`)
+      }
+    }
+  }
+  return [
+    'Write one very short sidebar label (3–6 words, max 42 characters) summarizing this chat.',
+    'Focus on the concrete outcome or specific project folders, not just the user prompt.',
+    'Examples:',
+    '- Suggesting 6 projects to merge',
+    '- Suggesting Art and Artwork to merge',
+    '- Merged Grabbit Mobile into Grabbit',
+    '- No projects to merge',
+    'No trailing period, no quotes, no bullets.',
+    '',
+    lines.join('\n')
+  ].join('\n')
+}
+
+/** Always uses on-device Apple FM to summarize a chat into a short sidebar label. */
+export async function summarizeLibraryChatTitle(
+  messages: LibraryChatThreadMessage[]
+): Promise<string | null> {
+  if (!isThreadReadyForTitle(messages)) return null
+  const raw = await helperAppleFMTitle(buildChatTitlePrompt(messages))
+  if (!raw) return null
+  return cleanChatTitle(raw) || null
+}
+
+function broadcastChatThreads(threads: LibraryChatThreadSummary[]): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send(IPC.libraryChatChanged, threads)
+  }
+}
+
+const titleQueue: string[] = []
+const titleQueuedSet = new Set<string>()
+const attemptedTitleDigests = new Map<string, string>()
+let drainingTitleQueue = false
+
+async function drainTitleQueue(): Promise<void> {
+  if (drainingTitleQueue) return
+  drainingTitleQueue = true
+  try {
+    const helper = await getHelperStatus()
+    if (!helper.appleFMAvailable) {
+      titleQueue.length = 0
+      titleQueuedSet.clear()
+      return
+    }
+    while (titleQueue.length > 0) {
+      const id = titleQueue.shift()!
+      titleQueuedSet.delete(id)
+      const state = getLibraryChatTitleState(id)
+      if (!state) continue
+      if (!isThreadReadyForTitle(state.messages)) continue
+      if (state.titleSource === 'appleFM' && state.titleDigest === state.currentDigest) continue
+      if (attemptedTitleDigests.get(id) === state.currentDigest) continue
+      attemptedTitleDigests.set(id, state.currentDigest)
+      try {
+        const title = await summarizeLibraryChatTitle(state.messages)
+        if (!title) continue
+        const updated = updateLibraryChatTitle(id, title, state.currentDigest)
+        if (updated.ok) broadcastChatThreads(updated.threads)
+      } catch (err) {
+        console.warn('libraryChat title generation failed', err)
+      }
+    }
+  } finally {
+    drainingTitleQueue = false
+    if (titleQueue.length > 0) void drainTitleQueue()
+  }
+}
+
+export function scheduleLibraryChatTitle(id: string): void {
+  const trimmed = id?.trim()
+  if (!trimmed) return
+  const state = getLibraryChatTitleState(trimmed)
+  if (!state || !isThreadReadyForTitle(state.messages)) return
+  if (state.titleSource === 'appleFM' && state.titleDigest === state.currentDigest) return
+  if (attemptedTitleDigests.get(trimmed) === state.currentDigest) return
+  if (titleQueuedSet.has(trimmed)) return
+  titleQueuedSet.add(trimmed)
+  titleQueue.push(trimmed)
+  void drainTitleQueue()
+}
+
+export function backfillLibraryChatTitles(): void {
+  for (const id of listLibraryChatIdsNeedingTitle()) {
+    scheduleLibraryChatTitle(id)
   }
 }

@@ -117,6 +117,22 @@ export async function helperAppleFMSuggest(prompt: string): Promise<{
   }
 }
 
+/** Short sidebar chat label via Apple FM — expects JSON `{ title }` from Foundation Models. */
+export async function helperAppleFMTitle(prompt: string): Promise<string | null> {
+  const helperPath = resolveHelperPath()
+  if (!helperPath) return null
+  try {
+    const { stdout } = await execFileAsync(helperPath, ['apple-fm', 'title', prompt], {
+      timeout: 15000
+    })
+    const parsed = JSON.parse(stdout) as { title?: string }
+    const title = typeof parsed.title === 'string' ? parsed.title.trim() : ''
+    return title || null
+  } catch {
+    return null
+  }
+}
+
 /** Free-text Apple FM call — expects JSON `{ description }` from Foundation Models. */
 export async function helperAppleFMDescribe(prompt: string): Promise<string | null> {
   const helperPath = resolveHelperPath()

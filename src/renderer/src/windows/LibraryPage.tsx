@@ -17,6 +17,7 @@ import type {
   CaptureLocationSnapshot,
   CaptureRecord,
   DeleteCaptureResult,
+  ImportImageInput,
   LibraryChatThreadSummary,
   LibraryGroupBy,
   LibraryMediaKind,
@@ -33,6 +34,8 @@ import {
   FolderIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  Cross2Icon,
+  ExclamationTriangleIcon,
   GearIcon,
   ImageIcon,
   ListBulletIcon,
@@ -75,6 +78,34 @@ const ACCEPT_ALL_MIN_CONFIDENCE = 0.7
 const NONE_GROUP = 'None'
 const DRAG_TYPE = 'application/x-grabbit-capture-ids'
 const PROJECT_DRAG_TYPE = 'application/x-grabbit-project-name'
+const IMPORT_IMAGE_EXTS = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.tif',
+  '.tiff',
+  '.heic',
+  '.bmp'
+])
+
+function isExternalImageDrag(dt: DataTransfer | null): boolean {
+  if (!dt) return false
+  const types = Array.from(dt.types || [])
+  if (types.includes(DRAG_TYPE) || types.includes(PROJECT_DRAG_TYPE)) return false
+  if (!types.includes('Files')) return false
+  const items = Array.from(dt.items || [])
+  if (items.length === 0) return true
+  return items.some((item) => item.kind === 'file' && (!item.type || item.type.startsWith('image/')))
+}
+
+function isImageFile(file: File): boolean {
+  if (file.type && file.type.startsWith('image/')) return true
+  const dot = file.name.lastIndexOf('.')
+  if (dot < 0) return false
+  return IMPORT_IMAGE_EXTS.has(file.name.slice(dot).toLowerCase())
+}
 
 type SidebarNavItem =
   | { kind: 'group'; name: string }
@@ -225,6 +256,8 @@ const hasProject = (s: OrganizeSuggestion | null | undefined): boolean =>
   Boolean(s?.suggestedProject && s.suggestedProject.trim())
 const hasRename = (s: OrganizeSuggestion | null | undefined): boolean =>
   Boolean(s?.suggestedName && s.suggestedName.trim())
+const hasDiscardRecommendation = (s: OrganizeSuggestion | null | undefined): boolean =>
+  Boolean(s?.recommendDiscard)
 
 function effectiveName(row: RowState): string | null {
   if (row.selectedName !== null) {
@@ -313,13 +346,23 @@ interface ReviewProjectGroup {
   entries: CaptureRecord[]
 }
 
+function entryActivityTime(entry: CaptureRecord | undefined): number {
+  if (!entry) return 0
+  const t = Date.parse(entry.createdAt)
+  return Number.isFinite(t) ? t : 0
+}
+
+function sortByLatestActivity<T extends CaptureRecord>(items: T[]): T[] {
+  return [...items].sort((a, b) => entryActivityTime(b) - entryActivityTime(a))
+}
+
 function groupReviewEntries(
   entries: CaptureRecord[],
   rows: Record<string, RowState>
 ): ReviewProjectGroup[] {
   const buckets = new Map<string, CaptureRecord[]>()
   const canon = new Map<string, string>()
-  for (const entry of entries) {
+  for (const entry of sortByLatestActivity(entries)) {
     const row = rows[entry.id] ?? emptyRow()
     const raw = reviewGroupName(entry, row)
     const key = raw === PENDING_GROUP ? PENDING_GROUP : raw.toLocaleLowerCase()
@@ -329,10 +372,10 @@ function groupReviewEntries(
     list.push(entry)
     buckets.set(name, list)
   }
+  const latestInBucket = (name: string) => entryActivityTime(buckets.get(name)?.[0])
   const names = Array.from(buckets.keys())
   names.sort((a, b) => {
-    const rank = (n: string) => (n === PENDING_GROUP ? 2 : n === NONE_GROUP ? 1 : 0)
-    const d = rank(a) - rank(b)
+    const d = latestInBucket(b) - latestInBucket(a)
     if (d !== 0) return d
     return a.localeCompare(b, undefined, { sensitivity: 'accent' })
   })
@@ -561,6 +604,8 @@ export function LibraryPage() {
   reviewIdsRef.current = reviewIds
   /** True while the open review session is the To Tidy queue, so new drops can join it. */
   const reviewFromQueueRef = useRef(false)
+  /** Capture opened from To Tidy so preview Back returns there even if it has a project. */
+  const [previewFromToTidyId, setPreviewFromToTidyId] = useState<string | null>(null)
   /** Post-accept entries pinned by id so reload/remap races can’t drop tombstones. */
   const reviewPinsRef = useRef<Map<string, CaptureRecord>>(new Map())
   const [reviewTick, setReviewTick] = useState(0)
@@ -577,6 +622,10 @@ export function LibraryPage() {
     if (next.size > 0) {
       navFocusGroupRef.current = null
       setNavFocusGroup(null)
+      const active = document.activeElement
+      if (active instanceof HTMLElement && active.classList.contains('library-group__name-btn')) {
+        active.blur()
+      }
     }
   }, [])
 
@@ -766,22 +815,19 @@ export function LibraryPage() {
     )
   }, [projects, entries])
 
-  /** Group by Project — sections A→Z, None last (existing folders seed empty projects). */
+  /** Group by Project — sections A→Z (unfiled captures live in To Tidy; existing folders seed empty projects). */
   const projectGroups = useMemo(() => {
     const grouped = new Map<string, CaptureRecord[]>()
     for (const name of projects) grouped.set(name, [])
     for (const e of filteredEntries) {
-      const name = projectOf(e) ?? NONE_GROUP
+      const name = projectOf(e)
+      if (!name) continue
       const bucket = grouped.get(name)
       if (bucket) bucket.push(e)
       else grouped.set(name, [e])
     }
     return Array.from(grouped.keys())
-      .sort((a, b) => {
-        if (a === NONE_GROUP) return 1
-        if (b === NONE_GROUP) return -1
-        return a.localeCompare(b, undefined, { sensitivity: 'base' })
-      })
+      .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
       .map((name) => ({ name, entries: grouped.get(name) ?? [] }))
   }, [projects, filteredEntries])
 
@@ -866,7 +912,11 @@ export function LibraryPage() {
         if (row?.isAccepting || row?.acceptedSnapshot || row?.trashed) continue
         if (draft.phase === 'ready' && draft.suggestion) {
           const usable =
-            hasProject(draft.suggestion) || hasRename(draft.suggestion) ? draft.suggestion : null
+            hasProject(draft.suggestion) ||
+            hasRename(draft.suggestion) ||
+            hasDiscardRecommendation(draft.suggestion)
+              ? draft.suggestion
+              : null
           if (!usable) continue
           scheduledRef.current = scheduledRef.current.filter((id) => id !== draft.captureId)
           if (row?.suggestion && sameCI(
@@ -937,7 +987,18 @@ export function LibraryPage() {
         })
         const additions = snap.drafts.map((d) => d.captureId).filter((id) => id && !seen.has(id))
         if (kept.length !== reviewIdsRef.current.length || additions.length > 0) {
-          const next = [...kept, ...additions]
+          const byId = new Map(entriesRef.current.map((e) => [e.id, e]))
+          reviewPinsRef.current.forEach((pin, id) => {
+            if (!byId.has(id)) byId.set(id, pin)
+          })
+          const additionSet = new Set(additions)
+          const now = Date.now()
+          const timeOf = (id: string) => {
+            const entry = byId.get(id)
+            if (entry) return entryActivityTime(entry)
+            return additionSet.has(id) ? now : 0
+          }
+          const next = [...additions, ...kept].sort((a, b) => timeOf(b) - timeOf(a))
           if (next.length === 0) {
             clearReviewSession()
           } else {
@@ -987,6 +1048,7 @@ export function LibraryPage() {
         commitSelection(sel, anchorRef.current === oldId ? newId : undefined)
       }
       setRenameTarget((t) => (t && t.id === oldId ? { ...t, id: newId } : t))
+      setPreviewFromToTidyId((id) => (id === oldId ? newId : id))
       if (renameUndoRef.current?.captureId === oldId) {
         renameUndoRef.current = { ...renameUndoRef.current, captureId: newId }
       }
@@ -1125,18 +1187,90 @@ export function LibraryPage() {
   )
   const selectedEntry = selectedEntries[0] ?? null
 
-  /** To Tidy / bulk review list — pinned order, including just-tidied tombstones. */
+  /** To Tidy / bulk review list — To Tidy stays newest-activity-first, manual bulk stays pinned. */
   const reviewEntries = useMemo(() => {
     if (!reviewIds || reviewIds.length === 0) return selectedEntries
     const byId = new Map(entries.map((e) => [e.id, e]))
     Array.from(reviewPinsRef.current.entries()).forEach(([id, pin]) => {
       if (!byId.has(id)) byId.set(id, pin)
     })
-    return reviewIds.map((id) => byId.get(id)).filter((e): e is CaptureRecord => Boolean(e))
+    const list = reviewIds.map((id) => byId.get(id)).filter((e): e is CaptureRecord => Boolean(e))
+    return reviewFromQueueRef.current ? sortByLatestActivity(list) : list
   }, [reviewIds, entries, selectedEntries, reviewTick])
 
   // Keep bulk review mounted for the whole session, even if entries briefly lag remap.
   const showBulkReview = (reviewIds !== null && reviewIds.length > 0) || selectedEntries.length >= 2
+  const isOnToTidy = !chatOpen && showBulkReview && reviewFromQueueRef.current
+  const isPreviewFromToTidy = Boolean(
+    !chatOpen && !showBulkReview && selectedEntry && previewFromToTidyId === selectedEntry.id
+  )
+  const [isImportDropActive, setIsImportDropActive] = useState(false)
+  const [toTidyScrollTopTick, setToTidyScrollTopTick] = useState(0)
+
+  useEffect(() => {
+    if (previewFromToTidyId && !isPreviewFromToTidy) setPreviewFromToTidyId(null)
+  }, [previewFromToTidyId, isPreviewFromToTidy])
+
+  useEffect(() => {
+    if (!isOnToTidy) setIsImportDropActive(false)
+  }, [isOnToTidy])
+
+  useEffect(() => {
+    const clear = () => setIsImportDropActive(false)
+    window.addEventListener('blur', clear)
+    window.addEventListener('dragend', clear)
+    return () => {
+      window.removeEventListener('blur', clear)
+      window.removeEventListener('dragend', clear)
+    }
+  }, [])
+
+  const handleImportDroppedImages = useCallback(
+    async (fileList: FileList) => {
+      const files = Array.from(fileList).filter(isImageFile)
+      if (files.length === 0) return
+      const payload: ImportImageInput[] = []
+      for (const file of files) {
+        const filePath = window.grabbit.getPathForFile(file)
+        if (filePath) {
+          payload.push({ path: filePath })
+        } else {
+          const bytes = new Uint8Array(await file.arrayBuffer())
+          if (bytes.byteLength > 0) {
+            payload.push({ name: file.name, mimeType: file.type || undefined, bytes })
+          }
+        }
+      }
+      if (payload.length === 0) return
+      const imported = (await window.grabbit.historyImportImages(payload)) as CaptureRecord[]
+      if (!Array.isArray(imported) || imported.length === 0) return
+
+      const importedIds = new Set(imported.map((c) => c.id))
+      const nextEntries = sortByLatestActivity([
+        ...imported,
+        ...entriesRef.current.filter((e) => !importedIds.has(e.id))
+      ])
+      entriesRef.current = nextEntries
+      setEntries(nextEntries)
+
+      if (reviewFromQueueRef.current && reviewIdsRef.current) {
+        const byId = new Map(nextEntries.map((e) => [e.id, e]))
+        reviewPinsRef.current.forEach((pin, id) => {
+          if (!byId.has(id)) byId.set(id, pin)
+        })
+        const nextReview = [
+          ...imported.map((c) => c.id),
+          ...reviewIdsRef.current.filter((id) => !importedIds.has(id))
+        ].sort((a, b) => entryActivityTime(byId.get(b)) - entryActivityTime(byId.get(a)))
+        reviewIdsRef.current = nextReview
+        setReviewIds(nextReview)
+        setToTidyScrollTopTick((n) => n + 1)
+        bumpReview()
+      }
+      scheduleReload()
+    },
+    [bumpReview, scheduleReload]
+  )
 
   /* — sidebar click handling — */
 
@@ -1321,6 +1455,7 @@ export function LibraryPage() {
       commitSelection(new Set(), null)
       clearReviewSession()
       requestAnimationFrame(() => {
+        if (navFocusGroupRef.current !== name) return
         const el = document.querySelector<HTMLElement>(
           `.library-group__name-btn[data-group-name="${CSS.escape(name)}"]`
         )
@@ -1405,8 +1540,12 @@ export function LibraryPage() {
         /* ignore */
       }
     })()
+    const unsubscribe = window.grabbit.onLibraryChatChanged?.((list) => {
+      if (!cancelled && Array.isArray(list)) setChatThreads(list as LibraryChatThreadSummary[])
+    })
     return () => {
       cancelled = true
+      unsubscribe?.()
     }
   }, [])
 
@@ -1761,8 +1900,12 @@ export function LibraryPage() {
   const loadingCount = useMemo(() => Object.values(rows).filter((r) => r.isLoading).length, [rows])
   const awaitingCount = useMemo(() => Object.values(rows).filter((r) => r.suggestion).length, [rows])
   const waitingCount = Math.max(awaitingCount, toTidy.readyCount)
+  const unfiledCount = useMemo(
+    () => entries.filter((e) => !projectOf(e) && !rows[e.id]?.trashed).length,
+    [entries, rows]
+  )
   const showToTidyEntry =
-    toTidy.candidateCount > 0 || toTidy.readyCount > 0 || toTidy.isWorking
+    toTidy.candidateCount > 0 || toTidy.readyCount > 0 || toTidy.isWorking || unfiledCount > 0
   const showsFooter = showToTidyEntry || loadingCount > 0 || waitingCount > 0
 
   const openActivityInBulk = () => {
@@ -1801,10 +1944,13 @@ export function LibraryPage() {
     const usable = (id: string) =>
       byId.has(id) && !exclude.has(id) && !rowsRef.current[id]?.trashed
     const fromQueue = snap.drafts.map((d) => d.captureId).filter(usable)
-    const ordered =
-      fromQueue.length > 0
-        ? fromQueue
-        : entries.filter((e) => needsTidying(e) && usable(e.id)).map((e) => e.id)
+    const ordered = Array.from(
+      new Set(
+        fromQueue.length > 0
+          ? fromQueue
+          : entries.filter((e) => needsTidying(e) && usable(e.id)).map((e) => e.id)
+      )
+    ).sort((a, b) => entryActivityTime(byId.get(b)) - entryActivityTime(byId.get(a)))
     if (ordered.length === 0) return false
 
     const sel = new Set(ordered)
@@ -2309,7 +2455,7 @@ export function LibraryPage() {
         if (!groupName && currentCapture) {
           const entry = entriesRef.current.find((item) => item.id === currentCapture)
           if (!entry) return
-          groupName = projectOf(entry) ?? NONE_GROUP
+          groupName = projectOf(entry) ?? null
         }
         if (!groupName) return
         const isExpanded = expandedGroupsRef.current.has(groupName)
@@ -2380,7 +2526,7 @@ export function LibraryPage() {
       key={entry.id}
       entry={entry}
       row={rows[entry.id] ?? emptyRow()}
-      selected={selection.has(entry.id)}
+      selected={!isOnToTidy && selection.has(entry.id)}
       nested={nested}
       isRenaming={renameTarget?.id === entry.id && renameTarget.site === 'sidebar'}
       renameDraft={renameDraft}
@@ -2405,7 +2551,7 @@ export function LibraryPage() {
       onShowTrashedInFinder={() => showInFinder(entry.id)}
       draggable={groupBy === 'project' && !rows[entry.id]?.trashed}
       onDragStart={(e) => {
-        const ids = selection.has(entry.id) ? Array.from(selection) : [entry.id]
+        const ids = !isOnToTidy && selection.has(entry.id) ? Array.from(selection) : [entry.id]
         draggingIdsRef.current = ids
         draggingProjectRef.current = null
         e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(ids))
@@ -2420,7 +2566,28 @@ export function LibraryPage() {
   const contextProject = contextMenu?.kind === 'project' ? contextMenu.name : null
 
   return (
-    <div className="app-surface library-shell">
+    <div
+      className="app-surface library-shell"
+      onDragOver={(e) => {
+        if (!isOnToTidy || !isExternalImageDrag(e.dataTransfer)) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'copy'
+        if (!isImportDropActive) setIsImportDropActive(true)
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+          setIsImportDropActive(false)
+        }
+      }}
+      onDrop={(e) => {
+        if (!isOnToTidy || !isExternalImageDrag(e.dataTransfer)) return
+        e.preventDefault()
+        setIsImportDropActive(false)
+        if (e.dataTransfer.files?.length) {
+          void handleImportDroppedImages(e.dataTransfer.files)
+        }
+      }}
+    >
       <div className="library-drag titlebar-drag" />
 
       <aside className="library-sidebar" style={{ width: clampedSidebar }}>
@@ -2518,7 +2685,7 @@ export function LibraryPage() {
                       ? `To Tidy — ${waitingCount}`
                       : loadingCount > 0 || toTidy.isWorking
                         ? 'To Tidy — preparing suggestions…'
-                        : `To Tidy — ${toTidy.candidateCount}`
+                        : `To Tidy — ${toTidy.candidateCount || unfiledCount}`
                     : 'Review Tidy activity in bulk'
                   : 'Nothing to tidy'
               }
@@ -2539,7 +2706,7 @@ export function LibraryPage() {
             </button>
           </div>
 
-          {hasEntries ? (
+          {hasEntries && (groupBy !== 'project' || projectGroups.length > 0) ? (
             <div className="library-sidebar__section">
               <div className="library-sidebar__section-label">
                 {groupBy === 'project' ? 'Projects' : 'Captures'}
@@ -2778,12 +2945,13 @@ export function LibraryPage() {
               {(showAllChats ? chatThreads : chatThreads.slice(0, 3)).map((thread) => {
                 const isLoading = loadingChatIds.has(thread.id)
                 const isUnread = !isLoading && unreadChatIds.has(thread.id)
+                const label = (thread.title || '').trim().replace(/[.]+$/, '') || 'New chat'
                 return (
                   <button
                     key={thread.id}
                     type="button"
                     className={`library-chat-row${chatOpen && activeChatId === thread.id ? ' is-active' : ''}`}
-                    title={thread.title || 'New chat'}
+                    title={label}
                     onClick={() => openChatThread(thread.id)}
                   >
                     <span className="library-chat-row__icon">
@@ -2797,7 +2965,7 @@ export function LibraryPage() {
                         />
                       )}
                     </span>
-                    <span className="library-chat-row__title">{thread.title || 'New chat'}</span>
+                    <span className="library-chat-row__title">{label}</span>
                   </button>
                 )
               })}
@@ -2851,15 +3019,8 @@ export function LibraryPage() {
             projectOptions={projectOptions}
             onBack={() => {
               if (reviewFromQueueRef.current) {
-                if (groupByRef.current !== 'project') {
-                  setGroupByState('project')
-                  persist({ libraryGroupBy: 'project' })
-                }
-                setExpandedGroups((prev) => {
-                  if (prev.has(NONE_GROUP)) return prev
-                  return new Set(prev).add(NONE_GROUP)
-                })
-                focusGroupHeader(NONE_GROUP)
+                clearReviewSession()
+                commitSelection(new Set(), null)
                 return
               }
               clearReviewSession()
@@ -2875,6 +3036,8 @@ export function LibraryPage() {
             onAcceptAll={(ids) => acceptAllSuggestions(ids)}
             onDismissAll={(ids) => dismissAllSuggestions(ids)}
             isToTidy={reviewFromQueueRef.current}
+            isImportDropActive={isOnToTidy && isImportDropActive}
+            scrollTopTick={toTidyScrollTopTick}
             onAccept={(e) => void acceptWithMotion(e.id)}
             onDismiss={(e) => dismissSuggestion(e.id)}
             onRevert={(e) => void revertSuggestion(e.id)}
@@ -2887,7 +3050,9 @@ export function LibraryPage() {
             onUndoTrash={(e) => undoTrash(e.id)}
             onShowTrashedInFinder={(e) => showInFinder(e.id)}
             onOpen={(e) => {
+              const fromToTidy = reviewFromQueueRef.current
               clearReviewSession()
+              setPreviewFromToTidyId(fromToTidy ? e.id : null)
               commitSelection(new Set([e.id]), e.id)
             }}
           />
@@ -2912,9 +3077,19 @@ export function LibraryPage() {
             onCreateProject={() => beginCreateProject(selectedEntry.id)}
             onMoveToProject={(name) => void moveEntryToProject(selectedEntry.id, name)}
             onTidy={() => requestSuggestions([selectedEntry.id])}
+            onRetake={() => void window.grabbit.captureRegion()}
             onMoveToTrash={() => void moveToTrash(selectedEntry.id, { revealDestination: true })}
+            fromToTidy={isPreviewFromToTidy}
             onBackToProject={() => {
-              const project = projectOf(selectedEntry) ?? NONE_GROUP
+              const project = projectOf(selectedEntry)
+              if (isPreviewFromToTidy || !project) {
+                setPreviewFromToTidyId(null)
+                if (!openToTidy()) {
+                  clearReviewSession()
+                  commitSelection(new Set(), null)
+                }
+                return
+              }
               if (groupByRef.current !== 'project') {
                 setGroupByState('project')
                 persist({ libraryGroupBy: 'project' })
@@ -3467,7 +3642,9 @@ function PreviewPane({
   onCreateProject,
   onMoveToProject,
   onTidy,
+  onRetake,
   onMoveToTrash,
+  fromToTidy = false,
   onBackToProject,
   onAnnotated,
   onAnnotatorEdited,
@@ -3485,7 +3662,9 @@ function PreviewPane({
   onCreateProject: () => void
   onMoveToProject: (name: string) => void
   onTidy: () => void
+  onRetake: () => void
   onMoveToTrash: () => void
+  fromToTidy?: boolean
   onBackToProject: () => void
   onAnnotated: () => void
   onAnnotatorEdited?: () => void
@@ -3496,6 +3675,7 @@ function PreviewPane({
   const annotatorRef = useRef<ScreenshotAnnotatorHandle>(null)
   const [annotationDirty, setAnnotationDirty] = useState(false)
   const [savingAnnotation, setSavingAnnotation] = useState(false)
+  const [discardAlertDismissed, setDiscardAlertDismissed] = useState(false)
   const committedProject = projectOf(entry)
   const displayedName = nameOf(entry)
   const displayedProject = committedProject ?? NONE_GROUP
@@ -3616,8 +3796,8 @@ function PreviewPane({
             type="button"
             className="btn-icon library-preview__back titlebar-no-drag"
             onClick={onBackToProject}
-            title="Back to project"
-            aria-label="Back to project"
+            title={fromToTidy || !committedProject ? 'Back to To Tidy' : 'Back to project'}
+            aria-label={fromToTidy || !committedProject ? 'Back to To Tidy' : 'Back to project'}
           >
             <ArrowLeftIcon />
           </button>
@@ -3678,6 +3858,41 @@ function PreviewPane({
         </div>
       </div>
 
+      {row.suggestion?.recommendDiscard && !discardAlertDismissed ? (
+        <div className="library-preview__alert titlebar-no-drag" role="status">
+          <span className="library-preview__alert-icon" aria-hidden>
+            <ExclamationTriangleIcon size={14} />
+          </span>
+          <p className="library-preview__alert-text">
+            <strong>Move to Trash or retake.</strong>{' '}
+            {row.suggestion.recommendDiscard.reason}
+          </p>
+          <div className="library-preview__alert-actions">
+            {!isVideo ? (
+              <button type="button" className="btn compact" onClick={onRetake}>
+                Retake
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="btn compact library-preview__alert-trash"
+              onClick={onMoveToTrash}
+            >
+              Move to Trash
+            </button>
+            <button
+              type="button"
+              className="library-preview__alert-dismiss"
+              onClick={() => setDiscardAlertDismissed(true)}
+              aria-label="Dismiss review note"
+              title="Dismiss"
+            >
+              <Cross2Icon size={13} />
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       <div
         className={`library-preview__body${
           !isVideo && mediaUrl ? ' is-annotating' : ''
@@ -3727,6 +3942,10 @@ interface MultiSelectProps {
   onDismissAll: (ids: string[]) => void
   /** True while this pane is the To Tidy queue review, which can group by project. */
   isToTidy?: boolean
+  /** True while an external image is being dragged over the window on To Tidy. */
+  isImportDropActive?: boolean
+  /** Incremented after importing files so the review list scrolls to the top. */
+  scrollTopTick?: number
   onAccept: (e: CaptureRecord) => void
   onDismiss: (e: CaptureRecord) => void
   onRevert: (e: CaptureRecord) => void
@@ -3742,14 +3961,19 @@ interface MultiSelectProps {
 }
 
 function MultiSelectPane(props: MultiSelectProps) {
-  const { entries, rows, isToTidy = false } = props
+  const { entries, rows, isToTidy = false, scrollTopTick = 0 } = props
   const rowOf = (e: CaptureRecord) => rows[e.id] ?? emptyRow()
+  const scrollRef = useRef<HTMLDivElement>(null)
   const [grouped, setGrouped] = useState(() => (isToTidy ? readToTidyGrouped() : false))
 
   useEffect(() => {
     if (!isToTidy) setGrouped(false)
     else setGrouped(readToTidyGrouped())
   }, [isToTidy])
+
+  useEffect(() => {
+    if (scrollTopTick > 0) scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+  }, [scrollTopTick])
 
   const setGroupedView = (next: boolean) => {
     setGrouped(next)
@@ -3775,46 +3999,64 @@ function MultiSelectPane(props: MultiSelectProps) {
 
   return (
     <div className="library-bulk">
-      <div className="library-bulk__header">
-        <button
-          type="button"
-          className="btn-icon titlebar-no-drag"
-          onClick={props.onBack}
-          title="Back"
-          aria-label="Back"
-        >
-          <ArrowLeftIcon />
-        </button>
-        <span className="library-bulk__count">{countLabel}</span>
-        {isToTidy ? (
-          <div className="library-bulk__view titlebar-no-drag" role="group" aria-label="To tidy view">
-            <button
-              type="button"
-              className={`btn-icon ${!grouped ? 'is-active' : ''}`}
-              title="List view"
-              aria-label="List view"
-              aria-pressed={!grouped}
-              onClick={() => setGroupedView(false)}
-            >
-              <ListBulletIcon />
-            </button>
-            <button
-              type="button"
-              className={`btn-icon ${grouped ? 'is-active' : ''}`}
-              title="Group by project"
-              aria-label="Group by project"
-              aria-pressed={grouped}
-              onClick={() => setGroupedView(true)}
-            >
-              <FolderIcon />
-            </button>
-          </div>
-        ) : null}
-      </div>
+      {!isToTidy ? (
+        <div className="library-bulk__header">
+          <button
+            type="button"
+            className="btn-icon titlebar-no-drag"
+            onClick={props.onBack}
+            title="Back"
+            aria-label="Back"
+          >
+            <ArrowLeftIcon />
+          </button>
+          <span className="library-bulk__count">{countLabel}</span>
+        </div>
+      ) : null}
 
-      <div className="library-bulk__scroll">
+      <div className="library-bulk__scroll" ref={scrollRef}>
+        {isToTidy ? (
+          <>
+            <div className="library-bulk__hero">
+              <h1 className="library-bulk__title">
+                Tidy your images and videos into projects with Grabbit
+              </h1>
+            </div>
+            <div className="library-bulk__header is-to-tidy">
+              <p className="library-bulk__count">{countLabel}</p>
+              <div className="library-bulk__view titlebar-no-drag" role="group" aria-label="To tidy view">
+                <button
+                  type="button"
+                  className={!grouped ? 'is-active' : ''}
+                  aria-pressed={!grouped}
+                  onClick={() => setGroupedView(false)}
+                >
+                  Single
+                </button>
+                <button
+                  type="button"
+                  className={grouped ? 'is-active' : ''}
+                  aria-pressed={grouped}
+                  onClick={() => setGroupedView(true)}
+                >
+                  By project
+                </button>
+              </div>
+            </div>
+          </>
+        ) : null}
         <SingleReview {...props} bottomPad={bottomPad} grouped={isToTidy && grouped} />
       </div>
+
+      {isToTidy && props.isImportDropActive ? (
+        <div className="library-bulk__drop-overlay" aria-hidden>
+          <div className="library-bulk__drop-card">
+            <ImageIcon size={20} />
+            <span className="library-bulk__drop-title">Drop to import copy</span>
+            <span className="library-bulk__drop-hint">Adds a copy to To Tidy</span>
+          </div>
+        </div>
+      ) : null}
 
       {pendingCount > 0 ? (
         <div className="library-bulk__bar">

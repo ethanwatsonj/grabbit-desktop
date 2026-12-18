@@ -12,10 +12,19 @@ import type {
   MergeProjectSuggestion
 } from '../../shared/types'
 
+type TitleSource = 'fallback' | 'appleFM'
+
+type StoredLibraryChatThread = LibraryChatThread & {
+  titleSource?: TitleSource
+  titleDigest?: string
+}
+
 type ChatStoreShape = {
   activeId: string | null
-  threads: LibraryChatThread[]
+  threads: StoredLibraryChatThread[]
 }
+
+const MAX_CHAT_TITLE_CHARS = 52
 
 const store = new Store<ChatStoreShape>({
   name: 'library-chats',
@@ -35,12 +44,53 @@ function sameCI(a: string, b: string): boolean {
   return a.localeCompare(b, undefined, { sensitivity: 'base' }) === 0
 }
 
+/** Normalize a sidebar chat label: single line, no quotes/bullets, no trailing period, compact. */
+export function cleanChatTitle(raw: string): string {
+  let text = raw
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!text) return ''
+  let prev = ''
+  while (text && text !== prev) {
+    prev = text
+    text = text
+      .replace(/^["'`“”‘’]+|["'`“”‘’]+$/g, '')
+      .replace(/^(?:[-*•·]+|\d+[.)])\s+/, '')
+      .replace(/[.…]+$/g, '')
+      .trim()
+  }
+  if (!text) return ''
+  if (text.length > MAX_CHAT_TITLE_CHARS) {
+    const slice = text.slice(0, MAX_CHAT_TITLE_CHARS)
+    const lastSpace = slice.lastIndexOf(' ')
+    const cut = lastSpace >= 16 ? slice.slice(0, lastSpace) : slice
+    text = cut.replace(/[.…,;:!?]+$/g, '').trim()
+  }
+  return text
+}
+
+/** Digest of the conversation content that should drive the sidebar title. */
+export function chatTitleDigest(messages: LibraryChatThreadMessage[]): string {
+  const parts: string[] = []
+  for (const m of messages) {
+    const sugCount = m.suggestions?.length ?? 0
+    const acceptedCount = m.suggestions?.filter((s) => s.status === 'accepted').length ?? 0
+    parts.push(`${m.id}:${m.role}:${sugCount}:${acceptedCount}`)
+  }
+  return parts.join('|')
+}
+
+export function isThreadReadyForTitle(messages: LibraryChatThreadMessage[]): boolean {
+  const last = messages[messages.length - 1]
+  if (!last) return false
+  return last.role === 'assistant' || last.role === 'system'
+}
+
 function titleFromMessages(messages: LibraryChatThreadMessage[]): string {
   const first = messages.find((m) => m.role === 'user')
   if (!first) return 'New chat'
-  const compact = first.content.trim().replace(/\s+/g, ' ')
-  if (!compact) return 'New chat'
-  return compact.length > 48 ? `${compact.slice(0, 45)}…` : compact
+  return cleanChatTitle(first.content) || 'New chat'
 }
 
 function previewFromMessages(messages: LibraryChatThreadMessage[]): string {
@@ -99,7 +149,7 @@ function normalizeMessage(raw: unknown): LibraryChatThreadMessage | null {
   }
 }
 
-function normalizeThread(raw: unknown): LibraryChatThread | null {
+function normalizeThread(raw: unknown): StoredLibraryChatThread | null {
   if (!raw || typeof raw !== 'object') return null
   const row = raw as Record<string, unknown>
   const id = typeof row.id === 'string' ? row.id : ''
@@ -118,17 +168,43 @@ function normalizeThread(raw: unknown): LibraryChatThread | null {
     typeof row.updatedAt === 'number' && Number.isFinite(row.updatedAt)
       ? row.updatedAt
       : createdAt
-  const title =
-    typeof row.title === 'string' && row.title.trim()
-      ? row.title.trim()
-      : titleFromMessages(messages)
-  return { id, title, createdAt, updatedAt, messages }
+  const rawTitle = typeof row.title === 'string' ? cleanChatTitle(row.title) : ''
+  const title = rawTitle || titleFromMessages(messages)
+  const titleSource: TitleSource | undefined =
+    row.titleSource === 'appleFM' && rawTitle
+      ? 'appleFM'
+      : row.titleSource === 'fallback'
+        ? 'fallback'
+        : undefined
+  const titleDigest =
+    titleSource === 'appleFM' && typeof row.titleDigest === 'string' && row.titleDigest
+      ? row.titleDigest
+      : undefined
+  return {
+    id,
+    title,
+    createdAt,
+    updatedAt,
+    messages,
+    ...(titleSource ? { titleSource } : {}),
+    ...(titleDigest ? { titleDigest } : {})
+  }
 }
 
-function readThreads(): LibraryChatThread[] {
+function toPublicThread(thread: StoredLibraryChatThread): LibraryChatThread {
+  return {
+    id: thread.id,
+    title: thread.title,
+    createdAt: thread.createdAt,
+    updatedAt: thread.updatedAt,
+    messages: thread.messages
+  }
+}
+
+function readThreads(): StoredLibraryChatThread[] {
   const raw = store.get('threads')
   if (!Array.isArray(raw)) return []
-  const out: LibraryChatThread[] = []
+  const out: StoredLibraryChatThread[] = []
   const seen = new Set<string>()
   for (const item of raw) {
     const thread = normalizeThread(item)
@@ -139,11 +215,11 @@ function readThreads(): LibraryChatThread[] {
   return out
 }
 
-function writeThreads(threads: LibraryChatThread[]): void {
+function writeThreads(threads: StoredLibraryChatThread[]): void {
   store.set('threads', threads)
 }
 
-function toSummary(thread: LibraryChatThread): LibraryChatThreadSummary {
+function toSummary(thread: StoredLibraryChatThread): LibraryChatThreadSummary {
   return {
     id: thread.id,
     title: thread.title,
@@ -153,7 +229,7 @@ function toSummary(thread: LibraryChatThread): LibraryChatThreadSummary {
   }
 }
 
-function listSorted(threads: LibraryChatThread[]): LibraryChatThreadSummary[] {
+function listSorted(threads: StoredLibraryChatThread[]): LibraryChatThreadSummary[] {
   return [...threads]
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .map(toSummary)
@@ -167,7 +243,7 @@ export function bootstrapLibraryChats(): LibraryChatBootstrap {
   if (activeId && !active) store.set('activeId', null)
   return {
     activeId: active?.id ?? null,
-    active,
+    active: active ? toPublicThread(active) : null,
     threads: listSorted(threads)
   }
 }
@@ -179,7 +255,8 @@ export function listLibraryChatThreads(): LibraryChatThreadSummary[] {
 export function getLibraryChatThread(id: string): LibraryChatThread | null {
   const trimmed = id?.trim()
   if (!trimmed) return null
-  return readThreads().find((t) => t.id === trimmed) ?? null
+  const found = readThreads().find((t) => t.id === trimmed)
+  return found ? toPublicThread(found) : null
 }
 
 export function saveLibraryChatThread(
@@ -195,9 +272,12 @@ export function saveLibraryChatThread(
   const now = Date.now()
   const existing = readThreads()
   const prev = existing.find((t) => t.id === input.id)
-  const thread: LibraryChatThread = {
+  const keepAppleFM = Boolean(prev?.titleSource === 'appleFM' && cleanChatTitle(prev.title))
+  const thread: StoredLibraryChatThread = {
     id: input.id,
-    title: titleFromMessages(messages),
+    title: keepAppleFM && prev ? cleanChatTitle(prev.title) : titleFromMessages(messages),
+    titleSource: keepAppleFM ? 'appleFM' : 'fallback',
+    ...(keepAppleFM && prev?.titleDigest ? { titleDigest: prev.titleDigest } : {}),
     createdAt: prev?.createdAt ?? input.createdAt ?? now,
     updatedAt: now,
     messages
@@ -207,7 +287,61 @@ export function saveLibraryChatThread(
   next.push(thread)
   writeThreads(next)
   store.set('activeId', thread.id)
-  return { ok: true, thread, threads: listSorted(next) }
+  return { ok: true, thread: toPublicThread(thread), threads: listSorted(next) }
+}
+
+export function getLibraryChatTitleState(id: string): {
+  messages: LibraryChatThreadMessage[]
+  titleSource?: TitleSource
+  titleDigest?: string
+  currentDigest: string
+} | null {
+  const trimmed = id?.trim()
+  if (!trimmed) return null
+  const found = readThreads().find((t) => t.id === trimmed)
+  if (!found) return null
+  return {
+    messages: found.messages,
+    titleSource: found.titleSource,
+    titleDigest: found.titleDigest,
+    currentDigest: chatTitleDigest(found.messages)
+  }
+}
+
+export function listLibraryChatIdsNeedingTitle(limit = 12): string[] {
+  return [...readThreads()]
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .filter((t) => {
+      if (!isThreadReadyForTitle(t.messages)) return false
+      if (t.titleSource !== 'appleFM') return true
+      return t.titleDigest !== chatTitleDigest(t.messages)
+    })
+    .slice(0, limit)
+    .map((t) => t.id)
+}
+
+export function updateLibraryChatTitle(
+  id: string,
+  rawTitle: string,
+  digest: string
+): { ok: true; threads: LibraryChatThreadSummary[] } | { ok: false } {
+  const trimmed = id?.trim()
+  const title = cleanChatTitle(rawTitle)
+  if (!trimmed || !title) return { ok: false }
+  const existing = readThreads()
+  const idx = existing.findIndex((t) => t.id === trimmed)
+  if (idx === -1) return { ok: false }
+  const current = existing[idx]
+  if (chatTitleDigest(current.messages) !== digest) return { ok: false }
+  const next = [...existing]
+  next[idx] = {
+    ...current,
+    title,
+    titleSource: 'appleFM',
+    titleDigest: digest
+  }
+  writeThreads(next)
+  return { ok: true, threads: listSorted(next) }
 }
 
 export function openLibraryChatThread(

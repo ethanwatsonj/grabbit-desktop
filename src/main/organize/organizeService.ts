@@ -62,7 +62,7 @@ function emptySuggestion(captureId: string, provider: OrganizeSuggestion['provid
 }
 
 function usable(s: OrganizeSuggestion): boolean {
-  return Boolean(s.suggestedName?.trim() || s.suggestedProject?.trim())
+  return Boolean(s.suggestedName?.trim() || s.suggestedProject?.trim() || s.recommendDiscard)
 }
 
 /** True when a cloud key is already decrypted in-process (never touches Keychain). */
@@ -170,6 +170,7 @@ export async function suggestOrganize(
       project?: string | null
       confidence: number
       rationale?: string
+      recommendDiscard?: { reason: string }
       projectRecommendations?: ProjectRecommendation[] | null
     },
     provider: OrganizeSuggestion['provider'],
@@ -215,15 +216,18 @@ export async function suggestOrganize(
       }
     }
 
-    // Still nothing usable (no project and no strong rename).
-    if (!project && !name) return null
+    // Still nothing usable (no project, no strong rename, and no discard recommendation).
+    if (!project && !name && !raw.recommendDiscard) return null
 
-    projectRecommendations = ensureProjectRecommendations({
-      recommendations: projectRecommendations,
-      primaryProject: project,
-      suggestedName: name,
-      signals
-    })
+    projectRecommendations =
+      project || name
+        ? ensureProjectRecommendations({
+            recommendations: projectRecommendations,
+            primaryProject: project,
+            suggestedName: name,
+            signals
+          })
+        : []
 
     const suggestion: OrganizeSuggestion = {
       captureId,
@@ -232,6 +236,7 @@ export async function suggestOrganize(
       projectRecommendations: projectRecommendations.length ? projectRecommendations : undefined,
       confidence: raw.confidence,
       rationale,
+      recommendDiscard: raw.recommendDiscard,
       provider
     }
     return usable(suggestion) ? suggestion : null
