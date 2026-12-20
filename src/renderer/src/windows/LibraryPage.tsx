@@ -2668,6 +2668,63 @@ export function LibraryPage() {
         </div>
 
         <div className="library-sidebar__list">
+          <div className="library-sidebar__section titlebar-no-drag">
+            <div className="library-sidebar__section-label">Chat</div>
+            <div className="library-chat-list">
+              <button
+                type="button"
+                className={`library-chat-row is-action${chatOpen && activeChatId === null ? ' is-active' : ''}`}
+                onClick={openNewChat}
+              >
+                <span className="library-chat-row__icon" aria-hidden>
+                  <Pencil2Icon size={14} />
+                </span>
+                <span className="library-chat-row__title">New Chat</span>
+              </button>
+              {(showAllChats ? chatThreads : chatThreads.slice(0, 3)).map((thread) => {
+                const isLoading = loadingChatIds.has(thread.id)
+                const isUnread = !isLoading && unreadChatIds.has(thread.id)
+                const label = (thread.title || '').trim().replace(/[.]+$/, '') || 'New chat'
+                return (
+                  <button
+                    key={thread.id}
+                    type="button"
+                    className={`library-chat-row${chatOpen && activeChatId === thread.id ? ' is-active' : ''}`}
+                    title={label}
+                    onClick={() => openChatThread(thread.id)}
+                  >
+                    <span className="library-chat-row__icon">
+                      {isLoading ? (
+                        <RabbitHopLoader width={16} height={14} isAnimating label="Generating reply" />
+                      ) : (
+                        <span
+                          className={`library-dot${isUnread ? '' : ' is-muted'}`}
+                          aria-label={isUnread ? 'Unread reply' : undefined}
+                          aria-hidden={isUnread ? undefined : true}
+                        />
+                      )}
+                    </span>
+                    <span className="library-chat-row__title">{label}</span>
+                  </button>
+                )
+              })}
+              {chatThreads.length > 3 ? (
+                <button
+                  type="button"
+                  className="library-chat-row is-action"
+                  onClick={() => setShowAllChats((v) => !v)}
+                >
+                  <span className="library-chat-row__icon" aria-hidden />
+                  <span className="library-chat-row__title">
+                    {showAllChats ? 'Show less' : 'Show all'}
+                  </span>
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="library-sidebar__divider" role="separator" />
+
           <div className="library-sidebar__nav titlebar-no-drag">
             <button
               type="button"
@@ -2926,63 +2983,6 @@ export function LibraryPage() {
                 : filteredEntries.map((entry) => renderRow(entry, false))}
             </div>
           ) : null}
-
-          <div className="library-sidebar__divider" role="separator" />
-
-          <div className="library-sidebar__section titlebar-no-drag">
-            <div className="library-sidebar__section-label">Chat</div>
-            <div className="library-chat-list">
-              <button
-                type="button"
-                className={`library-chat-row is-action${chatOpen && activeChatId === null ? ' is-active' : ''}`}
-                onClick={openNewChat}
-              >
-                <span className="library-chat-row__icon" aria-hidden>
-                  <Pencil2Icon size={14} />
-                </span>
-                <span className="library-chat-row__title">New Chat</span>
-              </button>
-              {(showAllChats ? chatThreads : chatThreads.slice(0, 3)).map((thread) => {
-                const isLoading = loadingChatIds.has(thread.id)
-                const isUnread = !isLoading && unreadChatIds.has(thread.id)
-                const label = (thread.title || '').trim().replace(/[.]+$/, '') || 'New chat'
-                return (
-                  <button
-                    key={thread.id}
-                    type="button"
-                    className={`library-chat-row${chatOpen && activeChatId === thread.id ? ' is-active' : ''}`}
-                    title={label}
-                    onClick={() => openChatThread(thread.id)}
-                  >
-                    <span className="library-chat-row__icon">
-                      {isLoading ? (
-                        <RabbitHopLoader width={16} height={14} isAnimating label="Generating reply" />
-                      ) : (
-                        <span
-                          className={`library-dot${isUnread ? '' : ' is-muted'}`}
-                          aria-label={isUnread ? 'Unread reply' : undefined}
-                          aria-hidden={isUnread ? undefined : true}
-                        />
-                      )}
-                    </span>
-                    <span className="library-chat-row__title">{label}</span>
-                  </button>
-                )
-              })}
-              {chatThreads.length > 3 ? (
-                <button
-                  type="button"
-                  className="library-chat-row is-action"
-                  onClick={() => setShowAllChats((v) => !v)}
-                >
-                  <span className="library-chat-row__icon" aria-hidden />
-                  <span className="library-chat-row__title">
-                    {showAllChats ? 'Show less' : 'Show all'}
-                  </span>
-                </button>
-              ) : null}
-            </div>
-          </div>
         </div>
       </aside>
 
@@ -3789,7 +3789,7 @@ function PreviewPane({
   )
 
   return (
-    <div className="library-preview" onContextMenu={onContextMenu}>
+    <div className="library-preview">
       <div className="library-preview__header">
         <div className="library-preview__row">
           <button
@@ -3897,6 +3897,7 @@ function PreviewPane({
         className={`library-preview__body${
           !isVideo && mediaUrl ? ' is-annotating' : ''
         }`}
+        onContextMenu={onContextMenu}
       >
         {isVideo ? (
           mediaUrl ? (

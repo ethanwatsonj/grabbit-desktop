@@ -2,7 +2,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 
 /**
  * Cursor-style generating sheen — matches CursorStyleShimmerText.swift:
- * base glyph color + highlight duplicate masked by a sweeping gradient
+ * sweeping gradient clipped directly to glyph ink via background-clip: text
  * (cycle 1.7s, center = phase * 1.6 - 0.3).
  */
 export function ShimmerText({
@@ -48,39 +48,33 @@ export function ShimmerText({
   const start = center - 0.45
   const end = center + 0.45
   const mid = (start + end) / 2
-  const mask = `linear-gradient(90deg,
-    transparent 0%,
-    transparent ${pct(start)},
-    rgba(255,255,255,0.35) ${pct(lerp(start, mid, 0.35))},
-    #fff ${pct(mid)},
-    rgba(255,255,255,0.35) ${pct(lerp(mid, end, 0.65))},
-    transparent ${pct(end)},
-    transparent 100%)`
+  const edge = `color-mix(in srgb, ${highlightColor} 35%, ${baseColor})`
+  const gradient = `linear-gradient(90deg,
+    ${baseColor} 0%,
+    ${baseColor} ${pct(start)},
+    ${edge} ${pct(lerp(start, mid, 0.35))},
+    ${highlightColor} ${pct(mid)},
+    ${edge} ${pct(lerp(mid, end, 0.65))},
+    ${baseColor} ${pct(end)},
+    ${baseColor} 100%)`
 
   return (
     <span
       className={`shimmer-text is-active ${className}`.trim()}
-      style={{ position: 'relative', display: 'inline-block', maxWidth: '100%', ...style }}
+      style={{
+        display: 'inline-block',
+        maxWidth: '100%',
+        ...style,
+        backgroundImage: gradient,
+        backgroundRepeat: 'no-repeat',
+        backgroundClip: 'text',
+        WebkitBackgroundClip: 'text',
+        color: 'transparent',
+        WebkitTextFillColor: 'transparent'
+      }}
       aria-label={typeof children === 'string' ? `${children}, tidying` : undefined}
     >
-      <span style={{ color: baseColor }}>{children}</span>
-      <span
-        aria-hidden
-        className="shimmer-text__sheen"
-        style={{
-          position: 'absolute',
-          inset: 0,
-          color: highlightColor,
-          WebkitMaskImage: mask,
-          maskImage: mask,
-          pointerEvents: 'none',
-          overflow: 'hidden',
-          whiteSpace: 'nowrap',
-          textOverflow: 'ellipsis'
-        }}
-      >
-        {children}
-      </span>
+      {children}
     </span>
   )
 }
