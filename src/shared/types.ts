@@ -21,6 +21,17 @@ export type CaptureMode = 'fullscreen' | 'region' | 'window'
 
 export type OrganizeProvider = 'appleFM' | 'gemini' | 'openAICompat'
 
+export interface AiStatus {
+  geminiConnected: boolean
+  /** Last 4 characters of the key; null when it is too short or not in memory yet. */
+  geminiKeyHint: string | null
+  openAICompatConnected: boolean
+  openAICompatKeyHint: string | null
+  appleFMAvailable: boolean
+  provider: OrganizeProvider
+  helper: { available: boolean; screenTrusted: boolean; accessibilityTrusted: boolean }
+}
+
 /** Providers that can write the organize-style Settings summary. */
 export type OrganizingStyleProvider = 'appleFM' | 'gemini'
 

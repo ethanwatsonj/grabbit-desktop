@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC } from '../shared/ipc'
+import type { AiStatus } from '../shared/types'
 
 const api = {
   settingsGet: () => ipcRenderer.invoke(IPC.settingsGet),
@@ -63,7 +64,7 @@ const api = {
   permissionsAccessibility: () => ipcRenderer.invoke(IPC.permissionsAccessibility),
   permissionsOpenScreen: () => ipcRenderer.invoke(IPC.permissionsOpenScreen),
   permissionsOpenAccessibility: () => ipcRenderer.invoke(IPC.permissionsOpenAccessibility),
-  aiStatus: () => ipcRenderer.invoke(IPC.aiStatus),
+  aiStatus: (): Promise<AiStatus> => ipcRenderer.invoke(IPC.aiStatus),
   aiConnectGemini: (key: string) => ipcRenderer.invoke(IPC.aiConnectGemini, key),
   aiDisconnectGemini: () => ipcRenderer.invoke(IPC.aiDisconnectGemini),
   aiConnectOpenAICompat: (key: string) => ipcRenderer.invoke(IPC.aiConnectOpenAICompat, key),

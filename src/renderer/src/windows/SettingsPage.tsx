@@ -2,10 +2,12 @@ import {
   useEffect,
   useRef,
   useState,
+  type FormEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode
 } from 'react'
-import type { AppSettings, OrganizeProvider, OrganizingStyleProvider } from '../../../shared/types'
+import { createPortal } from 'react-dom'
+import type { AiStatus, AppSettings, OrganizeProvider, OrganizingStyleProvider } from '../../../shared/types'
 import { OPENAI_COMPAT_DEFAULTS } from '../../../shared/types'
 import type { ShortcutAction, ShortcutMap } from '../../../shared/shortcuts'
 import {
@@ -18,11 +20,12 @@ import {
   normalizeAccelerator
 } from '../../../shared/shortcuts'
 import {
-  AppleFMIcon,
+  AppleLogo,
   ArrowLeftIcon,
   CheckIcon,
-  GeminiIcon,
-  OpenAICompatIcon,
+  Cross2Icon,
+  GeminiLogo,
+  OpenAILogo,
   type IconProps
 } from '../design/Icons'
 import {
@@ -31,14 +34,6 @@ import {
   setCachedSidebarWidth
 } from '../librarySidebar'
 import { KitchenSinkPage } from './KitchenSinkPage'
-
-type AiStatus = {
-  geminiConnected: boolean
-  openAICompatConnected: boolean
-  appleFMAvailable: boolean
-  provider: string
-  helper: { available: boolean; screenTrusted: boolean; accessibilityTrusted: boolean }
-}
 
 type SettingsSection = 'general' | 'ai' | 'analytics' | 'shortcuts' | 'permissions' | 'kitchen-sink'
 
@@ -94,9 +89,6 @@ export function SettingsPage() {
   const [section, setSection] = useState<SettingsSection>('general')
   const [settings, setLocal] = useState<AppSettings | null>(null)
   const [ai, setAi] = useState<AiStatus | null>(null)
-  const [apiKey, setApiKey] = useState('')
-  const [openAIKey, setOpenAIKey] = useState('')
-  const [status, setStatus] = useState('')
   const [describingStyle, setDescribingStyle] = useState(false)
   const [recording, setRecording] = useState<ShortcutAction | null>(null)
   const [shortcutHint, setShortcutHint] = useState('')
@@ -113,7 +105,7 @@ export function SettingsPage() {
     if (Number.isFinite(w) && w > 0) {
       setSidebarWidth(setCachedSidebarWidth(w))
     }
-    setAi((await window.grabbit.aiStatus()) as AiStatus)
+    setAi(await window.grabbit.aiStatus())
   }
 
   useEffect(() => {
@@ -267,7 +259,6 @@ export function SettingsPage() {
             {section === 'general' ? (
               <section className="settings-section">
                 <h2 className="section-heading">Save Location</h2>
-                <hr className="divider" />
                 <div className="settings-row">
                   <span>Save to</span>
                   <span className="path" title={settings.destinationFolder || undefined}>
@@ -291,13 +282,6 @@ export function SettingsPage() {
               <ConnectAiSection
                 settings={settings}
                 ai={ai}
-                apiKey={apiKey}
-                openAIKey={openAIKey}
-                status={status}
-                setApiKey={setApiKey}
-                setOpenAIKey={setOpenAIKey}
-                setLocal={setLocal}
-                setStatus={setStatus}
                 refresh={refresh}
               />
             ) : null}
@@ -358,7 +342,6 @@ function PermissionsSection({
   return (
     <section className="settings-section">
       <h2 className="section-heading">Permissions</h2>
-      <hr className="divider" />
       {needsAttention ? (
         <p className="settings-ai-hint is-warn">
           Some permissions are still needed — capture and shortcuts may not work until they’re granted.
@@ -447,218 +430,129 @@ function PermissionsSection({
   )
 }
 
+type KeyProvider = Exclude<OrganizeProvider, 'appleFM'>
+
+const KEY_PROVIDER_NAMES: Record<KeyProvider, string> = {
+  gemini: 'Gemini',
+  openAICompat: 'OpenAI-compatible'
+}
+
+/** Dots alone until the main process has the key in memory. */
+function maskedKey(hint: string | null | undefined): string {
+  return `••••••••${hint ?? ''}`
+}
+
 function ProviderRow({
-  icon: Icon,
-  title,
-  subtitle,
-  status
+  logo: Logo,
+  name,
+  detail,
+  children
 }: {
-  icon: (props: IconProps) => ReactNode
-  title: string
-  subtitle: string
-  status: ReactNode
+  logo: (props: IconProps) => ReactNode
+  name: string
+  detail: string
+  children: ReactNode
 }) {
   return (
-    <div className="settings-ai-card-row">
-      <div className="settings-ai-card-identity">
-        <span className="settings-ai-card-icon" aria-hidden>
-          <Icon size={18} />
-        </span>
-        <div className="settings-ai-card-title">
-          <span>{title}</span>
-          <span className="muted">{subtitle}</span>
-        </div>
+    <div className="settings-provider" role="group" aria-label={name}>
+      <Logo size={28} />
+      <div className="settings-provider__text">
+        <span className="settings-provider__name">{name}</span>
+        <span className="settings-provider__detail">{detail}</span>
       </div>
-      {status}
+      <div className="settings-provider__actions">{children}</div>
     </div>
   )
 }
 
-function ConnectAiSection({
+function ConnectDialog({
+  provider,
   settings,
-  ai,
-  apiKey,
-  openAIKey,
-  status,
-  setApiKey,
-  setOpenAIKey,
-  setLocal,
-  setStatus,
-  refresh
+  onClose,
+  onConnected
 }: {
+  provider: KeyProvider
   settings: AppSettings
-  ai: AiStatus
-  apiKey: string
-  openAIKey: string
-  status: string
-  setApiKey: (value: string) => void
-  setOpenAIKey: (value: string) => void
-  setLocal: (value: AppSettings) => void
-  setStatus: (value: string) => void
-  refresh: () => Promise<void>
+  onClose: () => void
+  onConnected: () => Promise<void>
 }) {
-  const active = settings.organizeProvider
-  const activeReady =
-    (active === 'appleFM' && ai.appleFMAvailable) ||
-    (active === 'gemini' && ai.geminiConnected) ||
-    (active === 'openAICompat' && ai.openAICompatConnected)
+  const [baseUrl, setBaseUrl] = useState(settings.openAICompatBaseUrl)
+  const [model, setModel] = useState(settings.openAICompatModel)
+  const [key, setKey] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+  const name = KEY_PROVIDER_NAMES[provider]
 
-  const setProvider = async (id: OrganizeProvider) => {
-    await window.grabbit.aiSetProvider(id)
-    await refresh()
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCloseRef.current()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!key.trim() || saving) return
+    setSaving(true)
+    setError('')
+    try {
+      let connected: boolean
+      if (provider === 'gemini') {
+        connected = (await window.grabbit.aiConnectGemini(key)).geminiConnected
+      } else {
+        await window.grabbit.settingsSet({
+          openAICompatBaseUrl: baseUrl.trim() || OPENAI_COMPAT_DEFAULTS.baseUrl,
+          openAICompatModel: model.trim() || OPENAI_COMPAT_DEFAULTS.model
+        })
+        connected = (await window.grabbit.aiConnectOpenAICompat(key)).openAICompatConnected
+      }
+      if (!connected) throw new Error('Key was not saved')
+      await onConnected()
+    } catch {
+      setError('Couldn’t save the key. Try again.')
+      setSaving(false)
+    }
   }
 
-  const organizeActions = (id: OrganizeProvider, ready: boolean) => (
-    <div className="settings-ai-card-actions">
-      {active === id ? (
-        <ConnectionStatus tone="active-use" label="In use" />
-      ) : (
+  return createPortal(
+    <div className="modal-backdrop titlebar-no-drag" onMouseDown={onClose} role="presentation">
+      <div
+        className="modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="connect-provider-title"
+        onMouseDown={(e) => e.stopPropagation()}
+      >
         <button
-          className="btn"
           type="button"
-          disabled={!ready}
-          onClick={() => void setProvider(id)}
+          className="modal-close"
+          title="Close"
+          aria-label="Close"
+          onClick={onClose}
         >
-          Use for organize
+          <Cross2Icon />
         </button>
-      )}
-    </div>
-  )
-
-  return (
-    <section className="settings-section">
-      <h2 className="section-heading">Connections</h2>
-      <hr className="divider" />
-      {!activeReady ? (
-        <p className="settings-ai-hint is-warn">
-          Active provider isn’t ready — connect it, or switch to one that is.
-        </p>
-      ) : null}
-
-      <div className="settings-ai-providers">
-        <div className="settings-ai-card">
-          <ProviderRow
-            icon={AppleFMIcon}
-            title="Apple FM"
-            subtitle="On-device via the Grabbit helper"
-            status={
-              <ConnectionStatus
-                tone={ai.appleFMAvailable ? 'ok' : 'warn'}
-                label={ai.appleFMAvailable ? 'Available' : 'Unavailable'}
-                showCheck={ai.appleFMAvailable}
-              />
-            }
-          />
-          <div className="settings-ai-card-body">{organizeActions('appleFM', ai.appleFMAvailable)}</div>
-        </div>
-
-        <div className="settings-ai-card">
-          <ProviderRow
-            icon={GeminiIcon}
-            title="Gemini"
-            subtitle={ai.geminiConnected ? 'API key saved on this Mac' : 'Bring your own API key'}
-            status={
-              <ConnectionStatus
-                tone={ai.geminiConnected ? 'ok' : 'off'}
-                label={ai.geminiConnected ? 'Connected' : 'Not connected'}
-                showCheck={ai.geminiConnected}
-              />
-            }
-          />
-          {!ai.geminiConnected ? (
-            <div className="settings-ai-card-body">
-              <label className="settings-ai-field">
-                <span className="settings-ai-field-label">API key</span>
-                <div className="settings-ai-key-row">
-                  <input
-                    className="field"
-                    type="password"
-                    placeholder="Your provider API key"
-                    value={apiKey}
-                    onChange={(e) => setApiKey(e.target.value)}
-                  />
-                  <button
-                    className="btn primary"
-                    type="button"
-                    disabled={!apiKey.trim()}
-                    onClick={async () => {
-                      await window.grabbit.aiConnectGemini(apiKey)
-                      setApiKey('')
-                      setStatus('Gemini key saved in encrypted local storage.')
-                      await refresh()
-                    }}
-                  >
-                    Connect
-                  </button>
-                </div>
-                <span className="settings-ai-field-hint">Stored only on this Mac.</span>
-              </label>
-            </div>
-          ) : (
-            <div className="settings-ai-card-body">
-              <div className="settings-ai-card-actions">
-                {active === 'gemini' ? (
-                  <ConnectionStatus tone="active-use" label="In use" />
-                ) : (
-                  <button
-                    className="btn primary"
-                    type="button"
-                    onClick={() => void setProvider('gemini')}
-                  >
-                    Use for organize
-                  </button>
-                )}
-                <button
-                  className="btn"
-                  type="button"
-                  onClick={async () => {
-                    await window.grabbit.aiDisconnectGemini()
-                    setStatus('Disconnected Gemini.')
-                    await refresh()
-                  }}
-                >
-                  Disconnect
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className="settings-ai-card">
-          <ProviderRow
-            icon={OpenAICompatIcon}
-            title="OpenAI-compatible"
-            subtitle={
-              ai.openAICompatConnected
-                ? settings.openAICompatModel || OPENAI_COMPAT_DEFAULTS.model
-                : 'Any OpenAI-compatible URL'
-            }
-            status={
-              <ConnectionStatus
-                tone={ai.openAICompatConnected ? 'ok' : 'off'}
-                label={ai.openAICompatConnected ? 'Connected' : 'Not connected'}
-                showCheck={ai.openAICompatConnected}
-              />
-            }
-          />
-          {!ai.openAICompatConnected ? (
-            <div className="settings-ai-card-body">
+        <h3 id="connect-provider-title">Connect {name}</h3>
+        <form className="settings-connect-form" onSubmit={(e) => void submit(e)}>
+          {provider === 'openAICompat' ? (
+            <>
               <label className="settings-ai-field">
                 <span className="settings-ai-field-label">Base URL</span>
                 <input
                   className="field"
                   type="url"
+                  autoFocus
                   placeholder={OPENAI_COMPAT_DEFAULTS.baseUrl}
-                  value={settings.openAICompatBaseUrl}
-                  onChange={(e) => setLocal({ ...settings, openAICompatBaseUrl: e.target.value })}
-                  onBlur={async () => {
-                    const next = await window.grabbit.settingsSet({
-                      openAICompatBaseUrl:
-                        settings.openAICompatBaseUrl.trim() || OPENAI_COMPAT_DEFAULTS.baseUrl
-                    })
-                    setLocal(next)
-                  }}
+                  value={baseUrl}
+                  onChange={(e) => setBaseUrl(e.target.value)}
                 />
+                <span className="settings-ai-field-hint">
+                  Works with OpenRouter, Groq, Together, Fireworks, Ollama, LM Studio and other
+                  Chat Completions endpoints with vision.
+                </span>
               </label>
               <label className="settings-ai-field">
                 <span className="settings-ai-field-label">Model</span>
@@ -666,88 +560,163 @@ function ConnectAiSection({
                   className="field"
                   type="text"
                   placeholder={OPENAI_COMPAT_DEFAULTS.model}
-                  value={settings.openAICompatModel}
-                  onChange={(e) => setLocal({ ...settings, openAICompatModel: e.target.value })}
-                  onBlur={async () => {
-                    const next = await window.grabbit.settingsSet({
-                      openAICompatModel:
-                        settings.openAICompatModel.trim() || OPENAI_COMPAT_DEFAULTS.model
-                    })
-                    setLocal(next)
-                  }}
+                  value={model}
+                  onChange={(e) => setModel(e.target.value)}
                 />
               </label>
-              <label className="settings-ai-field">
-                <span className="settings-ai-field-label">API key</span>
-                <div className="settings-ai-key-row">
-                  <input
-                    className="field"
-                    type="password"
-                    placeholder="Your provider API key"
-                    value={openAIKey}
-                    onChange={(e) => setOpenAIKey(e.target.value)}
-                  />
-                  <button
-                    className="btn primary"
-                    type="button"
-                    disabled={!openAIKey.trim()}
-                    onClick={async () => {
-                      const next = await window.grabbit.settingsSet({
-                        openAICompatBaseUrl:
-                          settings.openAICompatBaseUrl.trim() || OPENAI_COMPAT_DEFAULTS.baseUrl,
-                        openAICompatModel:
-                          settings.openAICompatModel.trim() || OPENAI_COMPAT_DEFAULTS.model
-                      })
-                      setLocal(next)
-                      await window.grabbit.aiConnectOpenAICompat(openAIKey)
-                      setOpenAIKey('')
-                      setStatus('OpenAI-compatible key saved in encrypted local storage.')
-                      await refresh()
-                    }}
-                  >
-                    Connect
-                  </button>
-                </div>
-                <span className="settings-ai-field-hint">Stored only on this Mac.</span>
-              </label>
-            </div>
-          ) : (
-            <div className="settings-ai-card-body">
-              <div className="settings-ai-card-actions">
-                {active === 'openAICompat' ? (
-                  <ConnectionStatus tone="active-use" label="In use" />
-                ) : (
-                  <button
-                    className="btn primary"
-                    type="button"
-                    onClick={() => void setProvider('openAICompat')}
-                  >
-                    Use for organize
-                  </button>
-                )}
-                <button
-                  className="btn"
-                  type="button"
-                  onClick={async () => {
-                    await window.grabbit.aiDisconnectOpenAICompat()
-                    setStatus('Disconnected OpenAI-compatible provider.')
-                    await refresh()
-                  }}
-                >
-                  Disconnect
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+            </>
+          ) : null}
+          <label className="settings-ai-field">
+            <span className="settings-ai-field-label">API key</span>
+            <input
+              className="field"
+              type="password"
+              autoComplete="off"
+              autoFocus={provider === 'gemini'}
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+            />
+            <span className="settings-ai-field-hint">
+              {provider === 'gemini'
+                ? 'Create a key in Google AI Studio.'
+                : 'Use the key from your provider’s dashboard.'}
+            </span>
+          </label>
+          {error ? (
+            <p className="modal-error" role="alert">
+              {error}
+            </p>
+          ) : null}
+          <button className="btn solid" type="submit" disabled={!key.trim() || saving}>
+            {saving ? 'Connecting…' : 'Connect'}
+          </button>
+          <p className="settings-connect-form__note">Your key is encrypted and stored on this Mac.</p>
+        </form>
+      </div>
+    </div>,
+    document.body
+  )
+}
+
+function ConnectAiSection({
+  settings,
+  ai,
+  refresh
+}: {
+  settings: AppSettings
+  ai: AiStatus
+  refresh: () => Promise<void>
+}) {
+  const [connecting, setConnecting] = useState<KeyProvider | null>(null)
+  const openerRef = useRef<HTMLButtonElement | null>(null)
+  const active = settings.organizeProvider
+  const ready: Record<OrganizeProvider, boolean> = {
+    appleFM: ai.appleFMAvailable,
+    gemini: ai.geminiConnected,
+    openAICompat: ai.openAICompatConnected
+  }
+
+  const closeDialog = () => {
+    setConnecting(null)
+    openerRef.current?.focus()
+  }
+
+  const setProvider = async (id: OrganizeProvider) => {
+    await window.grabbit.aiSetProvider(id)
+    await refresh()
+  }
+
+  const disconnect = async (id: KeyProvider) => {
+    if (id === 'gemini') await window.grabbit.aiDisconnectGemini()
+    else await window.grabbit.aiDisconnectOpenAICompat()
+    await refresh()
+  }
+
+  const usage = (id: OrganizeProvider) => {
+    if (active === id) {
+      return ready[id] ? (
+        <span className="settings-provider__state">In use</span>
+      ) : (
+        <span className="settings-provider__state is-warn">Not ready</span>
+      )
+    }
+    if (!ready[id]) return null
+    return (
+      <button className="btn ghost" type="button" onClick={() => void setProvider(id)}>
+        Use for organize
+      </button>
+    )
+  }
+
+  const keyActions = (id: KeyProvider) => (
+    <>
+      {usage(id)}
+      <button
+        className="btn"
+        type="button"
+        aria-label={`${ready[id] ? 'Disconnect' : 'Connect'} ${KEY_PROVIDER_NAMES[id]}`}
+        onClick={(e) => {
+          if (ready[id]) {
+            void disconnect(id)
+            return
+          }
+          openerRef.current = e.currentTarget
+          setConnecting(id)
+        }}
+      >
+        {ready[id] ? 'Disconnect' : 'Connect'}
+      </button>
+    </>
+  )
+
+  return (
+    <section className="settings-section">
+      <h2 className="section-heading">Connections</h2>
+      {!ready[active] ? (
+        <p className="settings-ai-hint is-warn">
+          Active provider isn’t ready — connect it, or switch to one that is.
+        </p>
+      ) : null}
+
+      <div className="settings-provider-list">
+        <ProviderRow
+          logo={AppleLogo}
+          name="Apple FM"
+          detail={ai.appleFMAvailable ? 'On-device' : 'Unavailable on this Mac'}
+        >
+          {usage('appleFM')}
+        </ProviderRow>
+        <ProviderRow
+          logo={GeminiLogo}
+          name={KEY_PROVIDER_NAMES.gemini}
+          detail={ai.geminiConnected ? maskedKey(ai.geminiKeyHint) : 'No API key'}
+        >
+          {keyActions('gemini')}
+        </ProviderRow>
+        <ProviderRow
+          logo={OpenAILogo}
+          name={KEY_PROVIDER_NAMES.openAICompat}
+          detail={
+            ai.openAICompatConnected
+              ? `${maskedKey(ai.openAICompatKeyHint)} · ${settings.openAICompatModel || OPENAI_COMPAT_DEFAULTS.model}`
+              : 'No API key'
+          }
+        >
+          {keyActions('openAICompat')}
+        </ProviderRow>
       </div>
 
-      <p className="settings-ai-hint">
-        Keys stay on this Mac (encrypted). OpenAI-compatible works with OpenRouter, Groq, Together,
-        Fireworks, Ollama, LM Studio, and other vision endpoints that speak the Chat Completions API.
-      </p>
-
-      {status ? <p className="muted">{status}</p> : null}
+      {connecting ? (
+        <ConnectDialog
+          provider={connecting}
+          settings={settings}
+          onClose={closeDialog}
+          onConnected={async () => {
+            await refresh()
+            closeDialog()
+          }}
+        />
+      ) : null}
     </section>
   )
 }
@@ -770,7 +739,6 @@ function AnalyticsSection({
   return (
     <section className="settings-section">
       <h2 className="section-heading">Your organize style</h2>
-      <hr className="divider" />
       <p className="muted" style={{ margin: 0, fontSize: 14, fontWeight: 500, lineHeight: 1.45 }}>
         {settings.organizingStyle?.trim() ? settings.organizingStyle : 'Not analyzed yet.'}
       </p>
@@ -841,7 +809,6 @@ function ShortcutsSection({
   return (
     <section className="settings-section">
       <h2 className="section-heading">Shortcuts</h2>
-      <hr className="divider" />
       <p className="muted" style={{ margin: 0, fontSize: 13, fontWeight: 500, lineHeight: 1.4 }}>
         Click a shortcut to rebind. Backspace clears it (gives the keys back to macOS). Esc cancels.
         {replacingSystem

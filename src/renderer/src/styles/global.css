@@ -1244,6 +1244,11 @@ button {
   font-weight: 500;
 }
 
+/* Same heading-to-content gap as the other settings pages */
+.settings-section > .section-heading + .settings-row {
+  padding-top: 0;
+}
+
 .settings-row .muted,
 .settings-row .path {
   font-weight: 500;
@@ -1253,6 +1258,87 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Connections: one plain row per provider */
+.settings-provider-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.settings-provider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  min-height: 56px;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--content-bg);
+}
+
+.settings-provider > svg {
+  flex-shrink: 0;
+  color: var(--text);
+}
+
+.settings-provider__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-provider__name {
+  font-size: var(--type-body);
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.settings-provider__detail {
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-provider__actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.settings-provider__state {
+  padding: 0 var(--space-xs);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.settings-provider__state.is-warn {
+  color: var(--status-warn-fg);
+}
+
+.settings-connect-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+  margin-top: var(--space-lg);
+}
+
+.modal-card .settings-connect-form p {
+  margin: 0;
+}
+
+.modal-card .settings-connect-form__note {
+  font-size: 12px;
+  font-weight: 400;
+  text-align: center;
+  color: var(--text-secondary);
 }
 
 .settings-ai-providers {
@@ -1276,7 +1362,7 @@ button {
     box-shadow 120ms ease;
 }
 
-/* Permissions still uses connect/disconnect chrome */
+/* Permissions: connect/disconnect chrome */
 .settings-ai-card.is-disconnected {
   border-style: dashed;
   background: var(--surface);
@@ -1302,8 +1388,7 @@ button {
   background: var(--status-warn-surface);
 }
 
-.settings-ai-card-head,
-.settings-ai-card-row {
+.settings-ai-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1311,24 +1396,6 @@ button {
   padding: var(--space-md) var(--space-lg);
   font-size: 14px;
   font-weight: 600;
-}
-
-.settings-ai-card-identity {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  min-width: 0;
-  flex: 1;
-}
-
-.settings-ai-card-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 28px;
-  height: 28px;
-  color: var(--text-secondary);
 }
 
 .settings-ai-card-title {
@@ -1350,15 +1417,6 @@ button {
   line-height: 1.35;
 }
 
-.settings-ai-card-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-  padding: 0 var(--space-lg) var(--space-md);
-  border-top: 1px solid var(--border);
-  padding-top: var(--space-md);
-}
-
 .settings-ai-card-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1374,37 +1432,18 @@ button {
 }
 
 .settings-ai-field-label {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-secondary);
+  font-size: var(--type-caption);
+  font-weight: 500;
+  color: var(--text);
 }
 
 .settings-ai-field-hint {
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 400;
+  line-height: 1.4;
   color: var(--text-secondary);
 }
 
-.settings-ai-key-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.settings-ai-key-row .field {
-  flex: 1;
-  min-width: 0;
-}
-
-.settings-ai-card .field {
-  width: 100%;
-  min-width: 0;
-}
-
-/* Permissions cards still use head + actions without the new body divider */
 .settings-ai-card.is-connected .settings-ai-card-head,
 .settings-ai-card.is-disconnected .settings-ai-card-head {
   padding-bottom: var(--space-sm);
@@ -1928,6 +1967,7 @@ button {
 }
 
 .modal-card {
+  position: relative;
   width: 420px;
   max-width: calc(100% - 48px);
   padding: var(--space-xl);
@@ -1937,6 +1977,26 @@ button {
   box-shadow:
     0 14px 28px rgba(0, 0, 0, 0.12),
     0 2px 4px rgba(0, 0, 0, 0.06);
+}
+
+.modal-close {
+  position: absolute;
+  top: var(--space-md);
+  right: var(--space-md);
+  display: grid;
+  place-items: center;
+  width: var(--space-xl);
+  height: var(--space-xl);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.modal-close:hover {
+  background: var(--soft-fill-hovered);
+  color: var(--text);
 }
 
 .modal-card h3 {
@@ -1949,6 +2009,12 @@ button {
   margin: 0 0 var(--space-md);
   font-size: var(--type-body);
   font-weight: 500;
+}
+
+.modal-card .modal-error {
+  margin: var(--space-sm) 0 0;
+  font-size: var(--type-caption);
+  color: var(--text-secondary);
 }
 
 .modal-actions {

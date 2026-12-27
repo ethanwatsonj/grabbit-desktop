@@ -1,3 +1,4 @@
+import { keyHint } from '../../../shared/keyHint'
 import { needsTidying } from '../../../shared/needsTidying'
 import { DEFAULT_SHORTCUTS, mergeShortcuts } from '../../../shared/shortcuts'
 import {
@@ -189,7 +190,9 @@ function summarizeThread(thread: LibraryChatThread): LibraryChatThreadSummary {
 interface MockState {
   settings: AppSettings
   geminiConnected: boolean
+  geminiKeyHint: string | null
   openAICompatConnected: boolean
+  openAICompatKeyHint: string | null
   appleFMAvailable: boolean
   captures: CaptureRecord[]
   projects: string[]
@@ -455,7 +458,9 @@ function createInitialState(): MockState {
       organizingStyleProvider: 'gemini'
     },
     geminiConnected: true,
+    geminiKeyHint: 'x7Qa',
     openAICompatConnected: false,
+    openAICompatKeyHint: null,
     appleFMAvailable: true,
     captures,
     projects: ['Brand', 'Grabbit', 'Grabbit Mobile', 'Marketing'],
@@ -828,25 +833,31 @@ function createMockApi(): Window['grabbit'] {
       emitNotice('System Settings is mocked in browser preview'),
     aiStatus: async () => ({
       geminiConnected: state.geminiConnected,
+      geminiKeyHint: state.geminiKeyHint,
       openAICompatConnected: state.openAICompatConnected,
+      openAICompatKeyHint: state.openAICompatKeyHint,
       appleFMAvailable: state.appleFMAvailable,
       provider: state.settings.organizeProvider,
       helper: { available: true, screenTrusted: true, accessibilityTrusted: true }
     }),
     aiConnectGemini: async (key) => {
       state.geminiConnected = Boolean(key?.trim())
+      state.geminiKeyHint = keyHint(key)
       return { geminiConnected: state.geminiConnected }
     },
     aiDisconnectGemini: async () => {
       state.geminiConnected = false
+      state.geminiKeyHint = null
       return { geminiConnected: false }
     },
     aiConnectOpenAICompat: async (key) => {
       state.openAICompatConnected = Boolean(key?.trim())
+      state.openAICompatKeyHint = keyHint(key)
       return { openAICompatConnected: state.openAICompatConnected }
     },
     aiDisconnectOpenAICompat: async () => {
       state.openAICompatConnected = false
+      state.openAICompatKeyHint = null
       return { openAICompatConnected: false }
     },
     aiSetProvider: async (provider) => {

@@ -2,8 +2,10 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, systemPref
 import fs from 'fs'
 import path from 'path'
 import { IPC } from '../shared/ipc'
+import { keyHint } from '../shared/keyHint'
 import { needsTidying } from '../shared/needsTidying'
 import type {
+  AiStatus,
   AppSettings,
   CaptureLocationSnapshot,
   CaptureRecord,
@@ -55,7 +57,7 @@ import {
 import { browseLibraryFolder, listProjectFolders, stableId } from './storage/libraryBrowser'
 import { resolveDestination } from './storage/destination'
 import { restartLibraryWatch } from './storage/libraryWatch'
-import { getApiKey, hasApiKey, setApiKey } from './storage/secrets'
+import { getApiKey, hasApiKey, peekApiKey, setApiKey } from './storage/secrets'
 import { takeScreenshot, listWindowsForPicker } from './capture/captureService'
 import {
   beginRecording,
@@ -369,12 +371,15 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.permissionsOpenScreen, () => openScreenRecordingPrefs())
   ipcMain.handle(IPC.permissionsOpenAccessibility, () => openAccessibilityPrefs())
 
-  ipcMain.handle(IPC.aiStatus, async () => {
+  ipcMain.handle(IPC.aiStatus, async (): Promise<AiStatus> => {
     const helper = await getHelperStatus()
     return {
-      // File presence only — decrypting here can freeze Settings on Keychain prompts.
+      // File presence and in-memory keys only — decrypting here can freeze Settings
+      // on Keychain prompts. Never send more of a key than its hint.
       geminiConnected: hasApiKey('gemini'),
+      geminiKeyHint: keyHint(peekApiKey('gemini')),
       openAICompatConnected: hasApiKey('openAICompat'),
+      openAICompatKeyHint: keyHint(peekApiKey('openAICompat')),
       appleFMAvailable: helper.appleFMAvailable,
       provider: getSettings().organizeProvider,
       helper
