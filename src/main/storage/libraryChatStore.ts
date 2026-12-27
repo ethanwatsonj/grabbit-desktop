@@ -9,7 +9,8 @@ import type {
   LibraryChatThread,
   LibraryChatThreadMessage,
   LibraryChatThreadSummary,
-  MergeProjectSuggestion
+  MergeProjectSuggestion,
+  RenameFileSuggestion
 } from '../../shared/types'
 
 type TitleSource = 'fallback' | 'appleFM'
@@ -76,7 +77,10 @@ export function chatTitleDigest(messages: LibraryChatThreadMessage[]): string {
   for (const m of messages) {
     const sugCount = m.suggestions?.length ?? 0
     const acceptedCount = m.suggestions?.filter((s) => s.status === 'accepted').length ?? 0
-    parts.push(`${m.id}:${m.role}:${sugCount}:${acceptedCount}`)
+    const renames = m.renames?.length
+      ? `:r${m.renames.length}:${m.renames.filter((r) => r.status === 'accepted').length}`
+      : ''
+    parts.push(`${m.id}:${m.role}:${sugCount}:${acceptedCount}${renames}`)
   }
   return parts.join('|')
 }
@@ -99,6 +103,32 @@ function previewFromMessages(messages: LibraryChatThreadMessage[]): string {
   return first.content.trim().replace(/\s+/g, ' ').slice(0, 80)
 }
 
+function normalizeStatus(raw: unknown): LibraryChatSuggestionStatus {
+  return SUGGESTION_STATUSES.has(raw as LibraryChatSuggestionStatus)
+    ? (raw as LibraryChatSuggestionStatus)
+    : 'pending'
+}
+
+function normalizeRename(
+  raw: unknown
+): (RenameFileSuggestion & { status: LibraryChatSuggestionStatus }) | null {
+  if (!raw || typeof raw !== 'object') return null
+  const row = raw as Record<string, unknown>
+  const text = (key: string): string => (typeof row[key] === 'string' ? (row[key] as string) : '')
+  const id = text('id')
+  const captureId = text('captureId')
+  const name = text('name')
+  if (!id || !captureId || !name) return null
+  return {
+    id,
+    captureId,
+    currentName: text('currentName'),
+    name,
+    reason: text('reason'),
+    status: normalizeStatus(row.status)
+  }
+}
+
 function normalizeSuggestion(
   raw: unknown
 ): (MergeProjectSuggestion & { status: LibraryChatSuggestionStatus }) | null {
@@ -111,10 +141,7 @@ function normalizeSuggestion(
     typeof row.name === 'string' && row.name.trim() ? row.name.trim() : into
   const reason = typeof row.reason === 'string' ? row.reason.trim() : ''
   if (!id || !from || !into) return null
-  const statusRaw = typeof row.status === 'string' ? row.status : 'pending'
-  const status = SUGGESTION_STATUSES.has(statusRaw as LibraryChatSuggestionStatus)
-    ? (statusRaw as LibraryChatSuggestionStatus)
-    : 'pending'
+  const status = normalizeStatus(row.status)
   const previewFromIds = Array.isArray(row.previewFromIds)
     ? row.previewFromIds.filter((x): x is string => typeof x === 'string')
     : []
@@ -140,12 +167,16 @@ function normalizeMessage(raw: unknown): LibraryChatThreadMessage | null {
         .map(normalizeSuggestion)
         .filter((s): s is NonNullable<typeof s> => Boolean(s))
     : undefined
+  const renames = Array.isArray(row.renames)
+    ? row.renames.map(normalizeRename).filter((r): r is NonNullable<typeof r> => Boolean(r))
+    : []
   return {
     id,
     role,
     content,
     createdAt,
-    ...(suggestions && suggestions.length ? { suggestions } : {})
+    ...(suggestions && suggestions.length ? { suggestions } : {}),
+    ...(renames.length ? { renames } : {})
   }
 }
 

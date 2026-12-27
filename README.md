@@ -32,6 +32,8 @@ git checkout archive/swiftui
 npm install
 make helper    # builds native/helper → grabbit-helper
 npm run dev    # electron-vite
+npm test       # suggestion rules
+npm run eval:tidy  # how often Tidy picks the folder you chose (local, on-device)
 ```
 
 Or:

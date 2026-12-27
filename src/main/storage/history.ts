@@ -938,11 +938,16 @@ export function renameCaptureFile(id: string, newBaseName: string): CaptureRecor
   if (!item) return undefined
   const ext = path.extname(item.path)
   const safe = newBaseName.replace(/[\\/?:*|"<>]/g, '-').trim() || 'Grabbit'
-  const newPath = path.join(path.dirname(item.path), `${safe}${ext}`)
+  const dir = path.dirname(item.path)
+  let newPath = path.join(dir, `${safe}${ext}`)
   if (item.path !== newPath) {
+    // renameSync replaces an existing file, so pick a free name instead. A change
+    // of letter case alone points at this same file and is fine.
+    const caseOnly = item.path.toLowerCase() === newPath.toLowerCase()
+    if (!caseOnly) newPath = uniquePathInDir(dir, `${safe}${ext}`)
     fs.renameSync(item.path, newPath)
   }
-  return writeCaptureRecord(item, { path: newPath, displayName: safe })
+  return writeCaptureRecord(item, { path: newPath, displayName: path.basename(newPath, ext) })
 }
 
 function sanitizeProjectFolderName(raw: string): string | null {

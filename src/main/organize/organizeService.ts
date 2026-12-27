@@ -8,8 +8,7 @@ import type {
   CaptureRecord,
   OrganizeApplyResult,
   OrganizeProvider,
-  OrganizeSuggestion,
-  ProjectRecommendation
+  OrganizeSuggestion
 } from '../../shared/types'
 import {
   getCapture,
@@ -21,16 +20,18 @@ import { getSettings } from '../storage/settings'
 import { getApiKey, peekApiKey } from '../storage/secrets'
 import { helperAppleFMSuggest, helperOcr, getHelperStatus } from '../helper/nativeHelper'
 import { ensureLocalFile, getCloudAvailability } from '../storage/cloudFile'
+import { ensureVideoCoverImage, existingLocalThumb, isVideoFilePath } from '../storage/videoCover'
 import { geminiOrganize } from './gemini'
 import { openAICompatOrganize } from './openaiCompat'
 import {
-  ensureProjectRecommendations,
+  buildAppleFMPayload,
+  finalizeSuggestion,
   inventProjectFromSignals,
   sanitized,
   sanitizedProject,
-  scrubOrganizeFields,
-  scrubProjectRecommendations
+  type VisionOrganizeResult
 } from './shared'
+import { learnedContextFor } from './tidyFeedback'
 import { listProjectFolders, stableId } from '../storage/libraryBrowser'
 import fs from 'fs'
 import path from 'path'
@@ -59,10 +60,6 @@ function emptySuggestion(captureId: string, provider: OrganizeSuggestion['provid
     rationale: 'No usable rename or project suggestion',
     provider
   }
-}
-
-function usable(s: OrganizeSuggestion): boolean {
-  return Boolean(s.suggestedName?.trim() || s.suggestedProject?.trim() || s.recommendDiscard)
 }
 
 /** True when a cloud key is already decrypted in-process (never touches Keychain). */
@@ -143,7 +140,13 @@ export async function suggestOrganize(
   } else if (capture.kind === 'screenshot') {
     imagePath = capture.path
   } else {
-    imagePath = localThumb || capture.path
+    let thumb = localThumb
+    if (!thumb && (!cloudOnly || allowDownload)) {
+      await ensureVideoCoverImage(capture.path)
+      thumb = existingLocalThumb(capture.path) ?? null
+      if (thumb) updateCapture(capture.id, { thumbnailPath: thumb })
+    }
+    imagePath = thumb || capture.path
   }
 
   const ocr =
@@ -164,83 +167,15 @@ export async function suggestOrganize(
     existingProjects
   }
 
+  const learned = learnedContextFor(capture, existingProjects)
+  const organizingStyle = settings.organizingStyle
+
   const finalize = (
-    raw: {
-      name?: string | null
-      project?: string | null
-      confidence: number
-      rationale?: string
-      recommendDiscard?: { reason: string }
-      projectRecommendations?: ProjectRecommendation[] | null
-    },
+    raw: VisionOrganizeResult,
     provider: OrganizeSuggestion['provider'],
     requireGroundedProject = false
-  ): OrganizeSuggestion | null => {
-    let name: string | null = null
-    let project: string | null = null
-    const scrubbed = scrubOrganizeFields({
-      name: raw.name,
-      project: raw.project,
-      signals,
-      requireGroundedProject
-    })
-    if (scrubbed) {
-      name = scrubbed.name
-      project = scrubbed.project
-    }
-
-    // Scrub alts with whatever primary we have so far (may promote next).
-    let projectRecommendations = scrubProjectRecommendations({
-      recommendations: raw.projectRecommendations,
-      primaryProject: project,
-      suggestedName: name,
-      signals,
-      requireGroundedProject
-    })
-
-    // Promote first kept recommendation when primary was cleared/empty.
-    if (!project && projectRecommendations.length > 0) {
-      project = projectRecommendations[0].project
-    }
-
-    // Last resort: invent a real project name from image/OCR/window signals.
-    // If we already have a rename, always pair it with a create-new project so
-    // the UI never lands on "set Project manually". Leave project empty only
-    // when the whole suggestion is empty so later providers (Apple FM) can run.
-    let rationale = raw.rationale
-    if (!project) {
-      const invented = inventProjectFromSignals(signals, { suggestedName: name })
-      if (invented) {
-        project = invented
-        if (!rationale) rationale = 'Invented project from capture signals'
-      }
-    }
-
-    // Still nothing usable (no project, no strong rename, and no discard recommendation).
-    if (!project && !name && !raw.recommendDiscard) return null
-
-    projectRecommendations =
-      project || name
-        ? ensureProjectRecommendations({
-            recommendations: projectRecommendations,
-            primaryProject: project,
-            suggestedName: name,
-            signals
-          })
-        : []
-
-    const suggestion: OrganizeSuggestion = {
-      captureId,
-      suggestedName: name,
-      suggestedProject: project,
-      projectRecommendations: projectRecommendations.length ? projectRecommendations : undefined,
-      confidence: raw.confidence,
-      rationale,
-      recommendDiscard: raw.recommendDiscard,
-      provider
-    }
-    return usable(suggestion) ? suggestion : null
-  }
+  ): OrganizeSuggestion | null =>
+    finalizeSuggestion({ captureId, raw, provider, signals, requireGroundedProject, learned })
 
   const fromGemini = async (): Promise<OrganizeSuggestion | null> => {
     const key = resolveCloudKey('gemini')
@@ -251,6 +186,8 @@ export async function suggestOrganize(
         ocrText: ocr,
         windowInfo: sig,
         existingProjects,
+        learned,
+        organizingStyle,
         apiKey: key
       })
       if (!result) return null
@@ -270,6 +207,8 @@ export async function suggestOrganize(
         ocrText: ocr,
         windowInfo: sig,
         existingProjects,
+        learned,
+        organizingStyle,
         apiKey: key
       })
       if (!result) return null
@@ -289,13 +228,14 @@ export async function suggestOrganize(
   const fromAppleFM = async (requireGroundedProject: boolean): Promise<OrganizeSuggestion | null> => {
     const helper = await getHelperStatus()
     if (!helper.appleFMAvailable) return null
-    const prompt = JSON.stringify({
-      ocr: ocr.slice(0, 3000),
-      windowTitle: sig?.windowTitle,
-      appName: sig?.appName,
-      bundleID: sig?.bundleID,
-      url: sig?.url,
-      existingProjects: existingProjects.slice(0, 40)
+    const prompt = buildAppleFMPayload({
+      ocr,
+      windowInfo: sig,
+      existingProjects,
+      // A recording without a cover falls back to the movie itself — not an image.
+      imagePath: imagePath && !isVideoFilePath(imagePath) ? imagePath : null,
+      learned,
+      organizingStyle
     })
     try {
       const fm = await helperAppleFMSuggest(prompt)

@@ -15,7 +15,8 @@ import type {
   LibraryChatThreadMessage,
   LibraryChatThreadSummary,
   MergeProjectSuggestion,
-  OrganizingStyleProvider
+  OrganizingStyleProvider,
+  RenameFileSuggestion
 } from '../../../shared/types'
 import { SoftDropdown, SoftDropdownRow } from '../design/SoftDropdown'
 import {
@@ -34,6 +35,7 @@ type ThreadItem = {
   content: string
   createdAt: number
   suggestions?: Array<MergeProjectSuggestion & { status: SuggestionStatus }>
+  renames?: Array<RenameFileSuggestion & { status: SuggestionStatus }>
 }
 
 function toThreadItems(messages: LibraryChatThreadMessage[]): ThreadItem[] {
@@ -42,7 +44,8 @@ function toThreadItems(messages: LibraryChatThreadMessage[]): ThreadItem[] {
     role: m.role,
     content: m.content,
     createdAt: m.createdAt,
-    suggestions: m.suggestions
+    suggestions: m.suggestions,
+    renames: m.renames
   }))
 }
 
@@ -52,7 +55,8 @@ function toPersistedMessages(items: ThreadItem[]): LibraryChatThreadMessage[] {
     role: m.role,
     content: m.content,
     createdAt: m.createdAt,
-    ...(m.suggestions?.length ? { suggestions: m.suggestions } : {})
+    ...(m.suggestions?.length ? { suggestions: m.suggestions } : {}),
+    ...(m.renames?.length ? { renames: m.renames } : {})
   }))
 }
 
@@ -218,6 +222,70 @@ function MergeSuggestionCard({
   )
 }
 
+function RenameSuggestionCard({
+  suggestion,
+  entry,
+  onAccept,
+  onDismiss
+}: {
+  suggestion: RenameFileSuggestion & { status: SuggestionStatus }
+  entry: CaptureRecord | undefined
+  onAccept: () => Promise<void>
+  onDismiss: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+
+  if (suggestion.status !== 'pending') {
+    return (
+      <div className={`library-chat-merge is-${suggestion.status}`}>
+        <p className="library-chat-merge__status">
+          {suggestion.status === 'accepted'
+            ? `Renamed “${suggestion.currentName}” → “${suggestion.name}”`
+            : `Kept “${suggestion.currentName}”`}
+        </p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="library-chat-merge">
+      <p className="library-chat-merge__label" title={suggestion.currentName}>
+        Rename {suggestion.currentName}
+      </p>
+      <div className="library-chat-merge__body">
+        <div className="library-chat-rename">
+          <PreviewThumb entry={entry} />
+          <div className="library-chat-rename__text">
+            <p className="library-chat-rename__name">{suggestion.name}</p>
+            {suggestion.reason ? (
+              <p className="library-chat-rename__reason">{suggestion.reason}</p>
+            ) : null}
+          </div>
+        </div>
+        {entry ? null : (
+          <p className="library-chat-merge__reason">This file was moved, renamed or deleted.</p>
+        )}
+        <div className="library-chat-merge__actions">
+          <button type="button" className="btn" onClick={onDismiss}>
+            Dismiss
+          </button>
+          <button
+            type="button"
+            className="btn solid"
+            disabled={!entry || busy}
+            onClick={() => {
+              setBusy(true)
+              void onAccept().finally(() => setBusy(false))
+            }}
+          >
+            Accept
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function getSpeechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
   const w = window as Window & {
     SpeechRecognition?: new () => SpeechRecognitionLike
@@ -230,6 +298,7 @@ export function LibraryChatPanel({
   entries,
   lastMerged,
   onRequestMerge,
+  onRenameFile,
   request,
   onThreadsChange,
   loadingChatIds,
@@ -239,6 +308,8 @@ export function LibraryChatPanel({
   entries: CaptureRecord[]
   lastMerged: LibraryChatMergeNotice | null
   onRequestMerge: (from: string, into: string, as?: string) => void
+  /** Renames the file and resolves with its new id and name, or null if it failed. */
+  onRenameFile: (id: string, name: string) => Promise<{ id: string; name: string } | null>
   request?: LibraryChatRequest | null
   onThreadsChange?: (threads: LibraryChatThreadSummary[], activeId: string | null) => void
   loadingChatIds?: ReadonlySet<string>
@@ -572,7 +643,14 @@ export function LibraryChatPanel({
   const historyForAsk = (): LibraryChatMessage[] =>
     thread
       .filter((m) => m.role === 'user' || m.role === 'assistant')
-      .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }))
+      .map((m) => ({
+        role: m.role as 'user' | 'assistant',
+        // Include the names, so "make the second one shorter" has something to refer to.
+        content: [
+          m.content,
+          ...(m.renames ?? []).map((r) => `"${r.currentName}" → "${r.name}" (${r.status})`)
+        ].join('\n')
+      }))
 
   const startNewChat = async () => {
     if (listening) stopListening()
@@ -694,7 +772,8 @@ export function LibraryChatPanel({
             suggestions: (result.suggestions ?? []).map((s) => ({
               ...s,
               status: 'pending' as const
-            }))
+            })),
+            renames: (result.renames ?? []).map((r) => ({ ...r, status: 'pending' as const }))
           }
         }
       } catch (err) {
@@ -746,6 +825,35 @@ export function LibraryChatPanel({
         }
       })
     )
+  }
+
+  const updateRenames = (
+    change: (
+      r: RenameFileSuggestion & { status: SuggestionStatus }
+    ) => RenameFileSuggestion & { status: SuggestionStatus }
+  ) => {
+    setThread((prev) =>
+      prev.map((item) => (item.renames ? { ...item, renames: item.renames.map(change) } : item))
+    )
+  }
+
+  const acceptRename = async (suggestion: RenameFileSuggestion) => {
+    const res = await onRenameFile(suggestion.captureId, suggestion.name)
+    if (!res) return
+    updateRenames((r) => {
+      if (r.id === suggestion.id) {
+        return { ...r, status: 'accepted', captureId: res.id, name: res.name }
+      }
+      // Ids follow the file path, so keep other offers for this file pointing at it.
+      if (r.captureId === suggestion.captureId) {
+        return {
+          ...r,
+          captureId: res.id,
+          currentName: r.status === 'pending' ? res.name : r.currentName
+        }
+      }
+      return r
+    })
   }
 
   const stopListening = () => {
@@ -975,6 +1083,17 @@ export function LibraryChatPanel({
                     onRequestMerge(s.from, s.into, resultName)
                   }}
                   onDismiss={() => dismissSuggestion(item.id, s.id)}
+                />
+              ))}
+              {item.renames?.map((r) => (
+                <RenameSuggestionCard
+                  key={r.id}
+                  suggestion={r}
+                  entry={entriesById.get(r.captureId)}
+                  onAccept={() => acceptRename(r)}
+                  onDismiss={() =>
+                    updateRenames((x) => (x.id === r.id ? { ...x, status: 'dismissed' } : x))
+                  }
                 />
               ))}
             </div>

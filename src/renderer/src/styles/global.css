@@ -6662,6 +6662,29 @@ button {
   line-height: 1.4;
 }
 
+.library-chat-rename {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+}
+
+.library-chat-rename__text {
+  min-width: 0;
+}
+
+.library-chat-rename__name {
+  margin: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.library-chat-rename__reason {
+  margin: var(--space-xs) 0 0;
+  color: var(--text-secondary);
+  font-size: var(--type-small);
+  line-height: 1.4;
+}
+
 .library-chat-merge__actions {
   display: flex;
   justify-content: flex-end;

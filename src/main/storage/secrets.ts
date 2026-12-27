@@ -85,6 +85,19 @@ export function getApiKey(provider: SecretProvider): string | null {
   return value
 }
 
+/**
+ * Load a saved key into memory once at launch, so Tidy can use it. macOS may ask for
+ * Keychain access, and the app waits until that is answered. If it is refused, nothing
+ * is remembered, so the next explicit use asks again.
+ */
+export function preloadApiKey(provider: SecretProvider): void {
+  if (decryptedCache.has(provider) || !hasApiKey(provider)) return
+  if (!getApiKey(provider)) {
+    decryptedCache.delete(provider)
+    console.warn(`Could not read the saved ${provider} key; Tidy will use Apple FM until it is available`)
+  }
+}
+
 export function setApiKey(provider: SecretProvider, key: string | null): void {
   writeEncryptedSecret(secretPath(provider), key)
   decryptedCache.set(provider, key?.trim() ? key.trim() : null)

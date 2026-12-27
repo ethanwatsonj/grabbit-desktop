@@ -258,6 +258,15 @@ export interface MergeProjectSuggestion {
   previewIntoIds: string[]
 }
 
+/** Suggested new name for one file, offered in library chat. */
+export interface RenameFileSuggestion {
+  id: string
+  captureId: string
+  currentName: string
+  name: string
+  reason: string
+}
+
 export type LibraryChatSuggestionStatus = 'pending' | 'dismissed' | 'accepted'
 
 /** Persisted message in a library chat thread. */
@@ -266,6 +275,7 @@ export interface LibraryChatThreadMessage {
   role: 'user' | 'assistant' | 'system'
   content: string
   suggestions?: Array<MergeProjectSuggestion & { status: LibraryChatSuggestionStatus }>
+  renames?: Array<RenameFileSuggestion & { status: LibraryChatSuggestionStatus }>
   createdAt: number
 }
 
@@ -298,6 +308,7 @@ export type LibraryChatAskResult =
       ok: true
       reply: string
       suggestions: MergeProjectSuggestion[]
+      renames?: RenameFileSuggestion[]
       provider: OrganizingStyleProvider
     }
   | { ok: false; error: string }

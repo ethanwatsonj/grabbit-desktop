@@ -942,6 +942,21 @@ function createMockApi(): Window['grabbit'] {
     libraryChatAsk: async (message): Promise<LibraryChatAskResult> => {
       await new Promise((resolve) => setTimeout(resolve, 900))
       const lower = (message || '').toLowerCase()
+      if (/\b(re)?name/.test(lower)) {
+        return {
+          ok: true,
+          reply: 'Here are some clearer names.',
+          suggestions: [],
+          renames: state.captures.slice(0, 3).map((c, i) => ({
+            id: `ren-${Date.now()}-${i}`,
+            captureId: c.id,
+            currentName: c.displayName ?? c.id,
+            name: `${c.projectTag ?? 'Capture'} Example Name ${i + 1}`,
+            reason: 'Says what the screen shows.'
+          })),
+          provider: 'gemini'
+        }
+      }
       const wantsMerge = lower.includes('merge') || lower.includes('folder')
       return {
         ok: true,

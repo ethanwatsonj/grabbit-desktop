@@ -10,6 +10,7 @@ import {
   parseOrganizeJson,
   type VisionOrganizeResult
 } from './shared'
+import type { LearnedContext } from './tidyLearning'
 
 export type GeminiOrganizeResult = VisionOrganizeResult
 
@@ -131,6 +132,8 @@ export async function geminiOrganize(opts: {
   ocrText: string
   windowInfo?: import('../../shared/types').WindowSignature | null
   existingProjects?: string[]
+  learned?: LearnedContext | null
+  organizingStyle?: string | null
   /**
    * Caller must pass a warm key. Do not fall back to getApiKey here —
    * sync Keychain decrypt can ANR the library during Tidy.
@@ -149,7 +152,9 @@ export async function geminiOrganize(opts: {
   const prompt = buildOrganizePrompt({
     windowInfo: opts.windowInfo,
     ocrText: opts.ocrText,
-    existingProjects: opts.existingProjects ?? []
+    existingProjects: opts.existingProjects ?? [],
+    learned: opts.learned,
+    organizingStyle: opts.organizingStyle
   })
   const mime = mimeForPath(opts.imagePath)
 
@@ -288,10 +293,18 @@ function parseLooseJson(text: string): Record<string, unknown> | null {
   }
 }
 
+export interface GeminiImage {
+  /** Text placed just before the image, so the prompt can refer to it. */
+  label: string
+  mimeType: string
+  base64: string
+}
+
 async function requestJsonModel(
   modelID: string,
   apiKey: string,
-  prompt: string
+  prompt: string,
+  images: GeminiImage[] = []
 ): Promise<{ json: Record<string, unknown> } | { error: string }> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelID}:generateContent`
   const res = await fetch(url, {
@@ -302,7 +315,17 @@ async function requestJsonModel(
     },
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
+      contents: [
+        {
+          parts: [
+            ...images.flatMap((img) => [
+              { text: img.label },
+              { inline_data: { mime_type: img.mimeType, data: img.base64 } }
+            ]),
+            { text: prompt }
+          ]
+        }
+      ],
       generationConfig: {
         temperature: 0.3,
         responseMimeType: 'application/json'
@@ -327,15 +350,18 @@ async function requestJsonModel(
   return { json }
 }
 
-/** Text-only Gemini call that returns arbitrary JSON (library chat, etc.). */
-export async function geminiGenerateJson(prompt: string): Promise<GeminiJsonResult> {
+/** Gemini call that returns arbitrary JSON (library chat, etc.), with optional images. */
+export async function geminiGenerateJson(
+  prompt: string,
+  images: GeminiImage[] = []
+): Promise<GeminiJsonResult> {
   const key = getApiKey('gemini')
   if (!key) return { ok: false, error: 'Gemini API key missing' }
 
   let lastError = 'all candidate models failed or returned empty'
   for (const modelID of MODEL_CANDIDATES) {
     try {
-      const result = await requestJsonModel(modelID, key, prompt)
+      const result = await requestJsonModel(modelID, key, prompt, images)
       if ('json' in result) return { ok: true, json: result.json }
       lastError = result.error
     } catch (err) {

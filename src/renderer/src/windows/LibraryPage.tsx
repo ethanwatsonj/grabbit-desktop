@@ -1288,19 +1288,23 @@ export function LibraryPage() {
     setRenameTarget({ id: entry.id, site })
   }
 
-  const commitRename = async (overrideName?: string) => {
-    const target = renameTarget
+  const commitRename = async (
+    overrideName?: string,
+    target: { id: string } | null = renameTarget
+  ): Promise<CaptureRecord | null> => {
+    let renamed: CaptureRecord | null = null
     setRenameTarget(null)
-    if (!target) return
+    if (!target) return null
     const entry = entriesRef.current.find((e) => e.id === target.id)
     const trimmed = (overrideName ?? renameDraft).trim()
-    if (!entry || !trimmed || trimmed === entry.displayName) return
+    if (!entry || !trimmed || trimmed === entry.displayName) return null
     const previousName = nameOf(entry)
     const hadUndo = renameUndoRef.current
     renameIsLatestRef.current = true
     const run = (async () => {
       const res = (await window.grabbit.historyRename(entry.id, trimmed)) as CaptureRecord | null
       if (res) {
+        renamed = res
         remapId(entry.id, res.id, patchOf(res))
         renameUndoRef.current = {
           captureId: res.id,
@@ -1316,6 +1320,7 @@ export function LibraryPage() {
     })()
     renameTaskRef.current = run
     await run
+    return renamed
   }
 
   const undoFileRename = async () => {
@@ -3063,6 +3068,10 @@ export function LibraryPage() {
               if (chatOpenRef.current && currentId) clearChatUnread(currentId)
             }}
             onRequestMerge={(from, into, as) => setMergeConfirm({ from, to: into, as })}
+            onRenameFile={async (id, name) => {
+              const res = await commitRename(name, { id })
+              return res ? { id: res.id, name: nameOf(res) } : null
+            }}
           />
         ) : showBulkReview ? (
           <MultiSelectPane

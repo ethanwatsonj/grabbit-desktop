@@ -74,11 +74,17 @@ import {
 } from './helper/nativeHelper'
 import { ensureLocalFile, getCloudAvailability } from './storage/cloudFile'
 import { thumbsDir } from './storage/paths'
+import {
+  forgetTidyOutcome,
+  recordTidyOutcome,
+  renameTidyFeedbackProject
+} from './organize/tidyFeedback'
 import { applyOrganize, revertOrganize, suggestOrganize } from './organize/organizeService'
 import {
   cancelToTidyRuns,
   dismissToTidy,
   getToTidySnapshot,
+  readySuggestionFor,
   nudgeToTidyQueue,
   remapToTidyId,
   removeFromToTidy,
@@ -147,6 +153,7 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.libraryRenameProject, (_e, from: string, to: string) => {
     const result = renameProject(from, to)
     if (result.ok) {
+      renameTidyFeedbackProject(from, to)
       for (const { fromId, toId } of result.remaps) remapToTidyId(fromId, toId)
       nudgeToTidyQueue()
       refreshTrayMenu()
@@ -156,6 +163,7 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.libraryMergeProjects, (_e, from: string, to: string) => {
     const result = mergeProjects(from, to)
     if (result.ok) {
+      renameTidyFeedbackProject(from, to)
       for (const { fromId, toId } of result.remaps) remapToTidyId(fromId, toId)
       nudgeToTidyQueue()
       refreshTrayMenu()
@@ -172,9 +180,11 @@ export function registerIpc(): void {
     return result
   })
   ipcMain.handle(IPC.historyRename, (_e, id: string, newBaseName: string) => {
+    const original = readySuggestionFor(id)
     const record = renameCaptureFile(id, newBaseName)
     if (!record) return null
     const nextId = stableId(record.path)
+    recordTidyOutcome(original, record, nextId, id)
     if (nextId !== id) remapToTidyId(id, nextId)
     // Manual tidy (custom name + project) must leave To Tidy — nudge alone can
     // keep userRequested ready drafts around forever.
@@ -190,12 +200,14 @@ export function registerIpc(): void {
     return getCapture(id) || listCaptures().find((c) => c.id === id)
   })
   ipcMain.handle(IPC.historyUpdate, (_e, id: string, patch: Partial<CaptureRecord>) => {
+    const original = patch.projectTag !== undefined ? readySuggestionFor(id) : null
     const record =
       patch.projectTag !== undefined
         ? moveCaptureToProject(id, patch.projectTag || undefined)
         : updateCapture(id, patch)
     if (record) {
       const nextId = stableId(record.path)
+      if (patch.projectTag !== undefined) recordTidyOutcome(original, record, nextId, id)
       if (nextId !== id) remapToTidyId(id, nextId)
       if (!needsTidying(record)) {
         removeFromToTidy(id)
@@ -421,8 +433,12 @@ export function registerIpc(): void {
   )
   ipcMain.handle(IPC.organizeApply, (_e, suggestion: OrganizeSuggestion) => {
     const fromId = suggestion.captureId
+    // The payload carries the user's edits; the queue still has Tidy's own version.
+    const original = readySuggestionFor(fromId)
     const result = applyOrganize(suggestion)
     if (result) {
+      const record = getCapture(result.captureId)
+      if (record) recordTidyOutcome(original, record, result.captureId, fromId)
       // Drop the queue entry under both pre- and post-rename ids — path-hash
       // ids change on rename/move, and a missed remove leaves a ready draft
       // that hydrate will slap back onto the preview.
@@ -441,6 +457,10 @@ export function registerIpc(): void {
     IPC.organizeRevert,
     (_e, snapshot: CaptureLocationSnapshot & { captureId: string }) => {
       const result = revertOrganize(snapshot)
+      if (result) {
+        forgetTidyOutcome(snapshot.captureId)
+        forgetTidyOutcome(result.captureId)
+      }
       if (result) nudgeToTidyQueue()
       refreshTrayMenu()
       return result

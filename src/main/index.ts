@@ -5,12 +5,16 @@ import { startToTidyQueue } from './organize/toTidyQueue'
 import { startLibraryWatch } from './storage/libraryWatch'
 import { createTray, refreshTrayMenu } from './tray'
 import { ensureOnboarding, registerShortcuts } from './shortcuts'
+import { preloadApiKey } from './storage/secrets'
 import { getSettings } from './storage/settings'
 import { showLibrary } from './windows/windowManager'
 
 // Brand before ready — Dock / About / getName(); menu bar name also needs
 // scripts/fix-electron-name.js (dev) or electron-builder productName (dist).
 app.setName('Grabbit')
+
+/** After the library has drawn, and well before Tidy's first background run. */
+const KEY_PRELOAD_DELAY_MS = 2000
 
 app.whenReady().then(() => {
   // Menu-bar accessory by default; Show All flips to Dock via presentLibraryInDock()
@@ -33,6 +37,10 @@ app.whenReady().then(() => {
     // Open the file library so the primary rail is visible immediately
     // (also shows Dock icon while library is open — Swift AppDockPresentation)
     showLibrary()
+    setTimeout(() => {
+      const { organizeProvider } = getSettings()
+      if (organizeProvider !== 'appleFM') preloadApiKey(organizeProvider)
+    }, KEY_PRELOAD_DELAY_MS)
   }
 
   app.on('activate', () => {

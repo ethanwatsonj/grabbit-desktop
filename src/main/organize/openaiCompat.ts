@@ -11,6 +11,7 @@ import {
   parseOrganizeJson,
   type VisionOrganizeResult
 } from './shared'
+import type { LearnedContext } from './tidyLearning'
 
 export type OpenAICompatOrganizeResult = VisionOrganizeResult
 
@@ -106,6 +107,8 @@ export async function openAICompatOrganize(opts: {
   ocrText: string
   windowInfo?: WindowSignature | null
   existingProjects?: string[]
+  learned?: LearnedContext | null
+  organizingStyle?: string | null
   /**
    * Caller must pass a warm key. Do not fall back to getApiKey here —
    * sync Keychain decrypt can ANR the library during Tidy.
@@ -130,7 +133,9 @@ export async function openAICompatOrganize(opts: {
   const prompt = buildOrganizePrompt({
     windowInfo: opts.windowInfo,
     ocrText: opts.ocrText,
-    existingProjects: opts.existingProjects ?? []
+    existingProjects: opts.existingProjects ?? [],
+    learned: opts.learned,
+    organizingStyle: opts.organizingStyle
   })
   const mime = mimeForPath(opts.imagePath)
 

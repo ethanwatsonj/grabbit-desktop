@@ -25,12 +25,7 @@ import { hasApiKey } from '../storage/secrets'
 import { getHelperStatus } from '../helper/nativeHelper'
 import { appSupportDir } from '../storage/paths'
 import { suggestOrganize } from './organizeService'
-import {
-  ensureProjectRecommendations,
-  inventProjectFromSignals,
-  scrubOrganizeFields,
-  scrubProjectRecommendations
-} from './shared'
+import { remapTidyFeedback } from './tidyFeedback'
 
 export type { ToTidyDraft, ToTidySnapshot }
 
@@ -79,83 +74,6 @@ function usable(s: OrganizeSuggestion | null | undefined): boolean {
   return Boolean(s?.suggestedName?.trim() || s?.suggestedProject?.trim() || s?.recommendDiscard)
 }
 
-type CaptureLookup = Map<string, CaptureRecord>
-
-/** Drop catalog IDs / prompt-echo junk / ungrounded library attractors. */
-function scrubSuggestion(
-  s: OrganizeSuggestion | null | undefined,
-  captureById?: CaptureLookup
-): OrganizeSuggestion | null {
-  if (!s) return null
-  const capture = captureById?.get(s.captureId) ?? getCapture(s.captureId)
-  const signals = capture
-    ? {
-        ocr: '',
-        windowTitle: capture.windowSignature?.windowTitle,
-        url: capture.windowSignature?.url,
-        appName: capture.windowSignature?.appName,
-        displayName: capture.displayName || undefined,
-        // load-time: still drop catalog names; full grounding on next Tidy
-        existingProjects: [] as string[]
-      }
-    : undefined
-  let scrubbed = scrubOrganizeFields({
-    name: s.suggestedName,
-    project: s.suggestedProject,
-    signals
-  })
-  // Don't strand the UI on empty — invent a real name from capture signals.
-  if (!scrubbed) {
-    const invented = signals
-      ? inventProjectFromSignals(signals, { suggestedName: s.suggestedName })
-      : null
-    if (!invented) {
-      if (s.recommendDiscard) {
-        return {
-          ...s,
-          suggestedName: null,
-          suggestedProject: null,
-          projectRecommendations: undefined
-        }
-      }
-      return null
-    }
-    scrubbed = { name: null, project: invented }
-  } else if (!scrubbed.project) {
-    const invented = signals
-      ? inventProjectFromSignals(signals, { suggestedName: scrubbed.name ?? s.suggestedName })
-      : null
-    if (!invented) {
-      return scrubbed.name || s.recommendDiscard
-        ? {
-            ...s,
-            suggestedName: scrubbed.name,
-            suggestedProject: null,
-            projectRecommendations: undefined
-          }
-        : null
-    }
-    scrubbed = { ...scrubbed, project: invented }
-  }
-  let projectRecommendations = scrubProjectRecommendations({
-    recommendations: s.projectRecommendations,
-    primaryProject: scrubbed.project,
-    suggestedName: scrubbed.name
-  })
-  projectRecommendations = ensureProjectRecommendations({
-    recommendations: projectRecommendations,
-    primaryProject: scrubbed.project,
-    suggestedName: scrubbed.name ?? s.suggestedName,
-    signals
-  })
-  return {
-    ...s,
-    suggestedName: scrubbed.name,
-    suggestedProject: scrubbed.project,
-    projectRecommendations: projectRecommendations.length ? projectRecommendations : undefined
-  }
-}
-
 function bumpGeneration(captureId: string): number {
   const next = (runGenerations.get(captureId) ?? 0) + 1
   runGenerations.set(captureId, next)
@@ -171,19 +89,15 @@ function load(): void {
     const raw = fs.readFileSync(queuePath(), 'utf8')
     const parsed = JSON.parse(raw) as PersistedQueue
     if (parsed?.version !== 1 || !Array.isArray(parsed.drafts)) return
-    // One library walk for all draft scrubs — avoid getCapture → listCaptures per draft.
-    const captureById: CaptureLookup = new Map(
-      listCaptures().map((c) => [c.id, c] as const)
-    )
     drafts = parsed.drafts
       .filter((d) => d && typeof d.captureId === 'string')
       .map((d) => {
-        const suggestion = scrubSuggestion(d.suggestion, captureById)
+        // Already filtered when it was made (finalizeSuggestion).
+        const suggestion = usable(d.suggestion) ? d.suggestion : null
         const phase =
           d.phase === 'ready' || d.phase === 'empty' || d.phase === 'pending' ? d.phase : 'pending'
         return {
           captureId: d.captureId,
-          // Junk from older builds → empty so UI does not re-show DP233702 / Auto Organize Capture
           phase: phase === 'ready' && !suggestion ? ('empty' as const) : phase,
           suggestion,
           updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : new Date().toISOString(),
@@ -410,12 +324,9 @@ async function processDraft(
     return
   }
 
-  const cleaned = scrubSuggestion(
-    suggestion ? { ...suggestion, captureId: draft.captureId } : null
-  )
-  if (usable(cleaned)) {
+  if (suggestion && usable(suggestion)) {
     stillQueued.phase = 'ready'
-    stillQueued.suggestion = cleaned
+    stillQueued.suggestion = { ...suggestion, captureId: draft.captureId }
   } else {
     stillQueued.phase = 'empty'
     stillQueued.suggestion = null
@@ -438,7 +349,7 @@ async function pumpRunNow(): Promise<void> {
 
     runNowInflight += 1
     // Never sync-decrypt on Tidy — safeStorage/Keychain can ANR the app.
-    // Cloud AI runs when the key is already warm (set this session via Settings).
+    // Cloud AI runs when the key is already warm (loaded at launch, or set in Settings).
     void processDraft(draft, { allowKeychainUnlock: false })
       .catch((err) => console.warn('toTidy run-now failed', err))
       .finally(() => {
@@ -501,6 +412,12 @@ export function getToTidySnapshot(): ToTidySnapshot {
       runNowQueue.length > 0 ||
       backgroundDrainTimer != null
   }
+}
+
+/** What Tidy proposed for a capture, if it is waiting for review. */
+export function readySuggestionFor(captureId: string): OrganizeSuggestion | null {
+  const draft = drafts.find((d) => d.captureId === captureId)
+  return draft?.phase === 'ready' ? draft.suggestion : null
 }
 
 /**
@@ -603,6 +520,7 @@ export function removeFromToTidy(captureId: string): void {
 /** Remap queue ids when a capture path-hash id changes (rename/move). */
 export function remapToTidyId(fromId: string, toId: string): void {
   if (fromId === toId) return
+  remapTidyFeedback(fromId, toId)
   let changed = false
   for (const d of drafts) {
     if (d.captureId === fromId) {

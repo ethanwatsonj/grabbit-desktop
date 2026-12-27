@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 
 #if canImport(FoundationModels)
 import FoundationModels
@@ -169,30 +170,68 @@ private func appleFMDescribe(prompt: String) async throws -> [String: String] {
 
 @available(macOS 26.0, *)
 private func appleFMSuggest(prompt: String) async throws -> [String: String] {
+    let payload = (try? JSONSerialization.jsonObject(with: Data(prompt.utf8))) as? [String: Any]
+
+    // macOS 27 can look at the capture itself. Anything that goes wrong there
+    // (no vision support, unreadable file, too much context) falls back to text.
+    #if compiler(>=6.4)
+    if #available(macOS 27.0, *),
+       let path = payload?["imagePath"] as? String,
+       let image = downsizedImage(path: path)
+    {
+        let model = SystemLanguageModel(useCase: .general)
+        if case .available = model.availability, model.capabilities.contains(.vision) {
+            let session = LanguageModelSession(
+                model: model,
+                instructions: "Look at the attached image first; OCR text is only a hint. " + suggestInstructions
+            )
+            let text = suggestPrompt(from: prompt)
+            if let response = try? await session.respond(generating: FMOrganizeSuggestion.self, prompt: {
+                Attachment(image)
+                text
+            }) {
+                let result = suggestResult(response.content)
+                if !result.isEmpty { return result }
+            }
+        }
+    }
+    #endif
+
     let model = SystemLanguageModel(useCase: .contentTagging)
     guard case .available = model.availability else { return [:] }
-
+    let session = LanguageModelSession(model: model, instructions: suggestInstructions)
     let userPrompt = suggestPrompt(from: prompt)
-    let session = LanguageModelSession(
-        model: model,
-        instructions: """
-            You help organize screenshots and screen recordings on macOS. \
-            Suggest a filename and a project folder from the capture signals. \
-            Folder and file names are plain words only — no bullets, degree signs, \
-            quotes, or other leading symbols. \
-            Prefer visible product/brand content over host IDE chrome. \
-            Use People ONLY for real faces or video calls; Artwork ONLY for \
-            paintings, drawings, sculptures, or other fine art (filename = \
-            short scene description). Never use OCR accession/catalog IDs \
-            (e.g. DP233702) as project or name. Leave fields empty only when \
-            the capture is truly unusable.
-            """
-    )
-
     let response = try await session.respond(generating: FMOrganizeSuggestion.self) {
         userPrompt
     }
-    let content = response.content
+    return suggestResult(response.content)
+}
+
+private let suggestInstructions = """
+    You help organize screenshots and screen recordings on macOS. \
+    Suggest a filename and a project folder from the capture signals. \
+    Folder and file names are plain words only — no bullets, degree signs, \
+    quotes, or other leading symbols. \
+    Prefer visible product/brand content over host IDE chrome. \
+    Use People ONLY for real faces or video calls; Artwork ONLY for \
+    paintings, drawings, sculptures, or other fine art (filename = \
+    short scene description). Never use OCR accession/catalog IDs \
+    (e.g. DP233702) as project or name. Leave fields empty only when \
+    the capture is truly unusable.
+    """
+
+/// Small enough for the on-device context window; also applies EXIF rotation.
+private func downsizedImage(path: String) -> CGImage? {
+    guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) else { return nil }
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: 1024
+    ] as CFDictionary)
+}
+
+@available(macOS 26.0, *)
+private func suggestResult(_ content: FMOrganizeSuggestion) -> [String: String] {
     var result: [String: String] = [:]
     let name = stripLabelJunk(content.name)
     let project = stripLabelJunk(content.project)
@@ -229,6 +268,9 @@ private func suggestPrompt(from raw: String) -> String {
             "Existing project folders (match ONLY if same product/workspace; never pick People or Artwork just because listed): " +
                 projects.prefix(40).joined(separator: ", ")
         )
+    }
+    if let preferences = obj["preferences"] as? [String] {
+        lines.append(contentsOf: preferences)
     }
     if let ocr = obj["ocr"] as? String, !ocr.isEmpty {
         lines.append("OCR text:\n\(ocr.prefix(3000))")

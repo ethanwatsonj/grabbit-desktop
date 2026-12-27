@@ -1,12 +1,12 @@
 /**
- * Library chat — first use case: suggest project merges from folder corpus.
+ * Library chat — suggests project merges and better file names.
  * Gemini or Apple FM text; preview capture ids attached after validation.
  */
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, nativeImage } from 'electron'
 import { randomUUID } from 'crypto'
-import path from 'path'
 import { IPC } from '../../shared/ipc'
 import type {
+  CaptureRecord,
   LibraryChatAskResult,
   LibraryChatMessage,
   LibraryChatThreadMessage,
@@ -27,10 +27,21 @@ import { getSettings } from '../storage/settings'
 import { hasApiKey } from '../storage/secrets'
 import { listFilesInDestination, listProjectFolders } from '../storage/libraryBrowser'
 import { resolveDestination } from '../storage/destination'
-import { geminiGenerateJson } from './gemini'
+import { listCaptures } from '../storage/history'
+import { ensureLocalFile } from '../storage/cloudFile'
+import { ensureVideoCoverImage, isVideoFilePath } from '../storage/videoCover'
+import { geminiGenerateJson, type GeminiImage } from './gemini'
+import {
+  buildRenamePrompt,
+  listFilesForChat,
+  MAX_RENAMES,
+  parseRenames,
+  pickRenameTargets,
+  type FileRefs
+} from './chatRenames'
 
 const PREVIEW_CAP = 4
-const SAMPLE_NAMES_PER_PROJECT = 6
+const RENAME_IMAGE_PX = 1024
 const MAX_SUGGESTIONS = 5
 
 function sameCI(a: string, b: string): boolean {
@@ -45,34 +56,14 @@ function findProject(name: string, projects: string[]): string | null {
 function buildCorpusPrompt(
   history: LibraryChatMessage[],
   userMessage: string
-): { prompt: string } | { error: string } {
+): { prompt: string; refs: FileRefs; prior: string } | { error: string } {
   const root = resolveDestination()
   const projects = listProjectFolders()
-  const files = listFilesInDestination('all')
-
-  if (projects.length < 2) {
-    return {
-      error: 'Need at least two project folders before merge suggestions make sense.'
-    }
+  const files = listCaptures()
+  if (files.length === 0 && projects.length === 0) {
+    return { error: 'Your library is empty, so there is nothing to look at yet.' }
   }
-
-  const byProject = new Map<string, typeof files>()
-  for (const file of files) {
-    const tag = file.projectTag?.trim()
-    if (!tag) continue
-    const key = findProject(tag, projects) ?? tag
-    const list = byProject.get(key) ?? []
-    list.push(file)
-    byProject.set(key, list)
-  }
-
-  const folderBlocks = projects.map((name) => {
-    const items = byProject.get(name) ?? []
-    const samples = items
-      .slice(0, SAMPLE_NAMES_PER_PROJECT)
-      .map((f) => f.displayName || path.basename(f.path))
-    return `- ${name} (${items.length} captures)${samples.length ? `: ${samples.join('; ')}` : ''}`
-  })
+  const { text: library, refs } = listFilesForChat(files, projects)
 
   const prior =
     history.length === 0
@@ -84,28 +75,89 @@ function buildCorpusPrompt(
 
   const prompt = `You help a macOS user organize screenshot/recording project folders.
 
-Task: answer the user's question about their library. When they ask about merges (or follow up to tweak merges), suggest consolidating near-duplicate or overlapping project folders.
+Task: answer what the user actually asked about their library. You can suggest two things:
+- Better file names, when they ask to rename files or improve names.
+- Folder merges, when they ask about merging or tidying folders.
+Otherwise just answer from the list below. Only bring up merges when the user asks about folders. If you cannot do what they asked, say so plainly.
 
-Rules:
+File name rules:
+- Put the refs of the files they mean in renameFiles, such as ["f3", "f4"]. Do not write the new names: a second step looks at each image and suggests them.
+- "My files in X" usually means the files in folder X.
+- If they want names but it is unclear which files they mean, leave renameFiles empty and ask in reply.
+- Otherwise renameFiles is an empty array.
+
+Merge rules:
 - Only suggest merges between EXISTING project folders listed below (from / into). Do not invent those two names.
 - Prefer obvious duplicates (case/spacing/typos), thin splinter folders that belong with a larger sibling, or clearly same product/workspace under two names.
 - Do not suggest merging unrelated projects. If nothing is a good merge, say so and return an empty suggestions array.
 - from / into = the two existing folders to combine.
 - name = resulting project name after merge: prefer the clearer of the two, OR a short name that represents both. If inventing a combined name, keep it concise and do not reuse any other existing folder name.
 - Keep reply to 1–3 short sentences. reason is one short sentence per suggestion.
-- Return JSON only: { "reply": string, "suggestions": [ { "from": string, "into": string, "name": string, "reason": string } ] }
+- Return JSON only: { "reply": string, "renameFiles": [string], "suggestions": [ { "from": string, "into": string, "name": string, "reason": string } ] }
 - At most ${MAX_SUGGESTIONS} suggestions.
 
 Destination root: ${root}
-Project folders:
-${folderBlocks.join('\n')}
+Project folders and files:
+${library}
 
 Prior messages:
 ${prior}
 
 User: ${userMessage.trim()}`
 
-  return { prompt }
+  return { prompt, refs, prior }
+}
+
+async function imageForModel(file: CaptureRecord, label: string): Promise<GeminiImage | null> {
+  if (file.kind === 'audio') return null
+  try {
+    await ensureLocalFile(file.path, { reason: 'organize' })
+    const image = isVideoFilePath(file.path)
+      ? await ensureVideoCoverImage(file.path)
+      : await nativeImage.createThumbnailFromPath(file.path, {
+          width: RENAME_IMAGE_PX,
+          height: RENAME_IMAGE_PX
+        })
+    if (!image || image.isEmpty()) return null
+    return { label, mimeType: 'image/jpeg', base64: image.toJPEG(80).toString('base64') }
+  } catch (err) {
+    console.warn('libraryChat could not read image', file.path, err)
+    return null
+  }
+}
+
+/** Second step of a rename request: look at the chosen files and name them. */
+async function suggestRenames(
+  picked: Array<[string, CaptureRecord]>,
+  userMessage: string,
+  prior: string
+): Promise<LibraryChatAskResult> {
+  const targets = picked.slice(0, MAX_RENAMES)
+  const images = (
+    await Promise.all(targets.map(([ref, file]) => imageForModel(file, `[${ref}]`)))
+  ).filter((img): img is GeminiImage => Boolean(img))
+  if (images.length === 0) {
+    return { ok: false, error: 'Could not open those files to suggest names. They may still be in iCloud.' }
+  }
+  const seen = new Set(images.map((img) => img.label))
+  const readable = targets.filter(([ref]) => seen.has(`[${ref}]`))
+  const result = await geminiGenerateJson(buildRenamePrompt(readable, userMessage, prior), images)
+  if (!result.ok) return { ok: false, error: `Could not suggest names — ${result.error}.` }
+
+  const renames = parseRenames(result.json.renames, readable, listCaptures())
+  const said = typeof result.json.reply === 'string' ? result.json.reply.trim() : ''
+  const notes = [
+    renames.length
+      ? said || 'Here are some clearer names.'
+      : 'I looked at those files and have no better names to suggest.'
+  ]
+  if (picked.length > targets.length) {
+    notes.push(`I can do ${MAX_RENAMES} files at a time, so ${picked.length - targets.length} are left.`)
+  }
+  if (readable.length < targets.length) {
+    notes.push(`I could not open ${targets.length - readable.length} of them.`)
+  }
+  return { ok: true, reply: notes.join(' '), suggestions: [], renames, provider: 'gemini' }
 }
 
 function resolveResultName(
@@ -284,6 +336,18 @@ export async function askLibraryChat(
         errors.push(`${attempt.provider}: unparseable response`)
         continue
       }
+      const picked = pickRenameTargets(raw.json.renameFiles, built.refs)
+      if (picked.length > 0) {
+        // Naming sends the images themselves, so never do it when Apple FM was chosen.
+        if (preferred === 'appleFM' || !geminiReady) {
+          return {
+            ok: false,
+            error:
+              'Name suggestions in chat need Gemini, because it looks at each image. Pick Gemini in the model menu and ask again.'
+          }
+        }
+        return await suggestRenames(picked, trimmed, built.prior)
+      }
       const projects = listProjectFolders()
       const suggestions = attachPreviews(parsed.rawSuggestions, projects)
       return {
@@ -313,6 +377,10 @@ function buildChatTitlePrompt(messages: LibraryChatThreadMessage[]): string {
     const role = m.role === 'user' ? 'User' : m.role === 'assistant' ? 'Assistant' : 'System'
     const text = m.content.trim().replace(/\s+/g, ' ').slice(0, 260)
     if (text) lines.push(`${role}: ${text}`)
+    if (m.renames && m.renames.length > 0) {
+      const done = m.renames.filter((r) => r.status === 'accepted').length
+      lines.push(`Suggested new names for ${m.renames.length} files (${done} renamed so far)`)
+    }
     if (m.suggestions && m.suggestions.length > 0) {
       const pending = m.suggestions.filter((s) => s.status === 'pending')
       const accepted = m.suggestions.filter((s) => s.status === 'accepted')
@@ -348,6 +416,7 @@ function buildChatTitlePrompt(messages: LibraryChatThreadMessage[]): string {
     '- Suggesting Art and Artwork to merge',
     '- Merged Grabbit Mobile into Grabbit',
     '- No projects to merge',
+    '- Better names for 3 Arc files',
     'No trailing period, no quotes, no bullets.',
     '',
     lines.join('\n')

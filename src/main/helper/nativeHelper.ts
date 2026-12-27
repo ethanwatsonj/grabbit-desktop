@@ -109,7 +109,8 @@ export async function helperAppleFMSuggest(prompt: string): Promise<{
   if (!helperPath) return null
   try {
     const { stdout } = await execFileAsync(helperPath, ['apple-fm', 'suggest', prompt], {
-      timeout: 20000
+      // Reading the image takes longer than text alone.
+      timeout: 45000
     })
     return JSON.parse(stdout) as { name?: string; project?: string; rationale?: string }
   } catch {
