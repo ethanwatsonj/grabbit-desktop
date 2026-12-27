@@ -222,6 +222,8 @@
   /* Light semantics (default — Notion content surfaces) */
   color-scheme: light;
   --bg: var(--neutral-200);
+  /* Main content area beside the sidebar; the sidebar stays on --bg. */
+  --content-bg: #fff;
   --surface: var(--neutral-100);
   --surface-elevated: var(--neutral-100);
   --panel-surface: var(--neutral-100);
@@ -282,6 +284,7 @@
   :root:not([data-theme='light']) {
     color-scheme: dark;
     --bg: #1f1f1f;
+    --content-bg: #1f1f1f;
     --surface: var(--neutral-900);
     --surface-elevated: var(--neutral-1000);
     --panel-surface: var(--neutral-900);
@@ -334,6 +337,7 @@
 :root[data-theme='light'] {
   color-scheme: light;
   --bg: var(--neutral-200);
+  --content-bg: #fff;
   --surface: var(--neutral-100);
   --surface-elevated: var(--neutral-100);
   --panel-surface: var(--neutral-100);
@@ -384,6 +388,7 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
   --bg: #1f1f1f;
+  --content-bg: #1f1f1f;
   --surface: var(--neutral-900);
   --surface-elevated: var(--neutral-1000);
   --panel-surface: var(--neutral-900);
@@ -864,7 +869,7 @@ button {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
+  background: var(--content-bg);
   padding: var(--library-inset);
 }
 
@@ -1201,7 +1206,7 @@ button {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
+  background: var(--content-bg);
   position: relative;
   z-index: 1;
 }
@@ -3968,6 +3973,8 @@ button {
   z-index: 2;
   flex: 0 0 7px;
   width: 7px;
+  /* Overlap the detail pane so its background starts right at the 1px rule. */
+  margin-right: -3px;
   display: flex;
   justify-content: center;
   cursor: col-resize;
@@ -3991,7 +3998,7 @@ button {
   position: relative;
   z-index: 1;
   padding: 0;
-  background: var(--bg);
+  background: var(--content-bg);
 }
 
 /* — sidebar groups + rows — */
@@ -5215,7 +5222,7 @@ button {
   position: sticky;
   top: 0;
   z-index: 2;
-  background: var(--bg);
+  background: var(--content-bg);
 }
 
 .library-bulk__title {
@@ -5277,7 +5284,7 @@ button {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  background: var(--bg);
+  background: var(--content-bg);
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) transparent;
 }
@@ -6320,7 +6327,7 @@ button {
   /* Match project / preview detail insets */
   padding: var(--space-md);
   box-sizing: border-box;
-  background: var(--bg);
+  background: var(--content-bg);
 }
 
 .library-chat.is-landing {
