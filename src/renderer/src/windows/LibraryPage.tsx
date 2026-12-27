@@ -16,6 +16,7 @@ import type {
   AppSettings,
   CaptureLocationSnapshot,
   CaptureRecord,
+  CreateProjectResult,
   DeleteCaptureResult,
   ImportImageInput,
   LibraryChatThreadSummary,
@@ -41,6 +42,7 @@ import {
   ListBulletIcon,
   MixerHorizontalIcon,
   Pencil2Icon,
+  PlusIcon,
   ResetIcon,
   TrashIcon,
   VideoIcon
@@ -578,7 +580,12 @@ export function LibraryPage() {
   const renameTaskRef = useRef<Promise<void>>(Promise.resolve())
   const [projectRenameTarget, setProjectRenameTarget] = useState<string | null>(null)
   const [projectRenameDraft, setProjectRenameDraft] = useState('')
-  const [createProject, setCreateProject] = useState<{ id: string; draft: string } | null>(null)
+  /** `id` is the capture to file into the new project; null creates an empty one. */
+  const [createProject, setCreateProject] = useState<{
+    id: string | null
+    draft: string
+    error?: string
+  } | null>(null)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const contextMenuRef = useRef<HTMLDivElement | null>(null)
   const projectRenameSkipCommit = useRef(false)
@@ -1978,10 +1985,42 @@ export function LibraryPage() {
     setCreateProject({ id, draft })
   }
 
+  const createEmptyProject = async (draft: string) => {
+    let result: CreateProjectResult
+    try {
+      result = (await window.grabbit.libraryCreateProject(draft)) as CreateProjectResult
+    } catch {
+      result = { ok: false, reason: 'failed' }
+    }
+    if (!result.ok) {
+      const error =
+        result.reason === 'exists'
+          ? 'A project with that name already exists.'
+          : result.reason === 'invalid'
+            ? 'That name can’t be used. Try another.'
+            : 'Couldn’t create the project. Try again.'
+      setCreateProject((prev) => (prev && prev.id === null ? { ...prev, error } : prev))
+      return
+    }
+    const { name } = result
+    setCreateProject(null)
+    setProjects((prev) => (prev.some((p) => sameCI(p, name)) ? prev : [...prev, name]))
+    scheduleReload()
+    requestAnimationFrame(() => {
+      document
+        .querySelector(`[data-group-name="${CSS.escape(name)}"]`)
+        ?.scrollIntoView({ block: 'nearest' })
+    })
+  }
+
   const confirmCreateProject = () => {
     const target = createProject
-    setCreateProject(null)
     if (!target) return
+    if (target.id === null) {
+      if (target.draft.trim()) void createEmptyProject(target.draft)
+      return
+    }
+    setCreateProject(null)
     const name = sanitizeProjectName(target.draft)
     if (!name) return
     // Bulk review still edits a pending suggestion; preview applies the move immediately.
@@ -2763,10 +2802,23 @@ export function LibraryPage() {
             </button>
           </div>
 
-          {hasEntries && (groupBy !== 'project' || projectGroups.length > 0) ? (
+          {(groupBy === 'project' ? loaded : hasEntries) ? (
             <div className="library-sidebar__section">
-              <div className="library-sidebar__section-label">
-                {groupBy === 'project' ? 'Projects' : 'Captures'}
+              <div className="library-sidebar__section-head">
+                <div className="library-sidebar__section-label">
+                  {groupBy === 'project' ? 'Projects' : 'Captures'}
+                </div>
+                {groupBy === 'project' ? (
+                  <button
+                    type="button"
+                    className="library-sidebar__section-action"
+                    title="Create project"
+                    aria-label="Create project"
+                    onClick={() => setCreateProject({ id: null, draft: '' })}
+                  >
+                    <PlusIcon />
+                  </button>
+                ) : null}
               </div>
               {groupBy === 'project'
                 ? projectGroups.map((group) => {
@@ -3224,18 +3276,32 @@ export function LibraryPage() {
       {createProject ? (
         <div className="modal-backdrop" onMouseDown={() => setCreateProject(null)}>
           <div className="modal-card" onMouseDown={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="modal-close"
+              title="Close"
+              aria-label="Close"
+              onClick={() => setCreateProject(null)}
+            >
+              <Cross2Icon />
+            </button>
             <h3>New Project</h3>
             <input
               className="field"
               autoFocus
               placeholder="Project name"
               value={createProject.draft}
-              onChange={(e) => setCreateProject({ ...createProject, draft: e.target.value })}
+              onChange={(e) => setCreateProject({ ...createProject, draft: e.target.value, error: undefined })}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') confirmCreateProject()
                 if (e.key === 'Escape') setCreateProject(null)
               }}
             />
+            {createProject.error ? (
+              <p className="modal-error" role="alert">
+                {createProject.error}
+              </p>
+            ) : null}
             <div className="modal-actions" style={{ marginTop: 'var(--space-md)' }}>
               <button type="button" className="btn" onClick={() => setCreateProject(null)}>
                 Cancel

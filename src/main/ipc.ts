@@ -41,6 +41,7 @@ import {
   saveLibraryChatThread
 } from './storage/libraryChatStore'
 import {
+  createProject,
   deleteCapture,
   deleteProject,
   getCapture,
@@ -138,6 +139,11 @@ export function registerIpc(): void {
     browseLibraryFolder(relativePath || '', view || 'all')
   )
   ipcMain.handle(IPC.libraryListProjects, () => listProjectFolders())
+  ipcMain.handle(IPC.libraryCreateProject, (_e, name: string) => {
+    const result = createProject(name)
+    if (result.ok) refreshTrayMenu()
+    return result
+  })
   ipcMain.handle(IPC.libraryRenameProject, (_e, from: string, to: string) => {
     const result = renameProject(from, to)
     if (result.ok) {

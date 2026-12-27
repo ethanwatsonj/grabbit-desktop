@@ -8,6 +8,7 @@ import { v4 as uuidv4 } from 'uuid'
 import type {
   CaptureKind,
   CaptureRecord,
+  CreateProjectResult,
   DeleteCaptureResult,
   HistoryManifest,
   ImportImageInput,
@@ -973,6 +974,22 @@ function collectMediaPaths(dir: string, depth = 0): string[] {
     if (entry.isFile()) out.push(full)
   }
   return out
+}
+
+/** Create an empty project folder under the destination root. */
+export function createProject(rawName: string): CreateProjectResult {
+  const name = sanitizeProjectFolderName(rawName)
+  if (!name) return { ok: false, reason: 'invalid' }
+  const destRoot = resolveDestination()
+  try {
+    fs.mkdirSync(destRoot, { recursive: true })
+    fs.mkdirSync(path.join(destRoot, name))
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return { ok: false, reason: 'exists' }
+    console.error('[grabbit] create project failed', name, err)
+    return { ok: false, reason: 'failed' }
+  }
+  return { ok: true, name }
 }
 
 export type RenameProjectResult =

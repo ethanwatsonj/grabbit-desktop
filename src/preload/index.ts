@@ -17,6 +17,7 @@ const api = {
   libraryBrowse: (relativePath: string, view: string) =>
     ipcRenderer.invoke(IPC.libraryBrowse, relativePath, view),
   libraryListProjects: () => ipcRenderer.invoke(IPC.libraryListProjects),
+  libraryCreateProject: (name: string) => ipcRenderer.invoke(IPC.libraryCreateProject, name),
   libraryRenameProject: (from: string, to: string) =>
     ipcRenderer.invoke(IPC.libraryRenameProject, from, to),
   libraryMergeProjects: (from: string, to: string) =>

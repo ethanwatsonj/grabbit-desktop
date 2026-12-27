@@ -4578,6 +4578,36 @@ button {
   user-select: none;
 }
 
+.library-sidebar__section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--space-sm) var(--space-xs);
+}
+
+.library-sidebar__section-head > .library-sidebar__section-label {
+  padding: 0;
+}
+
+/* Negative margins keep the row as tall as a plain section label. */
+.library-sidebar__section-action {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin: -4px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--sidebar-text-muted);
+}
+
+.library-sidebar__section-action:hover {
+  background: var(--soft-fill-hovered);
+  color: var(--sidebar-text);
+}
+
 .library-sidebar__divider {
   height: 1px;
   margin: var(--space-md) var(--library-row-pad-x) var(--space-md)

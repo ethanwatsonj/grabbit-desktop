@@ -619,6 +619,13 @@ function createMockApi(): Window['grabbit'] {
       return { root: MOCK_ROOT, relativePath: normalized, folders, files }
     },
     libraryListProjects: async () => [...state.projects],
+    libraryCreateProject: async (name) => {
+      const trimmed = name.trim()
+      if (!trimmed || sameCI(trimmed, 'None')) return { ok: false, reason: 'invalid' }
+      if (state.projects.some((p) => sameCI(p, trimmed))) return { ok: false, reason: 'exists' }
+      ensureProject(trimmed)
+      return { ok: true, name: trimmed }
+    },
     libraryRenameProject: async (from, to) => {
       const nextName = to.trim()
       if (!nextName || !state.projects.some((p) => sameCI(p, from))) return { ok: false }

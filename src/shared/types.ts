@@ -242,6 +242,10 @@ export interface LibraryChatMessage {
   content: string
 }
 
+export type CreateProjectResult =
+  | { ok: true; name: string }
+  | { ok: false; reason: 'invalid' | 'exists' | 'failed' }
+
 /** Suggested merge of one project folder into another. */
 export interface MergeProjectSuggestion {
   id: string
