@@ -1564,10 +1564,11 @@ export function LibraryPage() {
   /* — moves — */
 
   const moveEntryToProject = useCallback(
-    async (id: string, project: string) => {
+    async (id: string, project: string): Promise<CaptureRecord | null> => {
       const res = (await window.grabbit.historyUpdate(id, { projectTag: project })) as CaptureRecord | null
       if (res) remapId(id, res.id, patchOf(res))
       scheduleReload()
+      return res ?? null
     },
     [remapId, scheduleReload]
   )
@@ -2183,6 +2184,7 @@ export function LibraryPage() {
     setChatMergeNotice({
       from: pending.from,
       into: finalName,
+      remaps,
       token: Date.now()
     })
     scheduleReload()
@@ -2383,6 +2385,26 @@ export function LibraryPage() {
       pinReviewEntry(result.record)
     }
     scheduleReload()
+  }
+
+  /** Trash from a chat card: no undo tombstone or selection change, the chat stays put. */
+  const trashFromChat = async (id: string): Promise<boolean> => {
+    const entry = entriesRef.current.find((e) => e.id === id)
+    if (!entry) return false
+    cancelSuggestions([id])
+    // Drop cached preview bytes before Finder trash (avoids locked-file failures).
+    for (const key of Array.from(dataUrlCache.keys())) {
+      if (key.startsWith(`${entry.path}|`)) dataUrlCache.delete(key)
+    }
+    const result = (await window.grabbit.historyDelete(id)) as DeleteCaptureResult
+    if (result?.ok) {
+      removeRow(id)
+      const nextEntries = entriesRef.current.filter((e) => e.id !== id)
+      entriesRef.current = nextEntries
+      setEntries(nextEntries)
+    }
+    scheduleReload()
+    return Boolean(result?.ok)
   }
 
   const openCapture = (entry: CaptureRecord) => commitSelection(new Set([entry.id]), entry.id)
@@ -3057,6 +3079,7 @@ export function LibraryPage() {
         {chatOpen ? (
           <LibraryChatPanel
             entries={entries}
+            projects={projectOptions}
             lastMerged={chatMergeNotice}
             request={chatRequest}
             loadingChatIds={loadingChatIds}
@@ -3072,6 +3095,11 @@ export function LibraryPage() {
               const res = await commitRename(name, { id })
               return res ? { id: res.id, name: nameOf(res) } : null
             }}
+            onMoveFile={async (id, project) => {
+              const res = await moveEntryToProject(id, project)
+              return res ? { id: res.id, name: nameOf(res) } : null
+            }}
+            onTrashFile={trashFromChat}
           />
         ) : showBulkReview ? (
           <MultiSelectPane

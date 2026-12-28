@@ -1,5 +1,5 @@
 /**
- * Library chat — suggests project merges and better file names.
+ * Library chat — suggests project merges, better file names, moves and files to trash.
  * Gemini or Apple FM text; preview capture ids attached after validation.
  */
 import { BrowserWindow, nativeImage } from 'electron'
@@ -31,6 +31,7 @@ import { listCaptures } from '../storage/history'
 import { ensureLocalFile } from '../storage/cloudFile'
 import { ensureVideoCoverImage, isVideoFilePath } from '../storage/videoCover'
 import { geminiGenerateJson, type GeminiImage } from './gemini'
+import { MAX_FILE_ACTIONS, parseMoves, parseTrash } from './chatFileActions'
 import {
   buildRenamePrompt,
   listFilesForChat,
@@ -75,16 +76,28 @@ function buildCorpusPrompt(
 
   const prompt = `You help a macOS user organize screenshot/recording project folders.
 
-Task: answer what the user actually asked about their library. You can suggest two things:
+Task: answer what the user actually asked about their library. You can suggest four things:
 - Better file names, when they ask to rename files or improve names.
+- Moving files to another project folder, when they ask to move, sort or file things, or ask what is in the wrong place.
+- Moving files to the Trash, when they ask to delete, remove or clear out files, or ask what they no longer need.
 - Folder merges, when they ask about merging or tidying folders.
-Otherwise just answer from the list below. Only bring up merges when the user asks about folders. If you cannot do what they asked, say so plainly.
+Otherwise just answer from the list below. Only suggest the kinds the user asked about. A general request to clean up the library can use several kinds. If you cannot do what they asked, say so plainly. The user accepts or dismisses each suggestion, so never say that anything was already moved, trashed, renamed or merged.
 
 File name rules:
 - Put the refs of the files they mean in renameFiles, such as ["f3", "f4"]. Do not write the new names: a second step looks at each image and suggests them.
 - "My files in X" usually means the files in folder X.
 - If they want names but it is unclear which files they mean, leave renameFiles empty and ask in reply.
 - Otherwise renameFiles is an empty array.
+
+Move rules:
+- Put them in moveFiles. file is a ref from the list. to is an EXISTING folder below that the file is not already in. If they name a folder that does not exist, say so in reply and leave it out.
+- When they say exactly which files go where, do that. Otherwise only suggest moves where the file name clearly fits the other folder better.
+
+Trash rules:
+- Put them in trashFiles. file is a ref from the list.
+- When they say exactly which files to trash, suggest those. Otherwise be careful: only suggest files whose names clearly show a duplicate, a test or an accident. You only see names, so if nothing is clear, say that and return an empty array.
+- Never put one file in both moveFiles and trashFiles.
+- At most ${MAX_FILE_ACTIONS} moveFiles and ${MAX_FILE_ACTIONS} trashFiles. If more would fit, say so in reply. reason is one short sentence for each.
 
 Merge rules:
 - Only suggest merges between EXISTING project folders listed below (from / into). Do not invent those two names.
@@ -93,7 +106,7 @@ Merge rules:
 - from / into = the two existing folders to combine.
 - name = resulting project name after merge: prefer the clearer of the two, OR a short name that represents both. If inventing a combined name, keep it concise and do not reuse any other existing folder name.
 - Keep reply to 1–3 short sentences. reason is one short sentence per suggestion.
-- Return JSON only: { "reply": string, "renameFiles": [string], "suggestions": [ { "from": string, "into": string, "name": string, "reason": string } ] }
+- Return JSON only: { "reply": string, "renameFiles": [string], "moveFiles": [ { "file": string, "to": string, "reason": string } ], "trashFiles": [ { "file": string, "reason": string } ], "suggestions": [ { "from": string, "into": string, "name": string, "reason": string } ] }
 - At most ${MAX_SUGGESTIONS} suggestions.
 
 Destination root: ${root}
@@ -177,7 +190,10 @@ function resolveResultName(
   return cleaned
 }
 
-function parseChatJson(raw: Record<string, unknown> | null): {
+function parseChatJson(
+  raw: Record<string, unknown> | null,
+  hasFileSuggestions: boolean
+): {
   reply: string
   rawSuggestions: Array<{ from: string; into: string; name: string; reason: string }>
 } | null {
@@ -200,9 +216,11 @@ function parseChatJson(raw: Record<string, unknown> | null): {
       reason: reason || 'These look like the same project.'
     })
   }
-  if (!reply && rawSuggestions.length === 0) return null
+  if (!reply && rawSuggestions.length === 0 && !hasFileSuggestions) return null
   return {
-    reply: reply || (rawSuggestions.length ? 'Here are projects you could merge.' : 'Nothing obvious to merge.'),
+    reply:
+      reply ||
+      (rawSuggestions.length ? 'Here are projects you could merge.' : 'Here is what I would change.'),
     rawSuggestions
   }
 }
@@ -331,31 +349,51 @@ export async function askLibraryChat(
         errors.push(`${attempt.provider}: ${raw.error}`)
         continue
       }
-      const parsed = parseChatJson(raw.json)
+      const projects = listProjectFolders()
+      const allTrashes = parseTrash(raw.json.trashFiles, built.refs)
+      const trashedIds = new Set(allTrashes.map((t) => t.captureId))
+      const trashes = allTrashes.slice(0, MAX_FILE_ACTIONS)
+      const moves = parseMoves(raw.json.moveFiles, built.refs, projects, trashedIds).slice(
+        0,
+        MAX_FILE_ACTIONS
+      )
+      const picked = pickRenameTargets(raw.json.renameFiles, built.refs).filter(
+        ([, file]) => !trashedIds.has(file.id)
+      )
+      const parsed = parseChatJson(
+        raw.json,
+        trashes.length > 0 || moves.length > 0 || picked.length > 0
+      )
       if (!parsed) {
         errors.push(`${attempt.provider}: unparseable response`)
         continue
       }
-      const picked = pickRenameTargets(raw.json.renameFiles, built.refs)
-      if (picked.length > 0) {
-        // Naming sends the images themselves, so never do it when Apple FM was chosen.
-        if (preferred === 'appleFM' || !geminiReady) {
-          return {
-            ok: false,
-            error:
-              'Name suggestions in chat need Gemini, because it looks at each image. Pick Gemini in the model menu and ask again.'
-          }
-        }
-        return await suggestRenames(picked, trimmed, built.prior)
-      }
-      const projects = listProjectFolders()
       const suggestions = attachPreviews(parsed.rawSuggestions, projects)
-      return {
-        ok: true,
+      const answer = {
+        ok: true as const,
         reply: parsed.reply,
         suggestions,
+        moves,
+        trashes,
         provider: attempt.provider
       }
+      if (picked.length === 0) return answer
+
+      const hasOthers = suggestions.length + moves.length + trashes.length > 0
+      // Naming sends the images themselves, so never do it when Apple FM was chosen.
+      const named: LibraryChatAskResult =
+        preferred === 'appleFM' || !geminiReady
+          ? {
+              ok: false,
+              error:
+                'Name suggestions in chat need Gemini, because it looks at each image. Pick Gemini in the model menu and ask again.'
+            }
+          : await suggestRenames(picked, trimmed, built.prior)
+      if (!hasOthers) return named
+      // Keep the other suggestions even when naming failed.
+      return named.ok
+        ? { ...answer, reply: `${parsed.reply} ${named.reply}`, renames: named.renames }
+        : { ...answer, reply: `${parsed.reply} ${named.error}` }
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err)
       errors.push(`${attempt.provider}: ${detail}`)
@@ -380,6 +418,15 @@ function buildChatTitlePrompt(messages: LibraryChatThreadMessage[]): string {
     if (m.renames && m.renames.length > 0) {
       const done = m.renames.filter((r) => r.status === 'accepted').length
       lines.push(`Suggested new names for ${m.renames.length} files (${done} renamed so far)`)
+    }
+    if (m.moves && m.moves.length > 0) {
+      const done = m.moves.filter((r) => r.status === 'accepted').length
+      const targets = Array.from(new Set(m.moves.map((r) => r.to))).slice(0, 3).join(', ')
+      lines.push(`Suggested moving ${m.moves.length} files to ${targets} (${done} moved so far)`)
+    }
+    if (m.trashes && m.trashes.length > 0) {
+      const done = m.trashes.filter((r) => r.status === 'accepted').length
+      lines.push(`Suggested trashing ${m.trashes.length} files (${done} trashed so far)`)
     }
     if (m.suggestions && m.suggestions.length > 0) {
       const pending = m.suggestions.filter((s) => s.status === 'pending')

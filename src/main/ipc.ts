@@ -160,8 +160,8 @@ export function registerIpc(): void {
     }
     return result
   })
-  ipcMain.handle(IPC.libraryMergeProjects, (_e, from: string, to: string) => {
-    const result = mergeProjects(from, to)
+  ipcMain.handle(IPC.libraryMergeProjects, async (_e, from: string, to: string) => {
+    const result = await mergeProjects(from, to)
     if (result.ok) {
       renameTidyFeedbackProject(from, to)
       for (const { fromId, toId } of result.remaps) remapToTidyId(fromId, toId)

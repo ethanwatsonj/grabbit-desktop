@@ -15,8 +15,10 @@ import type {
   LibraryChatThreadMessage,
   LibraryChatThreadSummary,
   MergeProjectSuggestion,
+  MoveFileSuggestion,
   OrganizingStyleProvider,
-  RenameFileSuggestion
+  RenameFileSuggestion,
+  TrashFileSuggestion
 } from '../../../shared/types'
 import { SoftDropdown, SoftDropdownRow } from '../design/SoftDropdown'
 import {
@@ -26,17 +28,30 @@ import {
   MicIcon
 } from '../design/Icons'
 import { RabbitHopLoader } from '../design/RabbitHopLoader'
-
-type SuggestionStatus = 'pending' | 'dismissed' | 'accepted'
+import {
+  MergeSuggestionCard,
+  MoveSuggestionCard,
+  RenameSuggestionCard,
+  sameProjectName,
+  SuggestionKindIcon,
+  TrashSuggestionCard,
+  type SuggestionKind,
+  type WithStatus
+} from './ChatSuggestionCard'
 
 type ThreadItem = {
   id: string
   role: 'user' | 'assistant' | 'system'
   content: string
   createdAt: number
-  suggestions?: Array<MergeProjectSuggestion & { status: SuggestionStatus }>
-  renames?: Array<RenameFileSuggestion & { status: SuggestionStatus }>
+  suggestions?: Array<WithStatus<MergeProjectSuggestion>>
+  renames?: Array<WithStatus<RenameFileSuggestion>>
+  moves?: Array<WithStatus<MoveFileSuggestion>>
+  trashes?: Array<WithStatus<TrashFileSuggestion>>
 }
+
+/** Suggestions about one file, keyed by where they live on a thread item. */
+type FileSuggestionKey = 'renames' | 'moves' | 'trashes'
 
 function toThreadItems(messages: LibraryChatThreadMessage[]): ThreadItem[] {
   return messages.map((m) => ({
@@ -45,7 +60,9 @@ function toThreadItems(messages: LibraryChatThreadMessage[]): ThreadItem[] {
     content: m.content,
     createdAt: m.createdAt,
     suggestions: m.suggestions,
-    renames: m.renames
+    renames: m.renames,
+    moves: m.moves,
+    trashes: m.trashes
   }))
 }
 
@@ -56,13 +73,17 @@ function toPersistedMessages(items: ThreadItem[]): LibraryChatThreadMessage[] {
     content: m.content,
     createdAt: m.createdAt,
     ...(m.suggestions?.length ? { suggestions: m.suggestions } : {}),
-    ...(m.renames?.length ? { renames: m.renames } : {})
+    ...(m.renames?.length ? { renames: m.renames } : {}),
+    ...(m.moves?.length ? { moves: m.moves } : {}),
+    ...(m.trashes?.length ? { trashes: m.trashes } : {})
   }))
 }
 
 export type LibraryChatMergeNotice = {
   from: string
   into: string
+  /** Capture ids follow the file path, so a merge changes them. */
+  remaps: Array<{ fromId: string; toId: string }>
   token: number
 }
 
@@ -89,7 +110,24 @@ type SpeechRecognitionLike = {
   stop: () => void
 }
 
-const MERGE_PREPROMPT = 'Suggest projects to merge.'
+const PREPROMPTS: Array<{ kind: SuggestionKind; label: string; prompt: string }> = [
+  { kind: 'merge', label: 'Merge projects', prompt: 'Suggest projects to merge.' },
+  {
+    kind: 'rename',
+    label: 'Rename files',
+    prompt: 'Suggest better names for the files with the least clear names.'
+  },
+  {
+    kind: 'move',
+    label: 'Move files',
+    prompt: 'Suggest files that belong in a different project.'
+  },
+  {
+    kind: 'trash',
+    label: 'Trash files',
+    prompt: 'Suggest files I could move to the Trash.'
+  }
+]
 
 function newId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
@@ -97,193 +135,6 @@ function newId(): string {
 
 function providerLabel(provider: OrganizingStyleProvider): string {
   return provider === 'appleFM' ? 'Apple FM' : 'Gemini'
-}
-
-function coverPath(entry: CaptureRecord | undefined): string | null {
-  if (!entry) return null
-  return entry.thumbnailPath ?? entry.path
-}
-
-function PreviewThumb({ entry }: { entry: CaptureRecord | undefined }) {
-  const path = coverPath(entry)
-  const [url, setUrl] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!path) {
-      setUrl(null)
-      return
-    }
-    let cancelled = false
-    void (async () => {
-      try {
-        const next = await window.grabbit.readFileDataUrl(path, { allowDownload: false })
-        if (cancelled) return
-        if (typeof next === 'string' && next) setUrl(next)
-        else setUrl(null)
-      } catch {
-        if (!cancelled) setUrl(null)
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [path])
-
-  return (
-    <span className="library-chat-merge__thumb">
-      {url ? <img src={url} alt="" draggable={false} /> : <span className="library-chat-merge__thumb-empty" />}
-    </span>
-  )
-}
-
-function sameProjectName(a: string, b: string): boolean {
-  return a.localeCompare(b, undefined, { sensitivity: 'base' }) === 0
-}
-
-function MergeSuggestionCard({
-  suggestion,
-  entriesById,
-  onAccept,
-  onDismiss
-}: {
-  suggestion: MergeProjectSuggestion & { status: SuggestionStatus }
-  entriesById: Map<string, CaptureRecord>
-  onAccept: () => void
-  onDismiss: () => void
-}) {
-  const resultName = suggestion.name || suggestion.into
-
-  if (suggestion.status === 'dismissed') {
-    return (
-      <div className="library-chat-merge is-dismissed">
-        <p className="library-chat-merge__status">Dismissed</p>
-      </div>
-    )
-  }
-  if (suggestion.status === 'accepted') {
-    return (
-      <div className="library-chat-merge is-accepted">
-        <p className="library-chat-merge__status">
-          Merged “{suggestion.from}” and “{suggestion.into}” → “{resultName}”
-        </p>
-      </div>
-    )
-  }
-
-  const fromThumbs = suggestion.previewFromIds
-    .map((id) => entriesById.get(id))
-    .filter(Boolean)
-    .slice(0, 4) as CaptureRecord[]
-  const intoThumbs = suggestion.previewIntoIds
-    .map((id) => entriesById.get(id))
-    .filter(Boolean)
-    .slice(0, 4) as CaptureRecord[]
-
-  return (
-    <div className="library-chat-merge">
-      <p className="library-chat-merge__label">
-        Merge {suggestion.from} and {suggestion.into} → {resultName}
-      </p>
-      <div className="library-chat-merge__body">
-        <div className="library-chat-merge__projects">
-          <div className="library-chat-merge__side">
-            <div className="library-chat-merge__thumbs">
-              {fromThumbs.length > 0 ? (
-                fromThumbs.map((e) => <PreviewThumb key={e.id} entry={e} />)
-              ) : (
-                <span className="library-chat-merge__empty">No previews</span>
-              )}
-            </div>
-          </div>
-          <div className="library-chat-merge__arrow" aria-hidden>
-            →
-          </div>
-          <div className="library-chat-merge__side">
-            <div className="library-chat-merge__thumbs">
-              {intoThumbs.length > 0 ? (
-                intoThumbs.map((e) => <PreviewThumb key={e.id} entry={e} />)
-              ) : (
-                <span className="library-chat-merge__empty">No previews</span>
-              )}
-            </div>
-          </div>
-        </div>
-        {suggestion.reason ? <p className="library-chat-merge__reason">{suggestion.reason}</p> : null}
-        <div className="library-chat-merge__actions">
-          <button type="button" className="btn" onClick={onDismiss}>
-            Dismiss
-          </button>
-          <button type="button" className="btn solid" onClick={onAccept}>
-            Accept
-          </button>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-function RenameSuggestionCard({
-  suggestion,
-  entry,
-  onAccept,
-  onDismiss
-}: {
-  suggestion: RenameFileSuggestion & { status: SuggestionStatus }
-  entry: CaptureRecord | undefined
-  onAccept: () => Promise<void>
-  onDismiss: () => void
-}) {
-  const [busy, setBusy] = useState(false)
-
-  if (suggestion.status !== 'pending') {
-    return (
-      <div className={`library-chat-merge is-${suggestion.status}`}>
-        <p className="library-chat-merge__status">
-          {suggestion.status === 'accepted'
-            ? `Renamed “${suggestion.currentName}” → “${suggestion.name}”`
-            : `Kept “${suggestion.currentName}”`}
-        </p>
-      </div>
-    )
-  }
-
-  return (
-    <div className="library-chat-merge">
-      <p className="library-chat-merge__label" title={suggestion.currentName}>
-        Rename {suggestion.currentName}
-      </p>
-      <div className="library-chat-merge__body">
-        <div className="library-chat-rename">
-          <PreviewThumb entry={entry} />
-          <div className="library-chat-rename__text">
-            <p className="library-chat-rename__name">{suggestion.name}</p>
-            {suggestion.reason ? (
-              <p className="library-chat-rename__reason">{suggestion.reason}</p>
-            ) : null}
-          </div>
-        </div>
-        {entry ? null : (
-          <p className="library-chat-merge__reason">This file was moved, renamed or deleted.</p>
-        )}
-        <div className="library-chat-merge__actions">
-          <button type="button" className="btn" onClick={onDismiss}>
-            Dismiss
-          </button>
-          <button
-            type="button"
-            className="btn solid"
-            disabled={!entry || busy}
-            onClick={() => {
-              setBusy(true)
-              void onAccept().finally(() => setBusy(false))
-            }}
-          >
-            Accept
-          </button>
-        </div>
-      </div>
-    </div>
-  )
 }
 
 function getSpeechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
@@ -294,11 +145,33 @@ function getSpeechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null
 }
 
+/** Point suggestions at a file's new id after its path changed. */
+function repointFile(items: ThreadItem[], fromId: string, toId: string): ThreadItem[] {
+  if (fromId === toId) return items
+  const file = <T extends { captureId: string }>(list?: T[]): T[] | undefined =>
+    list?.map((s) => (s.captureId === fromId ? { ...s, captureId: toId } : s))
+  const ids = (list: string[]): string[] => list.map((id) => (id === fromId ? toId : id))
+  return items.map((item) => ({
+    ...item,
+    renames: file(item.renames),
+    moves: file(item.moves),
+    trashes: file(item.trashes),
+    suggestions: item.suggestions?.map((s) => ({
+      ...s,
+      previewFromIds: ids(s.previewFromIds),
+      previewIntoIds: ids(s.previewIntoIds)
+    }))
+  }))
+}
+
 export function LibraryChatPanel({
   entries,
+  projects,
   lastMerged,
   onRequestMerge,
   onRenameFile,
+  onMoveFile,
+  onTrashFile,
   request,
   onThreadsChange,
   loadingChatIds,
@@ -306,10 +179,14 @@ export function LibraryChatPanel({
   onReplyReady
 }: {
   entries: CaptureRecord[]
+  projects: string[]
   lastMerged: LibraryChatMergeNotice | null
   onRequestMerge: (from: string, into: string, as?: string) => void
   /** Renames the file and resolves with its new id and name, or null if it failed. */
   onRenameFile: (id: string, name: string) => Promise<{ id: string; name: string } | null>
+  /** Moves the file into a project and resolves with its new id, or null if it failed. */
+  onMoveFile: (id: string, project: string) => Promise<{ id: string; name: string } | null>
+  onTrashFile: (id: string) => Promise<boolean>
   request?: LibraryChatRequest | null
   onThreadsChange?: (threads: LibraryChatThreadSummary[], activeId: string | null) => void
   loadingChatIds?: ReadonlySet<string>
@@ -624,13 +501,24 @@ export function LibraryChatPanel({
     if (!lastMerged) return
     if (handledMergeToken.current === lastMerged.token) return
     handledMergeToken.current = lastMerged.token
-    const { from, into } = lastMerged
+    const { from, into, remaps } = lastMerged
     setThread((prev) => {
-      const next = prev.map((item) => {
-        if (!item.suggestions?.length) return item
+      const repointed = remaps.reduce((items, m) => repointFile(items, m.fromId, m.toId), prev)
+      const next = repointed.map((item) => {
+        if (!item.suggestions?.length && !item.moves?.length) return item
         return {
           ...item,
-          suggestions: item.suggestions.map((s) => {
+          // The merged folder is gone, so waiting moves follow it to the new one.
+          moves: item.moves?.map((m) =>
+            m.status !== 'pending'
+              ? m
+              : {
+                  ...m,
+                  from: sameProjectName(m.from, from) ? into : m.from,
+                  to: sameProjectName(m.to, from) ? into : m.to
+                }
+          ),
+          suggestions: item.suggestions?.map((s) => {
             if (s.status !== 'pending') return s
             const pair = [s.from, s.into]
             const removedInPair = pair.some((p) => sameProjectName(p, from))
@@ -663,7 +551,9 @@ export function LibraryChatPanel({
         // Include the names, so "make the second one shorter" has something to refer to.
         content: [
           m.content,
-          ...(m.renames ?? []).map((r) => `"${r.currentName}" → "${r.name}" (${r.status})`)
+          ...(m.renames ?? []).map((r) => `"${r.currentName}" → "${r.name}" (${r.status})`),
+          ...(m.moves ?? []).map((r) => `Move "${r.fileName}" to ${r.to} (${r.status})`),
+          ...(m.trashes ?? []).map((r) => `Trash "${r.fileName}" (${r.status})`)
         ].join('\n')
       }))
 
@@ -788,7 +678,9 @@ export function LibraryChatPanel({
               ...s,
               status: 'pending' as const
             })),
-            renames: (result.renames ?? []).map((r) => ({ ...r, status: 'pending' as const }))
+            renames: (result.renames ?? []).map((r) => ({ ...r, status: 'pending' as const })),
+            moves: (result.moves ?? []).map((m) => ({ ...m, status: 'pending' as const })),
+            trashes: (result.trashes ?? []).map((t) => ({ ...t, status: 'pending' as const }))
           }
         }
       } catch (err) {
@@ -828,47 +720,74 @@ export function LibraryChatPanel({
     }
   }
 
-  const dismissSuggestion = (messageId: string, suggestionId: string) => {
+  const updateMerge = (id: string, patch: Partial<WithStatus<MergeProjectSuggestion>>) => {
+    setThread((prev) =>
+      prev.map((item) =>
+        item.suggestions
+          ? {
+              ...item,
+              suggestions: item.suggestions.map((s) => (s.id === id ? { ...s, ...patch } : s))
+            }
+          : item
+      )
+    )
+  }
+
+  const updateFileSuggestion = <K extends FileSuggestionKey>(
+    key: K,
+    id: string,
+    patch: Partial<NonNullable<ThreadItem[K]>[number]>
+  ) => {
     setThread((prev) =>
       prev.map((item) => {
-        if (item.id !== messageId || !item.suggestions) return item
-        return {
-          ...item,
-          suggestions: item.suggestions.map((s) =>
-            s.id === suggestionId ? { ...s, status: 'dismissed' as const } : s
-          )
-        }
+        const list = item[key]
+        if (!list) return item
+        return { ...item, [key]: list.map((s) => (s.id === id ? { ...s, ...patch } : s)) }
       })
     )
   }
 
-  const updateRenames = (
-    change: (
-      r: RenameFileSuggestion & { status: SuggestionStatus }
-    ) => RenameFileSuggestion & { status: SuggestionStatus }
-  ) => {
+  const acceptRename = async (suggestion: RenameFileSuggestion): Promise<boolean> => {
+    const res = await onRenameFile(suggestion.captureId, suggestion.name)
+    if (!res) return false
+    updateFileSuggestion('renames', suggestion.id, { status: 'accepted', name: res.name })
     setThread((prev) =>
-      prev.map((item) => (item.renames ? { ...item, renames: item.renames.map(change) } : item))
+      repointFile(prev, suggestion.captureId, res.id).map((item) => ({
+        ...item,
+        // Other offers for this file should show its new name.
+        renames: item.renames?.map((r) =>
+          r.captureId === res.id && r.status === 'pending' ? { ...r, currentName: res.name } : r
+        ),
+        moves: item.moves?.map((m) =>
+          m.captureId === res.id && m.status === 'pending' ? { ...m, fileName: res.name } : m
+        ),
+        trashes: item.trashes?.map((t) =>
+          t.captureId === res.id && t.status === 'pending' ? { ...t, fileName: res.name } : t
+        )
+      }))
     )
+    return true
   }
 
-  const acceptRename = async (suggestion: RenameFileSuggestion) => {
-    const res = await onRenameFile(suggestion.captureId, suggestion.name)
-    if (!res) return
-    updateRenames((r) => {
-      if (r.id === suggestion.id) {
-        return { ...r, status: 'accepted', captureId: res.id, name: res.name }
-      }
-      // Ids follow the file path, so keep other offers for this file pointing at it.
-      if (r.captureId === suggestion.captureId) {
-        return {
-          ...r,
-          captureId: res.id,
-          currentName: r.status === 'pending' ? res.name : r.currentName
-        }
-      }
-      return r
-    })
+  const acceptMove = async (suggestion: MoveFileSuggestion): Promise<boolean> => {
+    const res = await onMoveFile(suggestion.captureId, suggestion.to)
+    if (!res) return false
+    updateFileSuggestion('moves', suggestion.id, { status: 'accepted' })
+    setThread((prev) =>
+      repointFile(prev, suggestion.captureId, res.id).map((item) => ({
+        ...item,
+        moves: item.moves?.map((m) =>
+          m.captureId === res.id && m.status === 'pending' ? { ...m, from: suggestion.to } : m
+        )
+      }))
+    )
+    return true
+  }
+
+  const acceptTrash = async (suggestion: TrashFileSuggestion): Promise<boolean> => {
+    if (!(await onTrashFile(suggestion.captureId))) return false
+    updateFileSuggestion('trashes', suggestion.id, { status: 'accepted' })
+    return true
   }
 
   const stopListening = () => {
@@ -1058,14 +977,18 @@ export function LibraryChatPanel({
         <div className="library-chat__landing">
           <h1 className="library-chat__landing-title">What should we tidy?</h1>
           <div className="library-chat__preprompts">
-            <button
-              type="button"
-              className="library-chat__preprompt"
-              disabled={pending || !ready}
-              onClick={() => void send(MERGE_PREPROMPT)}
-            >
-              Suggest projects to merge
-            </button>
+            {PREPROMPTS.map((p) => (
+              <button
+                key={p.kind}
+                type="button"
+                className="library-chat__preprompt"
+                disabled={pending || !ready}
+                onClick={() => void send(p.prompt)}
+              >
+                <SuggestionKindIcon kind={p.kind} />
+                {p.label}
+              </button>
+            ))}
           </div>
           {composer}
         </div>
@@ -1092,7 +1015,9 @@ export function LibraryChatPanel({
                 <MergeSuggestionCard
                   key={s.id}
                   suggestion={s}
+                  entries={entries}
                   entriesById={entriesById}
+                  projects={projects}
                   onAccept={() => {
                     const resultName = s.name || s.into
                     if (sameProjectName(resultName, s.from)) {
@@ -1105,7 +1030,8 @@ export function LibraryChatPanel({
                     }
                     onRequestMerge(s.from, s.into, resultName)
                   }}
-                  onDismiss={() => dismissSuggestion(item.id, s.id)}
+                  onDismiss={() => updateMerge(s.id, { status: 'dismissed' })}
+                  onRename={(name) => updateMerge(s.id, { name })}
                 />
               ))}
               {item.renames?.map((r) => (
@@ -1114,9 +1040,26 @@ export function LibraryChatPanel({
                   suggestion={r}
                   entry={entriesById.get(r.captureId)}
                   onAccept={() => acceptRename(r)}
-                  onDismiss={() =>
-                    updateRenames((x) => (x.id === r.id ? { ...x, status: 'dismissed' } : x))
-                  }
+                  onDismiss={() => updateFileSuggestion('renames', r.id, { status: 'dismissed' })}
+                />
+              ))}
+              {item.moves?.map((m) => (
+                <MoveSuggestionCard
+                  key={m.id}
+                  suggestion={m}
+                  entry={entriesById.get(m.captureId)}
+                  projects={projects}
+                  onAccept={() => acceptMove(m)}
+                  onDismiss={() => updateFileSuggestion('moves', m.id, { status: 'dismissed' })}
+                />
+              ))}
+              {item.trashes?.map((t) => (
+                <TrashSuggestionCard
+                  key={t.id}
+                  suggestion={t}
+                  entry={entriesById.get(t.captureId)}
+                  onAccept={() => acceptTrash(t)}
+                  onDismiss={() => updateFileSuggestion('trashes', t.id, { status: 'dismissed' })}
                 />
               ))}
             </div>

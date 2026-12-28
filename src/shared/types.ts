@@ -267,6 +267,25 @@ export interface RenameFileSuggestion {
   reason: string
 }
 
+/** Suggested move of one file into another project, offered in library chat. */
+export interface MoveFileSuggestion {
+  id: string
+  captureId: string
+  fileName: string
+  /** Current project, or empty when the file is not in one. */
+  from: string
+  to: string
+  reason: string
+}
+
+/** Suggested trip to the Trash for one file, offered in library chat. */
+export interface TrashFileSuggestion {
+  id: string
+  captureId: string
+  fileName: string
+  reason: string
+}
+
 export type LibraryChatSuggestionStatus = 'pending' | 'dismissed' | 'accepted'
 
 /** Persisted message in a library chat thread. */
@@ -276,6 +295,8 @@ export interface LibraryChatThreadMessage {
   content: string
   suggestions?: Array<MergeProjectSuggestion & { status: LibraryChatSuggestionStatus }>
   renames?: Array<RenameFileSuggestion & { status: LibraryChatSuggestionStatus }>
+  moves?: Array<MoveFileSuggestion & { status: LibraryChatSuggestionStatus }>
+  trashes?: Array<TrashFileSuggestion & { status: LibraryChatSuggestionStatus }>
   createdAt: number
 }
 
@@ -309,6 +330,8 @@ export type LibraryChatAskResult =
       reply: string
       suggestions: MergeProjectSuggestion[]
       renames?: RenameFileSuggestion[]
+      moves?: MoveFileSuggestion[]
+      trashes?: TrashFileSuggestion[]
       provider: OrganizingStyleProvider
     }
   | { ok: false; error: string }

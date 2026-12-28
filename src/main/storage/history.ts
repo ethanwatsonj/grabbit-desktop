@@ -1005,11 +1005,24 @@ export type MergeProjectResult =
   | { ok: false }
   | { ok: true; from: string; to: string; remaps: Array<{ fromId: string; toId: string }> }
 
+/** True when a folder still holds a file. Finder's own .DS_Store does not count. */
+function hasLeftoverFiles(dir: string): boolean {
+  return fs.readdirSync(dir, { withFileTypes: true }).some((entry) =>
+    entry.isDirectory()
+      ? hasLeftoverFiles(path.join(dir, entry.name))
+      : entry.name !== '.DS_Store'
+  )
+}
+
 /**
  * Merge project folder `from` into `to`: move captures into the target folder,
- * rewrite tags/paths, then remove the source folder.
+ * rewrite tags/paths, then remove the source folder. Files that were not moved, such as
+ * hidden ones, go to the Trash with it.
  */
-export function mergeProjects(fromName: string, toName: string): MergeProjectResult {
+export async function mergeProjects(
+  fromName: string,
+  toName: string
+): Promise<MergeProjectResult> {
   const from = sanitizeProjectFolderName(fromName)
   const to = sanitizeProjectFolderName(toName)
   if (!from || !to) return { ok: false }
@@ -1091,9 +1104,11 @@ export function mergeProjects(fromName: string, toName: string): MergeProjectRes
 
   if (oldExists) {
     try {
-      fs.rmSync(oldDir, { recursive: true, force: true })
-    } catch {
-      /* source may already be empty / gone */
+      if (hasLeftoverFiles(oldDir)) await moveToTrash(oldDir)
+      else fs.rmSync(oldDir, { recursive: true, force: true })
+    } catch (err) {
+      // Leave the folder where it is rather than lose what is in it.
+      console.warn('[grabbit] merged folder was not removed', oldDir, err)
     }
   }
 

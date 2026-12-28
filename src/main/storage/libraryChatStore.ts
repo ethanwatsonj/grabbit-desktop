@@ -10,7 +10,9 @@ import type {
   LibraryChatThreadMessage,
   LibraryChatThreadSummary,
   MergeProjectSuggestion,
-  RenameFileSuggestion
+  MoveFileSuggestion,
+  RenameFileSuggestion,
+  TrashFileSuggestion
 } from '../../shared/types'
 
 type TitleSource = 'fallback' | 'appleFM'
@@ -80,7 +82,11 @@ export function chatTitleDigest(messages: LibraryChatThreadMessage[]): string {
     const renames = m.renames?.length
       ? `:r${m.renames.length}:${m.renames.filter((r) => r.status === 'accepted').length}`
       : ''
-    parts.push(`${m.id}:${m.role}:${sugCount}:${acceptedCount}${renames}`)
+    const fileActions = [...(m.moves ?? []), ...(m.trashes ?? [])]
+    const actions = fileActions.length
+      ? `:a${fileActions.length}:${fileActions.filter((a) => a.status === 'accepted').length}`
+      : ''
+    parts.push(`${m.id}:${m.role}:${sugCount}:${acceptedCount}${renames}${actions}`)
   }
   return parts.join('|')
 }
@@ -129,6 +135,34 @@ function normalizeRename(
   }
 }
 
+function normalizeTrash(
+  raw: unknown
+): (TrashFileSuggestion & { status: LibraryChatSuggestionStatus }) | null {
+  if (!raw || typeof raw !== 'object') return null
+  const row = raw as Record<string, unknown>
+  const text = (key: string): string => (typeof row[key] === 'string' ? (row[key] as string) : '')
+  const id = text('id')
+  const captureId = text('captureId')
+  if (!id || !captureId) return null
+  return {
+    id,
+    captureId,
+    fileName: text('fileName'),
+    reason: text('reason'),
+    status: normalizeStatus(row.status)
+  }
+}
+
+function normalizeMove(
+  raw: unknown
+): (MoveFileSuggestion & { status: LibraryChatSuggestionStatus }) | null {
+  const base = normalizeTrash(raw)
+  if (!base) return null
+  const row = raw as Record<string, unknown>
+  if (typeof row.to !== 'string' || !row.to) return null
+  return { ...base, from: typeof row.from === 'string' ? row.from : '', to: row.to }
+}
+
 function normalizeSuggestion(
   raw: unknown
 ): (MergeProjectSuggestion & { status: LibraryChatSuggestionStatus }) | null {
@@ -170,13 +204,21 @@ function normalizeMessage(raw: unknown): LibraryChatThreadMessage | null {
   const renames = Array.isArray(row.renames)
     ? row.renames.map(normalizeRename).filter((r): r is NonNullable<typeof r> => Boolean(r))
     : []
+  const moves = Array.isArray(row.moves)
+    ? row.moves.map(normalizeMove).filter((m): m is NonNullable<typeof m> => Boolean(m))
+    : []
+  const trashes = Array.isArray(row.trashes)
+    ? row.trashes.map(normalizeTrash).filter((t): t is NonNullable<typeof t> => Boolean(t))
+    : []
   return {
     id,
     role,
     content,
     createdAt,
     ...(suggestions && suggestions.length ? { suggestions } : {}),
-    ...(renames.length ? { renames } : {})
+    ...(renames.length ? { renames } : {}),
+    ...(moves.length ? { moves } : {}),
+    ...(trashes.length ? { trashes } : {})
   }
 }
 

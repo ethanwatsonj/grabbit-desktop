@@ -214,7 +214,7 @@ function createInitialState(): MockState {
   const imgBilling = makePricingSvg()
   const imgCode = makeCodeSvg()
   const imgPoster = makePosterSvg('#fb923c', '#f43f5e', 'Autumn Launch', 'Hero exploration · v3')
-  const imgMobile = makePosterSvg('#0ea5e9', '#6366f1', 'iOS Capture Sheet', 'Quick tag & share flow')
+  const imgMobile = makePosterSvg('#0ea5e9', '#6366f1', 'iOS Capture Sheet', 'Quick tag and share flow')
   const imgWire = makeWireframeSvg('Onboarding Split Layout')
   const imgRevenue = makeDashboardSvg('#16a34a', 'Workspace Usage', 'Weekly active teams')
   const imgToast = makePosterSvg('#14b8a6', '#0f766e', 'Saved to Grabbit', 'Click to annotate')
@@ -954,6 +954,41 @@ function createMockApi(): Window['grabbit'] {
             name: `${c.projectTag ?? 'Capture'} Example Name ${i + 1}`,
             reason: 'Says what the screen shows.'
           })),
+          provider: 'gemini'
+        }
+      }
+      if (/\b(trash|delete)/.test(lower)) {
+        return {
+          ok: true,
+          reply: 'One file looks like an accident.',
+          suggestions: [],
+          trashes: state.captures
+            .filter((c) => c.windowSignature?.appName === 'Dock')
+            .map((c) => ({
+              id: `trash-${Date.now()}`,
+              captureId: c.id,
+              fileName: c.displayName ?? c.id,
+              reason: 'This is an accidental crop of the Dock.'
+            })),
+          provider: 'gemini'
+        }
+      }
+      if (/\b(move|belong)/.test(lower)) {
+        return {
+          ok: true,
+          reply: 'This one fits better with your brand files.',
+          suggestions: [],
+          moves: state.captures
+            .filter((c) => c.projectTag === 'Marketing')
+            .slice(0, 1)
+            .map((c) => ({
+              id: `move-${Date.now()}`,
+              captureId: c.id,
+              fileName: c.displayName ?? c.id,
+              from: c.projectTag ?? '',
+              to: 'Brand',
+              reason: 'It shows brand artwork rather than campaign material.'
+            })),
           provider: 'gemini'
         }
       }

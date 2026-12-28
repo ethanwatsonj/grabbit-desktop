@@ -18,6 +18,7 @@ import {
   CropIcon as RadixCropIcon,
   Cross2Icon as RadixCross2Icon,
   CursorArrowIcon as RadixCursorArrowIcon,
+  CursorTextIcon as RadixCursorTextIcon,
   DesktopIcon as RadixDesktopIcon,
   DotFilledIcon as RadixDotFilledIcon,
   DotsHorizontalIcon as RadixDotsHorizontalIcon,
@@ -26,6 +27,7 @@ import {
   FaceIcon as RadixFaceIcon,
   GearIcon as RadixGearIcon,
   ImageIcon as RadixImageIcon,
+  LayersIcon as RadixLayersIcon,
   ListBulletIcon as RadixListBulletIcon,
   MixerHorizontalIcon as RadixMixerHorizontalIcon,
   PauseIcon as RadixPauseIcon,
@@ -144,6 +146,8 @@ export const SpeakerOffIcon = createIcon(RadixSpeakerOffIcon, 'SpeakerOffIcon')
 export const PlayIcon = createIcon(RadixPlayIcon, 'PlayIcon')
 export const PauseIcon = createIcon(RadixPauseIcon, 'PauseIcon')
 export const CursorArrowIcon = createIcon(RadixCursorArrowIcon, 'CursorArrowIcon')
+export const CursorTextIcon = createIcon(RadixCursorTextIcon, 'CursorTextIcon')
+export const LayersIcon = createIcon(RadixLayersIcon, 'LayersIcon')
 export const Pencil1Icon = createIcon(RadixPencil1Icon, 'Pencil1Icon')
 export const Pencil2Icon = createIcon(RadixPencil2Icon, 'Pencil2Icon')
 export const ArrowTopRightIcon = createIcon(RadixArrowTopRightIcon, 'ArrowTopRightIcon')
@@ -178,6 +182,33 @@ export function FolderIcon({ size = ICON_SIZE, className }: IconProps) {
         clipRule="evenodd"
         d="M1.5 4.5C1.5 3.67157 2.17157 3 3 3H5.08579C5.35101 3 5.60536 3.10536 5.79289 3.29289L6.70711 4.20711C6.89464 4.39464 7.14892 4.5 7.41421 4.5H12C12.8284 4.5 13.5 5.17157 13.5 6V11C13.5 11.8284 12.8284 12.5 12 12.5H3C2.17157 12.5 1.5 11.8284 1.5 11V4.5ZM3 4C2.72386 4 2.5 4.22386 2.5 4.5V11C2.5 11.2761 2.72386 11.5 3 11.5H12C12.2761 11.5 12.5 11.2761 12.5 11V6C12.5 5.72386 12.2761 5.5 12 5.5H7.41421C6.88378 5.5 6.37507 5.28929 6 4.91421L5.08579 4H3Z"
         fill="currentColor"
+      />
+    </svg>
+  )
+}
+
+/** FolderIcon with an arrow pointing in — move to another project. */
+export function FolderMoveIcon({ size = ICON_SIZE, className }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 15 15"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      aria-hidden
+    >
+      <path
+        d="M2 6V4.5a1 1 0 0 1 1-1h2.09a1 1 0 0 1 .7.29l.92.92a1 1 0 0 0 .7.29H12a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-.5"
+        stroke="currentColor"
+        strokeLinecap="round"
+      />
+      <path
+        d="M1 8.5h7M6 6.5l2 2-2 2"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
       />
     </svg>
   )
