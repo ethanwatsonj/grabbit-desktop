@@ -4460,8 +4460,12 @@ button {
   gap: var(--library-icon-gap);
   width: 100%;
   margin: 0;
-  padding: 6px 8px 6px calc(var(--library-align) - var(--library-hover-inset));
-  border: none;
+  /* Same height as project/file rows: 4px row pad + 1px label pad + 1.5px transparent border.
+     A real border, not 6.5px padding, so it rounds the same way on non-Retina displays. */
+  padding: calc(var(--space-xs) + 1px) var(--space-sm) calc(var(--space-xs) + 1px)
+    calc(var(--library-align) - var(--library-hover-inset));
+  border: solid transparent;
+  border-width: 1.5px 0;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--sidebar-text);
