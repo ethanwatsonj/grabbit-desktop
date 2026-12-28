@@ -492,7 +492,9 @@ function emitHistory(): void {
 
 function buildToTidySnapshot(): ToTidySnapshot {
   const candidates = state.captures.filter(
-    (c) => needsTidying(c) && !state.dismissedDraftIds.has(c.id)
+    (c) =>
+      (needsTidying(c) || state.drafts.get(c.id)?.userRequested) &&
+      !state.dismissedDraftIds.has(c.id)
   )
   const drafts: ToTidyDraft[] = []
   for (const c of candidates) {

@@ -221,6 +221,8 @@ interface RowState {
   suggestion: OrganizeSuggestion | null
   /** AO finished with nothing usable — show empty caption once. */
   didCompleteWithoutSuggestion: boolean
+  /** Tidied by hand from the preview — show the suggestion bar without a click. */
+  revealsSuggestion: boolean
   /** null = fall back to the suggestion's name. */
   selectedName: string | null
   /** True after the To Tidy name field accepts or edits a name. */
@@ -242,6 +244,7 @@ function emptyRow(): RowState {
     isLoading: false,
     suggestion: null,
     didCompleteWithoutSuggestion: false,
+    revealsSuggestion: false,
     selectedName: null,
     nameChosen: false,
     selectedProject: null,
@@ -282,6 +285,13 @@ function effectiveProject(row: RowState): string | null {
     ? stripLeadingListMarker(row.suggestion.suggestedProject)
     : ''
   return p ? p : null
+}
+
+/** The name the preview's suggestion bar still has to offer for this capture. */
+function openSuggestedName(entry: CaptureRecord, row: RowState): string | null {
+  if (!row.suggestion) return null
+  const name = effectiveName(row)
+  return name && !sameCI(name, nameOf(entry)) ? name : null
 }
 
 const showsNameEditor = (row: RowState): boolean =>
@@ -896,7 +906,8 @@ export function LibraryPage() {
         if (!row || draftIds.has(id)) continue
         if (row.isAccepting || row.acceptedSnapshot || row.trashed) continue
         const entry = entriesRef.current.find((e) => e.id === id)
-        if (entry && needsTidying(entry) && row.suggestion) {
+        // An open suggestion bar also stays: filing the capture must not drop the name.
+        if (entry && row.suggestion && (needsTidying(entry) || row.revealsSuggestion)) {
           updateRow(id, (r) => {
             r.isLoading = false
           })
@@ -908,6 +919,7 @@ export function LibraryPage() {
             r.isLoading = false
             r.suggestion = null
             r.didCompleteWithoutSuggestion = false
+            r.revealsSuggestion = false
             r.selectedName = null
             r.nameChosen = false
             r.selectedProject = null
@@ -1309,6 +1321,12 @@ export function LibraryPage() {
       if (res) {
         renamed = res
         remapId(entry.id, res.id, patchOf(res))
+        // Name is settled — the suggestion bar stops offering it.
+        if (rowsRef.current[res.id]?.revealsSuggestion) {
+          updateRow(res.id, (r) => {
+            r.selectedName = nameOf(res)
+          })
+        }
         renameUndoRef.current = {
           captureId: res.id,
           previousName,
@@ -1569,11 +1587,19 @@ export function LibraryPage() {
   const moveEntryToProject = useCallback(
     async (id: string, project: string): Promise<CaptureRecord | null> => {
       const res = (await window.grabbit.historyUpdate(id, { projectTag: project })) as CaptureRecord | null
-      if (res) remapId(id, res.id, patchOf(res))
+      if (res) {
+        remapId(id, res.id, patchOf(res))
+        // Folder is settled — keep the chosen one over the suggested one.
+        if (rowsRef.current[res.id]?.revealsSuggestion) {
+          updateRow(res.id, (r) => {
+            r.selectedProject = projectOf(res) ?? ''
+          })
+        }
+      }
       scheduleReload()
       return res ?? null
     },
-    [remapId, scheduleReload]
+    [remapId, scheduleReload, updateRow]
   )
 
   const clearDragState = useCallback(() => {
@@ -1723,6 +1749,37 @@ export function LibraryPage() {
     ensureSuggestions([id])
   }, [showBulkReview, selectedEntry, ensureSuggestions])
 
+  /** Tidy the capture open in the preview and show its suggestion bar when ready. */
+  const tidyOpenCapture = (id: string) => {
+    // Opening an untidied capture already started a quiet run — surface it
+    // rather than letting the toggle cancel it.
+    const isQuietRun = isSuggestionActive(id) && !rowsRef.current[id]?.revealsSuggestion
+    if (!isQuietRun) requestSuggestions([id])
+    const reveals = isSuggestionActive(id)
+    updateRow(id, (r) => {
+      r.revealsSuggestion = reveals
+    })
+  }
+
+  const hideSuggestionBar = useCallback(
+    (id: string) => {
+      updateRow(id, (r) => {
+        r.revealsSuggestion = false
+      })
+      // Drops the suggestion too if its draft already left the queue.
+      hydrateFromToTidy(toTidyRef.current)
+    },
+    [hydrateFromToTidy, updateRow]
+  )
+
+  // The suggested name was taken (or already matched) — put the bar away.
+  useEffect(() => {
+    if (!selectedEntry) return
+    const row = rows[selectedEntry.id]
+    if (!row?.revealsSuggestion || !row.suggestion) return
+    if (!openSuggestedName(selectedEntry, row)) hideSuggestionBar(selectedEntry.id)
+  }, [selectedEntry, rows, hideSuggestionBar])
+
   const setSuggestedName = (name: string, id: string) =>
     updateRow(id, (r) => {
       r.selectedName = name
@@ -1740,6 +1797,7 @@ export function LibraryPage() {
 
   const clearAcceptState = (r: RowState) => {
     r.suggestion = null
+    r.revealsSuggestion = false
     r.didCompleteWithoutSuggestion = false
     r.selectedName = null
     r.nameChosen = false
@@ -3168,7 +3226,9 @@ export function LibraryPage() {
             onCancelRename={() => setRenameTarget(null)}
             onCreateProject={() => beginCreateProject(selectedEntry.id)}
             onMoveToProject={(name) => void moveEntryToProject(selectedEntry.id, name)}
-            onTidy={() => requestSuggestions([selectedEntry.id])}
+            onTidy={() => tidyOpenCapture(selectedEntry.id)}
+            onAcceptName={(name) => void commitRename(name, { id: selectedEntry.id })}
+            onHideSuggestion={() => hideSuggestionBar(selectedEntry.id)}
             onRetake={() => void window.grabbit.captureRegion()}
             onMoveToTrash={() => void moveToTrash(selectedEntry.id, { revealDestination: true })}
             fromToTidy={isPreviewFromToTidy}
@@ -3266,7 +3326,13 @@ export function LibraryPage() {
             <SoftDropdownDivider />
             <SoftDropdownRow
               title="Tidy"
-              onSelect={() => requestSuggestions([contextEntry.id])}
+              onSelect={() => {
+                if (!showBulkReview && selectedEntry?.id === contextEntry.id) {
+                  tidyOpenCapture(contextEntry.id)
+                } else {
+                  requestSuggestions([contextEntry.id])
+                }
+              }}
               onRequestClose={() => setContextMenu(null)}
             />
             <SoftDropdownRow
@@ -3748,6 +3814,8 @@ function PreviewPane({
   onCreateProject,
   onMoveToProject,
   onTidy,
+  onAcceptName,
+  onHideSuggestion,
   onRetake,
   onMoveToTrash,
   fromToTidy = false,
@@ -3768,6 +3836,8 @@ function PreviewPane({
   onCreateProject: () => void
   onMoveToProject: (name: string) => void
   onTidy: () => void
+  onAcceptName: (name: string) => void
+  onHideSuggestion: () => void
   onRetake: () => void
   onMoveToTrash: () => void
   fromToTidy?: boolean
@@ -3785,12 +3855,14 @@ function PreviewPane({
   const committedProject = projectOf(entry)
   const displayedName = nameOf(entry)
   const displayedProject = committedProject ?? NONE_GROUP
-  const suggestedName = effectiveName(row)
   const suggestedProjects = suggestedProjectNames(row)
-  const showsNameSuggestion =
-    Boolean(suggestedName) &&
-    !sameCI(suggestedName as string, displayedName) &&
-    !sameCI(suggestedName as string, renameDraft.trim())
+  const openName = openSuggestedName(entry, row)
+  // Tidied by hand: the bar shows on its own. Otherwise only while renaming.
+  const revealsBar = row.revealsSuggestion && !row.isLoading
+  const barName =
+    openName && (isRenaming ? !sameCI(openName, renameDraft.trim()) : revealsBar)
+      ? openName
+      : null
 
   const isVideo = isRecording(entry)
   const {
@@ -3829,7 +3901,7 @@ function PreviewPane({
         'library-name-cell',
         'titlebar-no-drag',
         isRenaming ? 'is-renaming' : 'is-editable',
-        isRenaming && showsNameSuggestion ? 'has-suggest' : '',
+        barName ? 'has-suggest' : '',
         row.isLoading && !isRenaming ? 'is-secondary' : ''
       ]
         .filter(Boolean)
@@ -3840,7 +3912,6 @@ function PreviewPane({
       }}
     >
       {isRenaming ? (
-        <>
           <input
             className="library-name-cell__input"
             autoFocus
@@ -3867,30 +3938,53 @@ function PreviewPane({
               }
             }}
           />
-          {showsNameSuggestion && suggestedName ? (
-            <div className="library-name-cell__suggest">
-              <span className="library-name-cell__suggest-label">Suggested</span>
-              <button
-                type="button"
-                className="library-name-cell__suggest-chip"
-                title={`Rename to ${suggestedName}`}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  skipCommit.current = true
-                  onRenameDraft(suggestedName)
-                  onCommitRename(suggestedName)
-                }}
-              >
-                {suggestedName}
-              </button>
-            </div>
-          ) : null}
-        </>
       ) : row.isLoading ? (
         <ShimmerText active>{displayedName}</ShimmerText>
       ) : (
         <span className="library-name-cell__text">{displayedName}</span>
       )}
+      {barName ? (
+        <div
+          className="library-name-cell__suggest"
+          role="group"
+          aria-label="Tidy suggestion"
+          title=""
+          onClick={(e) => e.stopPropagation()}
+        >
+          <span className="library-name-cell__suggest-label">Suggested</span>
+          <button
+            type="button"
+            className="library-name-cell__suggest-chip"
+            title={`Rename to ${barName}`}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              if (!isRenaming) {
+                onAcceptName(barName)
+                return
+              }
+              skipCommit.current = true
+              onRenameDraft(barName)
+              onCommitRename(barName)
+            }}
+          >
+            {barName}
+          </button>
+          {revealsBar ? (
+            <button
+              type="button"
+              className="library-name-cell__suggest-dismiss"
+              aria-label="Hide suggestion"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={onHideSuggestion}
+            >
+              <Cross2Icon />
+              <span className="library-name-cell__suggest-tip" aria-hidden>
+                Hide suggestion
+              </span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   )
 

@@ -4935,6 +4935,8 @@ button {
 .library-name-cell.has-suggest {
   position: relative;
   z-index: 3;
+  background: var(--soft-fill);
+  border-color: var(--soft-border);
   /* Stay one line tall so the preview media does not shift. */
   flex-direction: row;
   align-items: center;
@@ -5017,6 +5019,53 @@ button {
 
 .library-name-cell__suggest-chip:hover {
   background: var(--soft-fill-hovered);
+}
+
+.library-name-cell__suggest-dismiss {
+  position: relative;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin: 0 0 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  appearance: none;
+}
+
+.library-name-cell__suggest-dismiss:hover {
+  background: var(--soft-fill-hovered);
+  color: var(--text);
+}
+
+/* Dark neutral hover label, matching .video-annotate-pill__tip */
+.library-name-cell__suggest-tip {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-md);
+  background: var(--toast-dark);
+  color: rgba(255, 255, 255, 0.92);
+  font-family: var(--font);
+  font-size: var(--type-caption);
+  font-weight: 500;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.library-name-cell__suggest-dismiss:hover .library-name-cell__suggest-tip,
+.library-name-cell__suggest-dismiss:focus-visible .library-name-cell__suggest-tip {
+  opacity: 1;
 }
 
 @media (prefers-color-scheme: dark) {
