@@ -329,6 +329,7 @@ export function LibraryChatPanel({
   const [listening, setListening] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const atBottomRef = useRef(true)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const handledMergeToken = useRef<number | null>(null)
   const handledRequestToken = useRef<number | null>(null)
@@ -367,6 +368,7 @@ export function LibraryChatPanel({
   const connectedModels: OrganizingStyleProvider[] = []
   if (ai?.appleFMAvailable) connectedModels.push('appleFM')
   if (ai?.geminiConnected) connectedModels.push('gemini')
+  const isLanding = thread.length === 0 && !pending
   const activeModel =
     model && connectedModels.includes(model)
       ? model
@@ -551,7 +553,20 @@ export function LibraryChatPanel({
     const el = scrollRef.current
     if (!el) return
     el.scrollTop = el.scrollHeight
-  }, [thread, pending])
+    atBottomRef.current = true
+    // Not on every thread change: accepting or dismissing a card should stay in place.
+  }, [chatId, thread.length, pending])
+
+  // The history shrinks as the input grows, so keep the latest message in view.
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const observer = new ResizeObserver(() => {
+      if (atBottomRef.current) el.scrollTop = el.scrollHeight
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [isLanding])
 
   useEffect(() => {
     if (!ready) return
@@ -905,7 +920,6 @@ export function LibraryChatPanel({
 
   const speechAvailable = Boolean(getSpeechRecognitionCtor())
   const canSend = Boolean(draft.trim()) && !pending
-  const isLanding = thread.length === 0 && !pending
 
   const composer = (
     <div className="library-chat__composer">
@@ -913,7 +927,7 @@ export function LibraryChatPanel({
         <textarea
           ref={inputRef}
           className="library-chat__box-input titlebar-no-drag"
-          rows={3}
+          rows={1}
           value={draft}
           disabled={pending || !ready}
           placeholder="Ask about your library…"
@@ -977,17 +991,19 @@ export function LibraryChatPanel({
           </div>
         </div>
       </form>
-      <div className="library-chat__prev titlebar-no-drag">
-        <button
-          type="button"
-          className="btn ghost library-chat__prev-btn"
-          disabled={!ready}
-          aria-haspopup="dialog"
-          onClick={() => setHistoryOpen(true)}
-        >
-          Show previous chats
-        </button>
-      </div>
+      {isLanding ? (
+        <div className="library-chat__prev titlebar-no-drag">
+          <button
+            type="button"
+            className="btn ghost library-chat__prev-btn"
+            disabled={!ready}
+            aria-haspopup="dialog"
+            onClick={() => setHistoryOpen(true)}
+          >
+            Show previous chats
+          </button>
+        </div>
+      ) : null}
     </div>
   )
 
@@ -1060,7 +1076,14 @@ export function LibraryChatPanel({
 
   return (
     <div className="library-chat">
-      <div className="library-chat__scroll" ref={scrollRef}>
+      <div
+        className="library-chat__scroll"
+        ref={scrollRef}
+        onScroll={(e) => {
+          const el = e.currentTarget
+          atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 8
+        }}
+      >
         <div className="library-chat__messages">
           {thread.map((item) => (
             <div key={item.id} className={`library-chat__bubble is-${item.role}`}>
@@ -1108,7 +1131,6 @@ export function LibraryChatPanel({
       </div>
 
       {composer}
-      {historyModal}
     </div>
   )
 }

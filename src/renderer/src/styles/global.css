@@ -6420,7 +6420,6 @@ button {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  gap: var(--space-sm);
   /* Match project / preview detail insets */
   padding: var(--space-md);
   box-sizing: border-box;
@@ -6497,6 +6496,17 @@ button {
   overflow: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) transparent;
+  /* Run behind the input's rounded top, so the fade ends under it instead of
+     leaving a blank strip above it. Most of the fade happens above the input. */
+  --chat-underlap: 12px;
+  --chat-fade: var(--space-xl);
+  margin-bottom: calc(-1 * var(--chat-underlap));
+  mask-image: linear-gradient(
+    to top,
+    transparent,
+    rgb(0 0 0 / 0.2) var(--chat-underlap),
+    #000 calc(var(--chat-underlap) + var(--chat-fade))
+  );
 }
 
 .library-chat__messages {
@@ -6506,7 +6516,10 @@ button {
   width: min(48rem, 100%);
   margin-inline: auto;
   padding-top: 80px;
-  padding-bottom: var(--space-md);
+  /* Keeps the last message clear of the fade when scrolled to the end */
+  padding-bottom: calc(var(--chat-fade) + var(--chat-underlap));
+  /* Sit slightly inside the input below */
+  padding-inline: var(--space-sm);
   box-sizing: border-box;
 }
 
@@ -6694,6 +6707,8 @@ button {
 }
 
 .library-chat__composer {
+  /* Paint above the history that runs behind it */
+  position: relative;
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
@@ -6807,7 +6822,8 @@ button {
 
 .library-chat__box-input {
   width: 100%;
-  min-height: 64px;
+  /* One line, then grows with its text up to the max */
+  min-height: 1.45em;
   max-height: 180px;
   resize: none;
   border: 0;
