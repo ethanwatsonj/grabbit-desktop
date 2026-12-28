@@ -950,7 +950,7 @@ export function renameCaptureFile(id: string, newBaseName: string): CaptureRecor
   return writeCaptureRecord(item, { path: newPath, displayName: path.basename(newPath, ext) })
 }
 
-function sanitizeProjectFolderName(raw: string): string | null {
+export function sanitizeProjectFolderName(raw: string): string | null {
   const cleaned = raw.replace(/[\\/:]+/g, '-').replace(/\s+/g, ' ').trim()
   if (!cleaned || cleaned.startsWith('.') || cleaned.toLowerCase() === 'none') return null
   return cleaned.slice(0, 120)

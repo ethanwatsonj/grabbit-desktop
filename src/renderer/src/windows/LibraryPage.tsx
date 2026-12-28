@@ -27,6 +27,7 @@ import type {
   ToTidySnapshot
 } from '../../../shared/types'
 import { needsTidying } from '../../../shared/needsTidying'
+import { remapReviewIds } from '../../../shared/reviewIds'
 import { stripLeadingListMarker } from '../../../shared/projectLabel'
 import { AutoOrganizeButton } from '../design/AutoOrganizeButton'
 import {
@@ -1027,9 +1028,11 @@ export function LibraryPage() {
     (oldId: string, newId: string | undefined | null, patch?: Partial<CaptureRecord>) => {
       if (!newId) return
       if (newId !== oldId || patch) {
-        const nextEntries = entriesRef.current.map((e) =>
-          e.id === oldId ? { ...e, ...patch, id: newId } : e
-        )
+        // A reload may have listed the new id already — keep one entry per file.
+        const hasOld = entriesRef.current.some((e) => e.id === oldId)
+        const nextEntries = entriesRef.current
+          .filter((e) => !hasOld || e.id === oldId || e.id !== newId)
+          .map((e) => (e.id === oldId ? { ...e, ...patch, id: newId } : e))
         entriesRef.current = nextEntries
         setEntries(nextEntries)
       }
@@ -1043,7 +1046,7 @@ export function LibraryPage() {
       }
       const review = reviewIdsRef.current
       if (review?.includes(oldId)) {
-        const nextReview = review.map((id) => (id === oldId ? newId : id))
+        const nextReview = remapReviewIds(review, oldId, newId)
         reviewIdsRef.current = nextReview
         setReviewIds(nextReview)
       }
@@ -4977,6 +4980,9 @@ function BulkSingleItem({
                   fillsAvailableWidth
                   onCommit={(name) => onSelectName(name, entry.id)}
                   onAccept={(name) => {
+                    // The suggested name chip keeps focus where it was, so a folder
+                    // still being typed has to be committed before accepting.
+                    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
                     onSelectName(name, entry.id)
                     onAccept(entry)
                   }}

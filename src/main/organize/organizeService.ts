@@ -14,6 +14,7 @@ import {
   getCapture,
   moveCaptureToProject,
   renameCaptureFile,
+  sanitizeProjectFolderName,
   updateCapture
 } from '../storage/history'
 import { getSettings } from '../storage/settings'
@@ -28,7 +29,6 @@ import {
   finalizeSuggestion,
   inventProjectFromSignals,
   sanitized,
-  sanitizedProject,
   type VisionOrganizeResult
 } from './shared'
 import { learnedContextFor } from './tidyFeedback'
@@ -366,9 +366,11 @@ export function applyOrganize(suggestion: OrganizeSuggestion): OrganizeApplyResu
     latest = renamed
   }
   if (suggestion.suggestedProject !== undefined && suggestion.suggestedProject !== null) {
-    // Strip model junk, but keep a user-chosen existing folder even if it is longer
-    // than the invent-new limit.
-    const project = sanitizedProject(suggestion.suggestedProject, listProjectFolders()) ?? ''
+    // Model junk was filtered when the suggestion was made. By now this can be the
+    // user's own folder name, so only make it safe to use as a folder.
+    const cleaned = sanitizeProjectFolderName(suggestion.suggestedProject)
+    const project =
+      listProjectFolders().find((p) => p.toLowerCase() === cleaned?.toLowerCase()) ?? cleaned
     const moved = moveCaptureToProject(latest.id, project || undefined)
     if (!moved) return null
     latest = moved
