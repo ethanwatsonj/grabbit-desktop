@@ -213,6 +213,22 @@ export async function helperStartDownload(filePath: string): Promise<HelperCloud
   }
 }
 
+/**
+ * Move an item to the Trash and return its exact path there. Undefined when the helper is
+ * missing, predates `trash`, or fails; callers must check whether the item is still there.
+ */
+export async function helperTrash(filePath: string): Promise<string | undefined> {
+  const helperPath = resolveHelperPath()
+  if (!helperPath || process.platform !== 'darwin') return undefined
+  try {
+    const { stdout } = await execFileAsync(helperPath, ['trash', filePath])
+    const parsed = JSON.parse(stdout) as { path?: string }
+    return parsed.path || undefined
+  } catch {
+    return undefined
+  }
+}
+
 export async function helperScreenshot(opts: {
   mode: 'fullscreen' | 'region' | 'window'
   outputPath: string

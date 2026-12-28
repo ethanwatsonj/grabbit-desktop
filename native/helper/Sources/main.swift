@@ -10,7 +10,7 @@ struct GrabbitHelperMain {
         let args = Array(CommandLine.arguments.dropFirst())
         guard let command = args.first else {
             fputs(
-                "usage: grabbit-helper <status|frontmost-window|ocr|screenshot|apple-fm|cloud-status|start-download> ...\n",
+                "usage: grabbit-helper <status|frontmost-window|ocr|screenshot|apple-fm|cloud-status|start-download|trash> ...\n",
                 stderr
             )
             exit(2)
@@ -56,6 +56,9 @@ struct GrabbitHelperMain {
             case "start-download":
                 guard args.count >= 2 else { throw HelperError.usage }
                 try printJSON(await startDownload(path: args[1]))
+            case "trash":
+                guard args.count >= 2 else { throw HelperError.usage }
+                try printJSON(["path": trash(path: args[1])])
             default:
                 throw HelperError.unknownCommand(command)
             }
@@ -178,6 +181,13 @@ func cloudStatus(path: String) -> [String: Any] {
         "fileSize": fileSize,
         "fileAllocatedSize": fileAllocatedSize
     ]
+}
+
+/// Move an item to the Trash and return where it landed. Needs no Automation access.
+func trash(path: String) throws -> String {
+    var landed: NSURL?
+    try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: &landed)
+    return landed?.path ?? ""
 }
 
 func startDownload(path: String) async throws -> [String: Any] {

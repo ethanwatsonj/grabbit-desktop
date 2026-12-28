@@ -18,6 +18,7 @@ import type {
 import { formatCaptureFilename, manifestPath, thumbsDir } from './paths'
 import { resolveDestination } from './destination'
 import { IMAGE_EXTS, listFilesInDestination, stableId } from './libraryBrowser'
+import { helperTrash } from '../helper/nativeHelper'
 
 const execFileAsync = promisify(execFile)
 
@@ -442,8 +443,7 @@ async function resolveTrashPathForRestore(
   originalPath: string,
   hintedPath?: string
 ): Promise<string | undefined> {
-  const newest =
-    resolveTrashedPath(originalPath, null) ?? (await findTrashedPathViaFinder(originalPath))
+  const newest = resolveTrashedPath(originalPath, null)
   if (hintedPath && fs.existsSync(hintedPath)) {
     if (!newest || newest === hintedPath) return hintedPath
     // Prior copy-restore can leave an older Trash twin; prefer the just-trashed file.
@@ -455,38 +455,8 @@ async function resolveTrashPathForRestore(
       return hintedPath
     }
   }
-  return newest
-}
-
-/**
- * Finder delete returns the Trash item URL. Prefer this over shell.trashItem —
- * repeat undo/trash leaves same-stem leftovers, and basename guessing then misses
- * the just-trashed "name 6.33.35 PM.ext" file (no Show in Finder / Undo fails).
- *
- * `delete` often returns a list; casting the whole result `as alias` throws after
- * the file is already trashed — handle list/item forms explicitly.
- */
-async function trashViaFinder(resolved: string): Promise<string | undefined> {
-  const { stdout } = await execFileAsync('osascript', [
-    '-e',
-    [
-      'tell application "Finder"',
-      `set deletedItems to delete (POSIX file ${JSON.stringify(resolved)} as alias)`,
-      'try',
-      '  return POSIX path of (deletedItems as alias)',
-      'on error',
-      '  try',
-      '    return POSIX path of (item 1 of deletedItems as alias)',
-      '  on error',
-      '    return ""',
-      '  end try',
-      'end try',
-      'end tell'
-    ].join('\n')
-  ])
-  const fromFinder = stdout.trim()
-  if (fromFinder && fs.existsSync(fromFinder)) return fromFinder
-  return fromFinder || undefined
+  // Last resort: scripting Finder makes macOS ask for Automation access.
+  return newest ?? (await findTrashedPathViaFinder(originalPath))
 }
 
 /** Permanently remove a Trash item (delete of something already in Trash). */
@@ -547,19 +517,16 @@ async function resolveAfterTrash(
 ): Promise<string | undefined> {
   for (let attempt = 0; attempt < 5; attempt++) {
     if (hinted && fs.existsSync(hinted)) return hinted
-    const hit =
-      resolveTrashedPath(resolved, before) ?? (await findTrashedPathViaFinder(resolved))
+    const hit = resolveTrashedPath(resolved, before)
     if (hit) return hit
     await sleep(40 * (attempt + 1))
   }
-  if (hinted) return hinted
-  return (
-    (await findTrashedPathViaFinder(resolved)) ?? resolveTrashedPath(resolved, before)
-  )
+  return hinted
 }
 
 /**
- * Move a file to Finder Trash. Never unlink.
+ * Move a file or folder to the Trash. Never unlink, and never script Finder: that makes
+ * macOS ask for Automation access, in the name of whichever app launched Grabbit.
  * Returns the path inside Trash when we can resolve it (for undo / reveal).
  */
 async function moveToTrash(filePath: string): Promise<string | undefined> {
@@ -567,21 +534,12 @@ async function moveToTrash(filePath: string): Promise<string | undefined> {
   if (!fs.existsSync(resolved)) return undefined
 
   // Snapshot before any trash attempt so conflict-renamed items are discoverable
-  // when Finder's return value is missing / unlistable.
+  // when the helper can't tell us where the item landed.
   const before = trashDirSnapshot(resolved)
 
-  // Primary: Finder returns the exact Trash URL (handles "name 2.ext" conflict names).
-  try {
-    const fromFinder = await trashViaFinder(resolved)
-    if (!fs.existsSync(resolved)) {
-      return await resolveAfterTrash(resolved, before, fromFinder)
-    }
-  } catch {
-    // Delete often already succeeded before AppleScript failed to coerce the result.
-    if (!fs.existsSync(resolved)) {
-      return await resolveAfterTrash(resolved, before)
-    }
-  }
+  // Primary: the helper returns the exact Trash path (handles "name 2.ext" conflict names).
+  const landed = await helperTrash(resolved)
+  if (!fs.existsSync(resolved)) return await resolveAfterTrash(resolved, before, landed)
 
   await shell.trashItem(resolved)
 
@@ -687,22 +645,23 @@ export async function restoreCapture(req: RestoreCaptureRequest): Promise<Captur
     try {
       fs.mkdirSync(path.dirname(record.thumbnailPath), { recursive: true })
       if (!fs.existsSync(record.thumbnailPath)) {
-        const thumbOk =
-          (await restoreViaFinder(thumbnailTrashPath, record.thumbnailPath)) ||
-          (() => {
+        // Finder only when a plain move is refused, as for the capture itself.
+        let thumbOk = false
+        try {
+          fs.renameSync(thumbnailTrashPath, record.thumbnailPath)
+          thumbOk = true
+        } catch {
+          thumbOk = await restoreViaFinder(thumbnailTrashPath, record.thumbnailPath)
+          if (!thumbOk) {
             try {
-              fs.renameSync(thumbnailTrashPath, record.thumbnailPath)
-              return true
+              fs.copyFileSync(thumbnailTrashPath, record.thumbnailPath)
+              void permanentlyDeleteTrashItem(thumbnailTrashPath)
+              thumbOk = fs.existsSync(record.thumbnailPath)
             } catch {
-              try {
-                fs.copyFileSync(thumbnailTrashPath, record.thumbnailPath)
-                void permanentlyDeleteTrashItem(thumbnailTrashPath)
-                return fs.existsSync(record.thumbnailPath)
-              } catch {
-                return false
-              }
+              /* thumbnail is disposable cache */
             }
-          })()
+          }
+        }
         if (!thumbOk) thumbnailPath = undefined
       }
     } catch {
