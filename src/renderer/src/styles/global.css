@@ -4894,10 +4894,9 @@ button {
 }
 
 .library-name-cell {
-  /* Hug like .suggest-name so hover chrome shares a column with Art Scene;
+  /* Fill the row at rest so the whole field hovers and clicks, not just the name;
      transparent 1px border + 6px pad reserved so glyphs never nudge. */
-  flex: 0 1 auto;
-  width: max-content;
+  flex: 1;
   max-width: 100%;
   min-width: 0;
   min-height: 27px;
@@ -4923,8 +4922,6 @@ button {
 
 .library-name-cell.is-editable:hover,
 .library-name-cell.is-renaming {
-  flex: 1;
-  width: auto;
   background: var(--soft-fill);
   border-color: var(--soft-border);
 }
