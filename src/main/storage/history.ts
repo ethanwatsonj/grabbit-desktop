@@ -15,9 +15,11 @@ import type {
   RestoreCaptureRequest,
   WindowSignature
 } from '../../shared/types'
-import { formatCaptureFilename, manifestPath, thumbsDir } from './paths'
+import { dropSharedCovers } from './covers'
+import { coverPathFor, formatCaptureFilename, manifestPath } from './paths'
 import { resolveDestination } from './destination'
-import { IMAGE_EXTS, listFilesInDestination, stableId } from './libraryBrowser'
+import { IMAGE_EXTS, isMediaFile } from '../../shared/mediaFiles'
+import { listFilesInDestination, stableId } from './libraryBrowser'
 import { helperTrash } from '../helper/nativeHelper'
 
 const execFileAsync = promisify(execFile)
@@ -153,6 +155,17 @@ function saveManifest(manifest: HistoryManifest): void {
   invalidateCaptureListCache()
 }
 
+/** Run at launch, before anything reads the manifest: undo covers shared by older versions. */
+export function repairSharedCovers(): void {
+  try {
+    const manifest = loadManifest()
+    const items = dropSharedCovers(manifest.items)
+    if (items) saveManifest({ ...manifest, items })
+  } catch (err) {
+    console.warn('[grabbit] could not repair shared covers', err)
+  }
+}
+
 /** One-shot rewrite of Swift array manifest into Electron shape (keeps same path). */
 function persistNormalizedIfNeeded(items: CaptureRecord[]): void {
   const p = manifestPath()
@@ -187,7 +200,7 @@ export function listCaptures(): CaptureRecord[] {
     const manifest = loadManifest()
     const existing = manifest.items.filter((item) => {
       try {
-        return fs.existsSync(item.path)
+        return isMediaFile(item.path) && fs.existsSync(item.path)
       } catch {
         return false
       }
@@ -695,7 +708,7 @@ export function addCaptureFile(opts: {
 
   let thumbnailPath: string | undefined
   if (opts.kind === 'screenshot') {
-    thumbnailPath = path.join(thumbsDir(), `${path.parse(filename).name}.png`)
+    thumbnailPath = coverPathFor(destPath)
     try {
       fs.copyFileSync(destPath, thumbnailPath)
     } catch {
@@ -706,9 +719,8 @@ export function addCaptureFile(opts: {
     opts.thumbnailSourcePath &&
     fs.existsSync(opts.thumbnailSourcePath)
   ) {
-    thumbnailPath = path.join(thumbsDir(), `${path.parse(filename).name}.png`)
+    thumbnailPath = coverPathFor(destPath)
     try {
-      fs.mkdirSync(thumbsDir(), { recursive: true })
       fs.copyFileSync(opts.thumbnailSourcePath, thumbnailPath)
     } catch {
       thumbnailPath = undefined
@@ -788,7 +800,7 @@ function writeImportedThumb(destPath: string): string | undefined {
             quality: 'better'
           })
         : image
-    const thumbPath = path.join(thumbsDir(), `${path.parse(destPath).name}.png`)
+    const thumbPath = coverPathFor(destPath)
     fs.writeFileSync(thumbPath, scaled.toPNG())
     return thumbPath
   } catch {

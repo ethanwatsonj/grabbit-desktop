@@ -48,16 +48,33 @@ export function registerShortcuts(): void {
     }
   }
 
-  // Escape cancels an in-progress recording — not user-remappable.
+  // unregisterAll above dropped Escape too — claim it again if a recording is running.
+  syncEscapeShortcut()
+}
+
+function stopRecordingFromEscape(): void {
+  if (!getRecordingState().active) return
+  for (const win of BrowserWindow.getAllWindows()) {
+    win.webContents.send('record:request-stop')
+  }
+  cancelRecording()
+}
+
+/**
+ * Escape stops a recording — not user-remappable. A global shortcut takes the key from
+ * every other app, so hold it only while recording. Call when recording starts or stops.
+ */
+export function syncEscapeShortcut(): void {
+  const { active } = getRecordingState()
+  if (active === globalShortcut.isRegistered('Escape')) return
+  if (!active) {
+    globalShortcut.unregister('Escape')
+    return
+  }
   try {
-    globalShortcut.register('Escape', () => {
-      if (getRecordingState().active) {
-        for (const win of BrowserWindow.getAllWindows()) {
-          win.webContents.send('record:request-stop')
-        }
-        cancelRecording()
-      }
-    })
+    if (!globalShortcut.register('Escape', stopRecordingFromEscape)) {
+      console.warn('Escape is in use by another app; stop recording from the menu bar')
+    }
   } catch (err) {
     console.warn('Failed to register Escape shortcut', err)
   }

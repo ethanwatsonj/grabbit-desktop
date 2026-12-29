@@ -2,6 +2,7 @@ import { app, BrowserWindow } from 'electron'
 import { setupAppMenu } from './appMenu'
 import { registerIpc } from './ipc'
 import { startToTidyQueue } from './organize/toTidyQueue'
+import { repairSharedCovers } from './storage/history'
 import { startLibraryWatch } from './storage/libraryWatch'
 import { createTray, refreshTrayMenu } from './tray'
 import { ensureOnboarding, registerShortcuts } from './shortcuts'
@@ -22,6 +23,7 @@ app.whenReady().then(() => {
     app.dock?.hide()
   }
 
+  repairSharedCovers()
   setupAppMenu()
   registerIpc()
   createTray()

@@ -1,6 +1,7 @@
 import { app } from 'electron'
 import fs from 'fs'
 import path from 'path'
+import { coverFileName } from './covers'
 
 /** Match Swift app Application Support folder name for migration. */
 export const APP_SUPPORT_NAME = 'Grabbit'
@@ -29,6 +30,11 @@ export function thumbsDir(): string {
   const dir = path.join(recentsDir(), 'thumbs')
   fs.mkdirSync(dir, { recursive: true })
   return dir
+}
+
+/** Where the cover for the file at `filePath` is kept. See coverFileName. */
+export function coverPathFor(filePath: string): string {
+  return path.join(thumbsDir(), coverFileName(filePath))
 }
 
 export function formatCaptureFilename(

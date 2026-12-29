@@ -1,19 +1,14 @@
 import { nativeImage } from 'electron'
 import fs from 'fs'
 import path from 'path'
-import { thumbsDir } from './paths'
+import { VIDEO_EXTS } from '../../shared/mediaFiles'
+import { coverPathFor } from './paths'
 
-const VIDEO_EXTS = new Set(['.mp4', '.mov', '.webm', '.m4v', '.avi', '.mkv'])
 const COVER_MAX_EDGE = 512
 const inflight = new Map<string, Promise<Electron.NativeImage | null>>()
 
 export function isVideoFilePath(filePath: string): boolean {
   return VIDEO_EXTS.has(path.extname(filePath).toLowerCase())
-}
-
-/** Application Support still named after the capture basename. */
-export function localThumbPathFor(filePath: string): string {
-  return path.join(thumbsDir(), `${path.parse(filePath).name}.png`)
 }
 
 export function existingLocalThumb(filePath: string, preferred?: string): string | undefined {
@@ -25,7 +20,7 @@ export function existingLocalThumb(filePath: string, preferred?: string): string
     }
   }
   try {
-    const conventional = localThumbPathFor(filePath)
+    const conventional = coverPathFor(filePath)
     if (fs.existsSync(conventional)) return conventional
   } catch {
     /* ignore */
@@ -47,9 +42,7 @@ function downscaleCover(image: Electron.NativeImage): Electron.NativeImage {
 
 function persistCover(filePath: string, image: Electron.NativeImage): void {
   try {
-    const thumbPath = localThumbPathFor(filePath)
-    fs.mkdirSync(thumbsDir(), { recursive: true })
-    fs.writeFileSync(thumbPath, image.toPNG())
+    fs.writeFileSync(coverPathFor(filePath), image.toPNG())
   } catch {
     /* disposable cache */
   }
