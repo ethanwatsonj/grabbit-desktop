@@ -73,7 +73,7 @@ import {
   openScreenRecordingPrefs
 } from './helper/nativeHelper'
 import { ensureLocalFile, getCloudAvailability } from './storage/cloudFile'
-import { thumbsDir } from './storage/paths'
+import { coverPathFor } from './storage/paths'
 import {
   forgetTidyOutcome,
   recordTidyOutcome,
@@ -640,10 +640,8 @@ function tryBackfillThumb(filePath: string, image: Electron.NativeImage): void {
     const rootResolved = path.resolve(destRoot)
     if (resolved !== rootResolved && !resolved.startsWith(rootResolved + path.sep)) return
 
-    const thumbs = thumbsDir()
-    const thumbPath = path.join(thumbs, `${path.parse(filePath).name}.png`)
+    const thumbPath = coverPathFor(filePath)
     if (fs.existsSync(thumbPath)) return
-    fs.mkdirSync(thumbs, { recursive: true })
     fs.writeFileSync(thumbPath, image.toPNG())
 
     // Attach to manifest so Library prefers the local thumb next time.

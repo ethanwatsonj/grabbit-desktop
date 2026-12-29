@@ -2,11 +2,8 @@ import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import type { CaptureKind, CaptureRecord, LibraryPrimaryView } from '../../shared/types'
+import { AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS } from '../../shared/mediaFiles'
 import { resolveDestination } from './destination'
-
-export const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.tif', '.tiff', '.heic', '.bmp'])
-const VIDEO_EXTS = new Set(['.mp4', '.mov', '.webm', '.m4v', '.avi', '.mkv'])
-const AUDIO_EXTS = new Set(['.m4a', '.mp3', '.wav', '.aac', '.flac', '.aiff', '.ogg'])
 
 export interface LibraryFolderEntry {
   name: string
@@ -32,10 +29,10 @@ function kindFromExt(ext: string): CaptureKind {
 }
 
 function matchesView(ext: string, view: LibraryPrimaryView): boolean {
-  if (view === 'all') return true
-  if (view === 'media') return IMAGE_EXTS.has(ext) || VIDEO_EXTS.has(ext)
+  const isVisual = IMAGE_EXTS.has(ext) || VIDEO_EXTS.has(ext)
+  if (view === 'media') return isVisual
   if (view === 'audio') return AUDIO_EXTS.has(ext)
-  return true
+  return isVisual || AUDIO_EXTS.has(ext)
 }
 
 function safeResolveUnderRoot(root: string, relativePath: string): string | null {

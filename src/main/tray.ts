@@ -18,6 +18,7 @@ import {
   setTrayRecordingHandler
 } from './windows/windowManager'
 import { getSettings } from './storage/settings'
+import { syncEscapeShortcut } from './shortcuts'
 import { mergeShortcuts } from '../shared/shortcuts'
 
 let tray: Tray | null = null
@@ -167,6 +168,7 @@ export function createTray(): Tray {
   rebuildMenu()
 
   setTrayRecordingHandler((active) => {
+    syncEscapeShortcut()
     if (timer) {
       clearInterval(timer)
       timer = null

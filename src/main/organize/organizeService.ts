@@ -33,6 +33,7 @@ import {
 } from './shared'
 import { learnedContextFor } from './tidyFeedback'
 import { listProjectFolders, stableId } from '../storage/libraryBrowser'
+import { isVisualFile } from '../../shared/mediaFiles'
 import fs from 'fs'
 import path from 'path'
 
@@ -110,7 +111,8 @@ export async function suggestOrganize(
   opts?: SuggestOrganizeOptions
 ): Promise<OrganizeSuggestion> {
   const capture = getCapture(captureId)
-  if (!capture) return emptySuggestion(captureId, 'heuristic')
+  // Never read, or send to an AI provider, a file that is not an image or video.
+  if (!capture || !isVisualFile(capture.path)) return emptySuggestion(captureId, 'heuristic')
 
   const allowDownload = opts?.allowDownload !== false
   // Default false — sync Keychain decrypt during Tidy freezes the app (ANR).
@@ -261,7 +263,7 @@ export async function suggestOrganize(
     const cloud = await fromPreferredCloud()
     if (cloud) return cloud
   } else if (preferred === 'appleFM') {
-    // Prefer on-device; require grounding so library attractors fall through to vision.
+    // Prefer on-device; require grounding so library attractors are dropped.
     const fm = await fromAppleFM(true)
     if (fm) return fm
   }
@@ -272,12 +274,13 @@ export async function suggestOrganize(
     if (fm) return fm
   }
 
-  // Remaining cloud providers (Apple-preferred miss, or the non-preferred cloud key).
-  if (!preferCloud || preferred !== 'gemini') {
+  // Remaining cloud providers. Never when Apple FM was chosen: captures then stay on this Mac.
+  const allowCloud = preferred !== 'appleFM'
+  if (allowCloud && (!preferCloud || preferred !== 'gemini')) {
     const gemini = await fromGemini()
     if (gemini) return gemini
   }
-  if (!preferCloud || preferred !== 'openAICompat') {
+  if (allowCloud && (!preferCloud || preferred !== 'openAICompat')) {
     const open = await fromOpenAICompat()
     if (open) return open
   }
