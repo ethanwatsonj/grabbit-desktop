@@ -25,19 +25,19 @@ export function ToastPage() {
       <div
         className="panel"
         style={{
-          margin: 8,
+          margin: 'var(--space-sm)',
           width: 'calc(100% - 16px)',
           height: 'calc(100% - 16px)',
-          padding: 12,
+          padding: 'var(--space-md)',
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'center',
-          gap: 8,
+          gap: 'var(--space-sm)',
           background: 'var(--panel-surface)',
           boxShadow: 'var(--elevation-panel)'
         }}
       >
-        <div style={{ fontSize: 14, fontWeight: 500 }}>{payload.message}</div>
+        <div style={{ fontSize: 'var(--type-body)', fontWeight: 500 }}>{payload.message}</div>
         {payload.actionTitle ? (
           <button type="button" className="btn compact" onClick={() => window.grabbit.toastDismiss()}>
             {payload.actionTitle}
@@ -52,7 +52,7 @@ export function ToastPage() {
       className="panel"
       onClick={() => window.grabbit.toastOpenAnnotate(payload.captureId)}
       style={{
-        margin: 8,
+        margin: 'var(--space-sm)',
         width: 'calc(100% - 16px)',
         height: 'calc(100% - 16px)',
         padding: 0,
@@ -68,7 +68,7 @@ export function ToastPage() {
           <span className="muted">{payload.kind === 'recording' ? 'Recording saved' : 'Screenshot saved'}</span>
         )}
       </div>
-      <div style={{ padding: 10, fontWeight: 600 }}>Open in Grabbit</div>
+      <div style={{ padding: 'var(--space-sm-plus)', fontWeight: 600 }}>Open in Grabbit</div>
     </button>
   )
 }

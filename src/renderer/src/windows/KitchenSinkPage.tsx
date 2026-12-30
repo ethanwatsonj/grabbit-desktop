@@ -223,8 +223,11 @@ export function KitchenSinkPage({ embedded = false }: { embedded?: boolean }) {
         <Section title="Spacing">
           {(
             [
+              ['xxs', Spacing.xxs],
               ['xs', Spacing.xs],
+              ['xs-plus', Spacing.xsPlus],
               ['sm', Spacing.sm],
+              ['sm-plus', Spacing.smPlus],
               ['md', Spacing.md],
               ['lg', Spacing.lg],
               ['xl', Spacing.xl],

@@ -9,14 +9,14 @@ export function WindowPickPage() {
 
   return (
     <div style={{ width: '100%', height: '100%', background: 'rgba(0,0,0,0.45)', display: 'grid', placeItems: 'center' }}>
-      <div className="panel" style={{ width: 520, maxHeight: 420, overflow: 'auto', padding: 16 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
+      <div className="panel" style={{ width: 520, maxHeight: 420, overflow: 'auto', padding: 'var(--space-lg)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 'var(--space-md)' }}>
           <strong>Choose a window</strong>
           <button className="btn ghost" onClick={() => window.grabbit.windowCancel()}>
             Cancel
           </button>
         </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}>
           {windows.map((w) => (
             <button key={w.id} className="btn" style={{ textAlign: 'left' }} onClick={() => window.grabbit.windowSelected(w.id)}>
               {w.name || w.id}

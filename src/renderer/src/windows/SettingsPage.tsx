@@ -824,11 +824,11 @@ function AnalyticsSection({
   return (
     <section className="settings-section">
       <h2 className="section-heading">Your organize style</h2>
-      <p className="muted" style={{ margin: 0, fontSize: 14, fontWeight: 500, lineHeight: 1.45 }}>
+      <p className="muted" style={{ margin: 0, fontSize: 'var(--type-body)', fontWeight: 500, lineHeight: 1.45 }}>
         {settings.organizingStyle?.trim() ? settings.organizingStyle : 'Not analyzed yet.'}
       </p>
       {settings.organizingStyleUpdatedAt ? (
-        <p className="muted" style={{ margin: 0, fontSize: 12, fontWeight: 500 }}>
+        <p className="muted" style={{ margin: 0, fontSize: 'var(--type-small)', fontWeight: 500 }}>
           Updated {formatStyleUpdatedAt(settings.organizingStyleUpdatedAt)}
           {settings.organizingStyleProvider
             ? ` · ${styleProviderLabel(settings.organizingStyleProvider)}`
@@ -894,7 +894,7 @@ function ShortcutsSection({
   return (
     <section className="settings-section">
       <h2 className="section-heading">Shortcuts</h2>
-      <p className="muted" style={{ margin: 0, fontSize: 13, fontWeight: 500, lineHeight: 1.4 }}>
+      <p className="muted" style={{ margin: 0, fontSize: 'var(--type-caption)', fontWeight: 500, lineHeight: 1.4 }}>
         Click a shortcut to rebind. Backspace clears it (gives the keys back to macOS). Esc cancels.
         {replacingSystem
           ? ' Defaults replace macOS screenshot shortcuts (⌘⇧3 / ⌘⇧4 / ⌘⇧5) while Grabbit is running.'
@@ -912,7 +912,7 @@ function ShortcutsSection({
               <span>
                 {SHORTCUT_META[action].label}
                 {replaces ? (
-                  <span className="muted" style={{ marginLeft: 8, fontSize: 12 }}>
+                  <span className="muted" style={{ marginLeft: 'var(--space-sm)', fontSize: 'var(--type-small)' }}>
                     replaces macOS
                   </span>
                 ) : null}
@@ -930,7 +930,7 @@ function ShortcutsSection({
                 {isRecording ? (
                   <span className="muted">Press keys…</span>
                 ) : tokens.length ? (
-                  <span style={{ display: 'inline-flex', gap: 3 }}>
+                  <span style={{ display: 'inline-flex', gap: 'var(--space-xs)' }}>
                     {tokens.map((k) => (
                       <span key={k} className="kbd">
                         {k}
@@ -947,7 +947,7 @@ function ShortcutsSection({
         )
       })}
       {shortcutHint ? (
-        <p className="muted" style={{ margin: 0, fontSize: 13, fontWeight: 500 }}>
+        <p className="muted" style={{ margin: 0, fontSize: 'var(--type-caption)', fontWeight: 500 }}>
           {shortcutHint}
         </p>
       ) : null}

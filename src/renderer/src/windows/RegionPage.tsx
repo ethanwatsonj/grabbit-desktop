@@ -66,7 +66,7 @@ export function RegionPage() {
           top: 24,
           left: '50%',
           transform: 'translateX(-50%)',
-          padding: '8px 12px',
+          padding: 'var(--space-sm) var(--space-md)',
           borderRadius: 0,
           background: 'rgba(0,0,0,0.7)'
         }}
