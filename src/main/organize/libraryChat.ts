@@ -15,6 +15,7 @@ import type {
   OrganizeProvider,
   OrganizingStyleProvider
 } from '../../shared/types'
+import { textProvidersToTry } from '../../shared/textProviders'
 import { getHelperStatus, helperAppleFMDescribe, helperAppleFMTitle } from '../helper/nativeHelper'
 import {
   cleanChatTitle,
@@ -328,17 +329,21 @@ export async function askLibraryChat(
     provider: OrganizingStyleProvider
     run: () => Promise<ProviderJson>
   }
-  const attempts: Attempt[] = []
+  const runs: Record<OrganizingStyleProvider, Attempt['run']> = {
+    appleFM: () => fromAppleFM(built.prompt),
+    gemini: () => fromGemini(built.prompt)
+  }
+  const attempts: Attempt[] = textProvidersToTry(preferred, {
+    gemini: geminiReady,
+    appleFM: appleReady
+  }).map((provider) => ({ provider, run: runs[provider] }))
 
-  if (preferred === 'appleFM' && appleReady) {
-    attempts.push({ provider: 'appleFM', run: () => fromAppleFM(built.prompt) })
-    if (geminiReady) attempts.push({ provider: 'gemini', run: () => fromGemini(built.prompt) })
-  } else if (preferred === 'gemini' && geminiReady) {
-    attempts.push({ provider: 'gemini', run: () => fromGemini(built.prompt) })
-    if (appleReady) attempts.push({ provider: 'appleFM', run: () => fromAppleFM(built.prompt) })
-  } else {
-    if (geminiReady) attempts.push({ provider: 'gemini', run: () => fromGemini(built.prompt) })
-    if (appleReady) attempts.push({ provider: 'appleFM', run: () => fromAppleFM(built.prompt) })
+  if (preferred === 'appleFM' && attempts.length === 0) {
+    return {
+      ok: false,
+      error:
+        'Apple FM is not available right now, and nothing was sent to Gemini. Pick Gemini in the model menu to use it instead.'
+    }
   }
 
   const errors: string[] = []
@@ -398,6 +403,14 @@ export async function askLibraryChat(
       const detail = err instanceof Error ? err.message : String(err)
       errors.push(`${attempt.provider}: ${detail}`)
       console.warn(`libraryChat ${attempt.provider} failed`, err)
+    }
+  }
+
+  if (preferred === 'appleFM' && geminiReady) {
+    return {
+      ok: false,
+      error:
+        'Apple FM could not answer that, and nothing was sent to Gemini. Try again, or pick Gemini in the model menu.'
     }
   }
 

@@ -20,6 +20,7 @@ import type {
   RenameFileSuggestion,
   TrashFileSuggestion
 } from '../../../shared/types'
+import { initialChatModel } from '../../../shared/textProviders'
 import { SoftDropdown, SoftDropdownRow } from '../design/SoftDropdown'
 import {
   AppleFMIcon,
@@ -249,7 +250,9 @@ export function LibraryChatPanel({
   const activeModel =
     model && connectedModels.includes(model)
       ? model
-      : connectedModels[0] ?? null
+      : ai
+        ? initialChatModel(ai.provider, { gemini: ai.geminiConnected, appleFM: ai.appleFMAvailable })
+        : null
 
   const applyThread = (next: LibraryChatThread, summaries?: LibraryChatThreadSummary[]) => {
     skipPersist.current = true
@@ -461,14 +464,6 @@ export function LibraryChatPanel({
         const status = (await window.grabbit.aiStatus()) as ChatAiStatus
         if (cancelled) return
         setAi(status)
-        const available: OrganizingStyleProvider[] = []
-        if (status.appleFMAvailable) available.push('appleFM')
-        if (status.geminiConnected) available.push('gemini')
-        const preferred =
-          status.provider === 'appleFM' || status.provider === 'gemini'
-            ? (status.provider as OrganizingStyleProvider)
-            : null
-        setModel(preferred && available.includes(preferred) ? preferred : available[0] ?? null)
       } catch {
         if (!cancelled) setAi(null)
       }
@@ -863,7 +858,8 @@ export function LibraryChatPanel({
                 align="trailing"
                 value={
                   <span className="library-chat__model-value">
-                    {activeModel === 'appleFM' ? <AppleFMIcon size={13} /> : <GeminiIcon size={13} />}
+                    {activeModel === 'appleFM' && <AppleFMIcon size={13} />}
+                    {activeModel === 'gemini' && <GeminiIcon size={13} />}
                     <span>{activeModel ? providerLabel(activeModel) : 'Model'}</span>
                   </span>
                 }
