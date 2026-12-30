@@ -112,7 +112,9 @@ export function createIcon(RadixIcon: RadixIconComponent, displayName: string) {
         ref={padding === 'none' ? svgRef : undefined}
         width={tight?.width ?? size}
         height={tight?.height ?? size}
-        viewBox={tight?.viewBox}
+        // Passing undefined would erase Radix's own viewBox, so the glyph would
+        // stop scaling and drift off-center at any size but 15.
+        viewBox={tight?.viewBox ?? `0 0 ${ICON_SIZE} ${ICON_SIZE}`}
         className={className}
         style={tight ? { overflow: 'visible' } : undefined}
         aria-hidden
