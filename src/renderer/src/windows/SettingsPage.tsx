@@ -15,6 +15,7 @@ import type {
   Workspace
 } from '../../../shared/types'
 import { OPENAI_COMPAT_DEFAULTS } from '../../../shared/types'
+import { clearLibraryView } from '../../../shared/libraryView'
 import type { ShortcutAction, ShortcutMap } from '../../../shared/shortcuts'
 import {
   SHORTCUT_ACTIONS,
@@ -381,7 +382,12 @@ function WorkspacesSection({ refresh }: { refresh: () => Promise<void> }) {
                   type="button"
                   aria-label={`Switch to ${w.name}`}
                   disabled={busy}
-                  onClick={() => void run(() => window.grabbit.workspacesSwitch(w.path))}
+                  onClick={() =>
+                    void run(() => {
+                      clearLibraryView()
+                      return window.grabbit.workspacesSwitch(w.path)
+                    })
+                  }
                 >
                   Switch
                 </button>

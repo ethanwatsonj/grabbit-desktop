@@ -27,6 +27,7 @@ import type {
   ToTidySnapshot
 } from '../../../shared/types'
 import { needsTidying } from '../../../shared/needsTidying'
+import { getLibraryView, saveLibraryView } from '../../../shared/libraryView'
 import { remapReviewIds } from '../../../shared/reviewIds'
 import { stripLeadingListMarker } from '../../../shared/projectLabel'
 import { AutoOrganizeButton } from '../design/AutoOrganizeButton'
@@ -549,6 +550,8 @@ type ContextMenuState =
   | { kind: 'project'; x: number; y: number; name: string }
 
 export function LibraryPage() {
+  /** What was open before Settings took over the window; null on first open. */
+  const [restoredView] = useState(getLibraryView)
   const [entries, setEntries] = useState<CaptureRecord[]>([])
   const [loaded, setLoaded] = useState(false)
   const [projects, setProjects] = useState<string[]>([])
@@ -558,12 +561,20 @@ export function LibraryPage() {
   const [resizing, setResizing] = useState(false)
   const [resizeHover, setResizeHover] = useState(false)
 
-  const [selection, setSelectionState] = useState<Set<string>>(() => new Set())
+  const [selection, setSelectionState] = useState<Set<string>>(
+    () => new Set(restoredView?.selection)
+  )
   const selectionRef = useRef(selection)
-  const anchorRef = useRef<string | null>(null)
-  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set())
+  const anchorRef = useRef<string | null>(restoredView?.anchor ?? null)
+  /** Came back with nothing selected: don't pick a capture until the list changes. */
+  const keepsEmptySelectionRef = useRef(restoredView !== null && restoredView.selection.length === 0)
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(
+    () => new Set(restoredView?.expandedGroups)
+  )
   /** Keyboard focus on a project header (not a capture row). */
-  const [navFocusGroup, setNavFocusGroup] = useState<string | null>(null)
+  const [navFocusGroup, setNavFocusGroup] = useState<string | null>(
+    restoredView?.navFocusGroup ?? null
+  )
   const navFocusGroupRef = useRef<string | null>(null)
   navFocusGroupRef.current = navFocusGroup
   const [dropTarget, setDropTarget] = useState<string | null>(null)
@@ -574,11 +585,17 @@ export function LibraryPage() {
     to: string
     as?: string
   } | null>(null)
-  const [chatOpen, setChatOpen] = useState(false)
+  const [chatOpen, setChatOpen] = useState(restoredView?.chatOpen ?? false)
   const [chatMergeNotice, setChatMergeNotice] = useState<LibraryChatMergeNotice | null>(null)
   const [chatThreads, setChatThreads] = useState<LibraryChatThreadSummary[]>([])
-  const [activeChatId, setActiveChatId] = useState<string | null>(null)
-  const [chatRequest, setChatRequest] = useState<LibraryChatRequest | null>(null)
+  const [activeChatId, setActiveChatId] = useState<string | null>(
+    restoredView?.activeChatId ?? null
+  )
+  const [chatRequest, setChatRequest] = useState<LibraryChatRequest | null>(() => {
+    if (!restoredView?.chatOpen) return null
+    const id = restoredView.activeChatId
+    return id ? { kind: 'open', id, token: Date.now() } : { kind: 'new', token: Date.now() }
+  })
   const [showAllChats, setShowAllChats] = useState(false)
   const [loadingChatIds, setLoadingChatIds] = useState<Set<string>>(() => new Set())
   const [unreadChatIds, setUnreadChatIds] = useState<Set<string>>(() => new Set())
@@ -634,19 +651,39 @@ export function LibraryPage() {
    * Ordered ids for an active To Tidy / bulk review session. Keeps accepted
    * tombstones in the list after path-hash remaps (selection alone can drop them).
    */
-  const [reviewIds, setReviewIds] = useState<string[] | null>(null)
+  const [reviewIds, setReviewIds] = useState<string[] | null>(restoredView?.reviewIds ?? null)
   const reviewIdsRef = useRef(reviewIds)
   reviewIdsRef.current = reviewIds
   /** True while the open review session is the To Tidy queue, so new drops can join it. */
-  const reviewFromQueueRef = useRef(false)
+  const reviewFromQueueRef = useRef(restoredView?.reviewFromQueue ?? false)
   /** Capture opened from To Tidy so preview Back returns there even if it has a project. */
-  const [previewFromToTidyId, setPreviewFromToTidyId] = useState<string | null>(null)
+  const [previewFromToTidyId, setPreviewFromToTidyId] = useState<string | null>(
+    restoredView?.previewFromToTidyId ?? null
+  )
   /** Post-accept entries pinned by id so reload/remap races can’t drop tombstones. */
   const reviewPinsRef = useRef<Map<string, CaptureRecord>>(new Map())
   const [reviewTick, setReviewTick] = useState(0)
   const bumpReview = useCallback(() => setReviewTick((n) => n + 1), [])
 
   useThrottledTick(30_000)
+
+  const saveViewRef = useRef(() => {})
+  saveViewRef.current = () =>
+    saveLibraryView(
+      {
+        selection: Array.from(selectionRef.current),
+        anchor: anchorRef.current,
+        navFocusGroup,
+        expandedGroups: Array.from(expandedGroups),
+        chatOpen,
+        activeChatId,
+        reviewIds: reviewIdsRef.current,
+        reviewFromQueue: reviewFromQueueRef.current,
+        previewFromToTidyId
+      },
+      rowsRef.current
+    )
+  useEffect(() => () => saveViewRef.current(), [])
 
   /* — selection helpers — */
 
@@ -1131,6 +1168,12 @@ export function LibraryPage() {
     }
 
     const sel = selectionRef.current
+    if (keepsEmptySelectionRef.current) {
+      const listChanged =
+        prevIds.length > 0 && (prevIds.length !== ids.length || prevIds.some((id, i) => id !== ids[i]))
+      if (sel.size === 0 && !listChanged) return
+      keepsEmptySelectionRef.current = false
+    }
     const remaining = new Set<string>()
     sel.forEach((id) => {
       if (idSet.has(id)) remaining.add(id)
