@@ -33,6 +33,7 @@ npm install
 make helper    # builds native/helper → grabbit-helper
 npm run dev    # electron-vite
 npm test       # suggestion rules
+npm run typecheck  # GitHub runs this, the tests and the build on every pull request
 npm run eval:tidy  # how often Tidy picks the folder you chose (local, on-device)
 ```
 

@@ -4,6 +4,7 @@
  */
 import path from 'path'
 import type { AppSettings, OrganizingStyleProvider } from '../../shared/types'
+import { textProvidersToTry } from '../../shared/textProviders'
 import { getHelperStatus, helperAppleFMDescribe } from '../helper/nativeHelper'
 import { getApiKey, hasApiKey } from '../storage/secrets'
 import { getSettings, setSettings } from '../storage/settings'
@@ -140,18 +141,20 @@ export async function describeOrganizingStyle(): Promise<DescribeOrganizingStyle
     provider: OrganizingStyleProvider
     run: () => Promise<{ description: string } | { error: string }>
   }
-  const attempts: Attempt[] = []
+  const runs: Record<OrganizingStyleProvider, Attempt['run']> = {
+    appleFM: () => fromAppleFM(built.prompt),
+    gemini: () => fromGemini(built.prompt)
+  }
+  const attempts: Attempt[] = textProvidersToTry(preferred, {
+    gemini: geminiReady,
+    appleFM: appleReady
+  }).map((provider) => ({ provider, run: runs[provider] }))
 
-  if (preferred === 'appleFM' && appleReady) {
-    attempts.push({ provider: 'appleFM', run: () => fromAppleFM(built.prompt) })
-    if (geminiReady) attempts.push({ provider: 'gemini', run: () => fromGemini(built.prompt) })
-  } else if (preferred === 'gemini' && geminiReady) {
-    attempts.push({ provider: 'gemini', run: () => fromGemini(built.prompt) })
-    if (appleReady) attempts.push({ provider: 'appleFM', run: () => fromAppleFM(built.prompt) })
-  } else {
-    // openAICompat preferred, or preferred provider not ready — Gemini then Apple FM
-    if (geminiReady) attempts.push({ provider: 'gemini', run: () => fromGemini(built.prompt) })
-    if (appleReady) attempts.push({ provider: 'appleFM', run: () => fromAppleFM(built.prompt) })
+  if (preferred === 'appleFM' && attempts.length === 0) {
+    return {
+      ok: false,
+      error: 'Apple FM is not available right now, and nothing was sent to Gemini.'
+    }
   }
 
   const errors: Partial<Record<OrganizingStyleProvider, string>> = {}
