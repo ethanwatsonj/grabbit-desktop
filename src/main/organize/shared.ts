@@ -141,6 +141,25 @@ export function looksLikePromptEcho(raw: string): boolean {
   return PROMPT_ECHO.test(raw.trim())
 }
 
+/** Words that only say "this is a capture", not what is in it. */
+const GENERIC_CAPTURE_WORDS = new Set(
+  (
+    'capture captures captured screenshot screenshots screen screens shot shots recording recordings ' +
+    'image images picture video clip snapshot snip grab file scene content ' +
+    'mac macos macintosh os osx apple desktop display window app grabbit ' +
+    'a an the of on from in with and my new untitled generic default at am pm'
+  ).split(' ')
+)
+
+/**
+ * Names like "macOS Capture" or "Mac Screen Recording 2": the model had nothing
+ * to go on and repeated its instructions. Two or more words, all of them generic.
+ */
+export function isGenericCaptureLabel(raw: string): boolean {
+  const words = raw.toLowerCase().match(/\p{L}+/gu) ?? []
+  return words.length >= 2 && words.every((w) => GENERIC_CAPTURE_WORDS.has(w))
+}
+
 const SPECIAL_PROJECTS = new Set(['artwork', 'people'])
 
 /** Museum/catalog accession-style tokens, e.g. DP233702 / ap08.237.3 — not usable as project or name. */
@@ -272,6 +291,7 @@ export function sanitizedProject(
     (p) => p.trim().toLowerCase() === cleaned.toLowerCase()
   )
   if (existing) return existing.trim()
+  if (isGenericCaptureLabel(cleaned)) return null
   if (!isFolderStyleProjectName(cleaned)) return null
   return cleaned
 }
@@ -282,6 +302,7 @@ export function isStrongFilename(raw: string): boolean {
   if (REJECTED_LABELS.has(raw.trim().toLowerCase())) return false
   if (PLACEHOLDER_VALUES.has(raw.trim().toLowerCase())) return false
   if (looksLikePromptEcho(raw)) return false
+  if (isGenericCaptureLabel(raw)) return false
   return true
 }
 
@@ -734,7 +755,7 @@ export function buildOrganizePrompt(opts: {
   organizingStyle?: string | null
 }): string {
   const lines: string[] = [
-    `You help organize screenshots and screen recordings on macOS.
+    `You name images and choose a folder for each one, based on what they show.
 Look at the attached image first. OCR below is only a secondary hint.
 Return JSON only with suggestedName, suggestedProject, confidence, projectRecommendations, and optionally recommendDiscard / discardReason.
 

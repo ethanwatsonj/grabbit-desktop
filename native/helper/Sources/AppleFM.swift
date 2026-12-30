@@ -208,8 +208,8 @@ private func appleFMSuggest(prompt: String) async throws -> [String: String] {
 }
 
 private let suggestInstructions = """
-    You help organize screenshots and screen recordings on macOS. \
-    Suggest a filename and a project folder from the capture signals. \
+    You name images and choose a folder for each one, based on what they show. \
+    Suggest a filename and a project folder from the details given. \
     Folder and file names are plain words only — no bullets, degree signs, \
     quotes, or other leading symbols. \
     Prefer visible product/brand content over host IDE chrome. \

@@ -25,6 +25,7 @@ import { hasApiKey } from '../storage/secrets'
 import { getHelperStatus } from '../helper/nativeHelper'
 import { currentWorkspace, workspaceFile } from '../storage/workspaces'
 import { suggestOrganize } from './organizeService'
+import { isGenericCaptureLabel } from './shared'
 import { remapTidyFeedback } from './tidyFeedback'
 
 export type { ToTidyDraft, ToTidySnapshot }
@@ -112,10 +113,13 @@ function load(): void {
     drafts = parsed.drafts
       .filter((d) => d && typeof d.captureId === 'string')
       .map((d) => {
-        // Already filtered when it was made (finalizeSuggestion).
-        const suggestion = usable(d.suggestion) ? d.suggestion : null
-        const phase =
-          d.phase === 'ready' || d.phase === 'empty' || d.phase === 'pending' ? d.phase : 'pending'
+        // Already filtered when it was made (finalizeSuggestion), except that older
+        // versions let names like "macOS Capture" through: ask for those again.
+        const generic = isGenericCaptureLabel(d.suggestion?.suggestedName ?? '')
+        const suggestion = usable(d.suggestion) && !generic ? d.suggestion : null
+        const phase = generic
+          ? 'pending'
+          : d.phase === 'ready' || d.phase === 'empty' || d.phase === 'pending' ? d.phase : 'pending'
         return {
           captureId: d.captureId,
           phase: phase === 'ready' && !suggestion ? ('empty' as const) : phase,
