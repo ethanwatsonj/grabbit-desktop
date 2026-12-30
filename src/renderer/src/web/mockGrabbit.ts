@@ -1,4 +1,5 @@
 import { keyHint } from '../../../shared/keyHint'
+import { lastChatActivity } from '../../../shared/libraryChatActivity'
 import { needsTidying } from '../../../shared/needsTidying'
 import { DEFAULT_SHORTCUTS, mergeShortcuts } from '../../../shared/shortcuts'
 import {
@@ -1094,7 +1095,7 @@ function createMockApi(): Window['grabbit'] {
       const saved: LibraryChatThread = {
         ...input,
         title: title || 'New chat',
-        updatedAt: now
+        updatedAt: lastChatActivity(input.messages, now)
       }
       state.chats = [...state.chats.filter((c) => c.id !== saved.id), saved]
       state.activeChatId = saved.id

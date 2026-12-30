@@ -15,6 +15,7 @@ import type {
   RenameFileSuggestion,
   TrashFileSuggestion
 } from '../../shared/types'
+import { lastChatActivity } from '../../shared/libraryChatActivity'
 
 type TitleSource = 'fallback' | 'appleFM'
 
@@ -240,10 +241,8 @@ function normalizeThread(raw: unknown): StoredLibraryChatThread | null {
     typeof row.createdAt === 'number' && Number.isFinite(row.createdAt)
       ? row.createdAt
       : messages[0]?.createdAt ?? Date.now()
-  const updatedAt =
-    typeof row.updatedAt === 'number' && Number.isFinite(row.updatedAt)
-      ? row.updatedAt
-      : createdAt
+  // Derived, not read back: older saves stamped this whenever a chat was opened.
+  const updatedAt = lastChatActivity(messages, createdAt)
   const rawTitle = typeof row.title === 'string' ? cleanChatTitle(row.title) : ''
   const title = rawTitle || titleFromMessages(messages)
   const titleSource: TitleSource | undefined =
@@ -368,7 +367,7 @@ export function saveLibraryChatThread(
     titleSource: keepAppleFM ? 'appleFM' : 'fallback',
     ...(keepAppleFM && prev?.titleDigest ? { titleDigest: prev.titleDigest } : {}),
     createdAt: prev?.createdAt ?? input.createdAt ?? now,
-    updatedAt: now,
+    updatedAt: lastChatActivity(messages, now),
     messages,
     workspace
   }
