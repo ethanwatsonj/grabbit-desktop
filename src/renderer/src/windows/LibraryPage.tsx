@@ -4248,7 +4248,7 @@ function MultiSelectPane(props: MultiSelectProps) {
   const bottomPad = pendingCount > 0 ? 56 : 0
 
   return (
-    <div className="library-bulk">
+    <div className={`library-bulk${isToTidy ? ' is-to-tidy' : ''}`}>
       {!isToTidy ? (
         <div className="library-bulk__header">
           <button
@@ -4267,6 +4267,7 @@ function MultiSelectPane(props: MultiSelectProps) {
       <div className="library-bulk__scroll" ref={scrollRef}>
         {isToTidy ? (
           <>
+            <div className="library-bulk__drag titlebar-drag" aria-hidden />
             <div className="library-bulk__hero">
               <h1 className="library-bulk__title">
                 Tidy your images and videos into projects with Grabbit
