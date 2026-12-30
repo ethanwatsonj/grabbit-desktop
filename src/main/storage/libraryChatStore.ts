@@ -3,6 +3,7 @@
  */
 import Store from 'electron-store'
 import { randomUUID } from 'crypto'
+import { currentWorkspace } from './workspaces'
 import type {
   LibraryChatBootstrap,
   LibraryChatSuggestionStatus,
@@ -20,6 +21,8 @@ type TitleSource = 'fallback' | 'appleFM'
 type StoredLibraryChatThread = LibraryChatThread & {
   titleSource?: TitleSource
   titleDigest?: string
+  /** The folder this chat is about. Chats only show while it is in use. */
+  workspace?: string
 }
 
 type ChatStoreShape = {
@@ -260,7 +263,8 @@ function normalizeThread(raw: unknown): StoredLibraryChatThread | null {
     updatedAt,
     messages,
     ...(titleSource ? { titleSource } : {}),
-    ...(titleDigest ? { titleDigest } : {})
+    ...(titleDigest ? { titleDigest } : {}),
+    ...(typeof row.workspace === 'string' ? { workspace: row.workspace } : {})
   }
 }
 
@@ -302,8 +306,17 @@ function toSummary(thread: StoredLibraryChatThread): LibraryChatThreadSummary {
   }
 }
 
+/** Chats saved before folders could be switched belong to the folder in use then. */
+export function adoptUntaggedChats(workspace: string): void {
+  const threads = readThreads()
+  if (threads.every((t) => t.workspace)) return
+  writeThreads(threads.map((t) => (t.workspace ? t : { ...t, workspace })))
+}
+
 function listSorted(threads: StoredLibraryChatThread[]): LibraryChatThreadSummary[] {
-  return [...threads]
+  const workspace = currentWorkspace()
+  return threads
+    .filter((t) => t.workspace === workspace)
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .map(toSummary)
 }
@@ -312,7 +325,8 @@ export function bootstrapLibraryChats(): LibraryChatBootstrap {
   const threads = readThreads()
   const activeIdRaw = store.get('activeId')
   const activeId = typeof activeIdRaw === 'string' ? activeIdRaw : null
-  const active = activeId ? threads.find((t) => t.id === activeId) ?? null : null
+  const workspace = currentWorkspace()
+  const active = threads.find((t) => t.id === activeId && t.workspace === workspace) ?? null
   if (activeId && !active) store.set('activeId', null)
   return {
     activeId: active?.id ?? null,
@@ -345,6 +359,8 @@ export function saveLibraryChatThread(
   const now = Date.now()
   const existing = readThreads()
   const prev = existing.find((t) => t.id === input.id)
+  // A reply can land after a switch: it stays with the folder it was asked in.
+  const workspace = prev?.workspace ?? currentWorkspace()
   const keepAppleFM = Boolean(prev?.titleSource === 'appleFM' && cleanChatTitle(prev.title))
   const thread: StoredLibraryChatThread = {
     id: input.id,
@@ -353,13 +369,14 @@ export function saveLibraryChatThread(
     ...(keepAppleFM && prev?.titleDigest ? { titleDigest: prev.titleDigest } : {}),
     createdAt: prev?.createdAt ?? input.createdAt ?? now,
     updatedAt: now,
-    messages
+    messages,
+    workspace
   }
 
   const next = existing.filter((t) => t.id !== thread.id)
   next.push(thread)
   writeThreads(next)
-  store.set('activeId', thread.id)
+  if (workspace === currentWorkspace()) store.set('activeId', thread.id)
   return { ok: true, thread: toPublicThread(thread), threads: listSorted(next) }
 }
 

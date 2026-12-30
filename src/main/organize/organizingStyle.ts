@@ -121,6 +121,7 @@ function buildDescribeFailureError(
 export async function describeOrganizingStyle(): Promise<DescribeOrganizingStyleResult> {
   const built = buildCorpusPrompt()
   if ('error' in built) return { ok: false, error: built.error }
+  const described = resolveDestination()
 
   const settings = getSettings()
   const preferred = settings.organizeProvider
@@ -162,6 +163,9 @@ export async function describeOrganizingStyle(): Promise<DescribeOrganizingStyle
       if ('error' in result) {
         errors[attempt.provider] = result.error
         continue
+      }
+      if (resolveDestination() !== described) {
+        return { ok: false, error: 'You switched folders while this ran. Describe this folder again.' }
       }
       const updatedAt = new Date().toISOString()
       const next = setSettings({

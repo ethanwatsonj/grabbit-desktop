@@ -1,8 +1,7 @@
 /** Remembers what the user kept or changed after a Tidy suggestion. */
 import fs from 'fs'
-import path from 'path'
 import type { CaptureRecord, OrganizeSuggestion } from '../../shared/types'
-import { appSupportDir } from '../storage/paths'
+import { workspaceFile } from '../storage/workspaces'
 import {
   hostOf,
   learnFrom,
@@ -11,15 +10,16 @@ import {
   type TidyFeedbackEntry
 } from './tidyLearning'
 
-let cache: TidyFeedbackEntry[] | null = null
+let cache: { file: string; entries: TidyFeedbackEntry[] } | null = null
 
-const filePath = (): string => path.join(appSupportDir(), 'tidyFeedback.json')
+const filePath = (): string => workspaceFile('tidyFeedback.json')
 
 function load(): TidyFeedbackEntry[] {
-  if (cache) return cache
+  const file = filePath()
+  if (cache?.file === file) return cache.entries
   let entries: TidyFeedbackEntry[] = []
   try {
-    const parsed = JSON.parse(fs.readFileSync(filePath(), 'utf8')) as {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as {
       version?: number
       entries?: TidyFeedbackEntry[]
     }
@@ -29,14 +29,15 @@ function load(): TidyFeedbackEntry[] {
   } catch {
     /* nothing learned yet */
   }
-  cache = entries
+  cache = { file, entries }
   return entries
 }
 
 function store(entries: TidyFeedbackEntry[]): void {
-  cache = entries
+  const file = filePath()
+  cache = { file, entries }
   try {
-    fs.writeFileSync(filePath(), JSON.stringify({ version: 1, entries }, null, 2), 'utf8')
+    fs.writeFileSync(file, JSON.stringify({ version: 1, entries }, null, 2), 'utf8')
   } catch (err) {
     console.warn('tidyFeedback save failed', err)
   }

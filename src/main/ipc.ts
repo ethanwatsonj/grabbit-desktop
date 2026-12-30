@@ -58,6 +58,12 @@ import {
 import { browseLibraryFolder, listProjectFolders, stableId } from './storage/libraryBrowser'
 import { resolveDestination } from './storage/destination'
 import { restartLibraryWatch } from './storage/libraryWatch'
+import {
+  connectWorkspaces,
+  listWorkspaces,
+  removeWorkspace,
+  switchWorkspace
+} from './storage/workspaces'
 import { getApiKey, hasApiKey, peekApiKey, setApiKey } from './storage/secrets'
 import { takeScreenshot, listWindowsForPicker } from './capture/captureService'
 import {
@@ -108,6 +114,24 @@ import {
 import { refreshTrayMenu } from './tray'
 import { reregisterShortcuts } from './shortcuts'
 
+type OpenCapture = Pick<CaptureRecord, 'id' | 'kind' | 'path' | 'thumbnailPath'>
+
+/**
+ * The capture an annotator or toast window is showing. It may be from the folder
+ * used before a switch, where a lookup by id no longer finds it.
+ */
+function captureShownIn(webContentsId: number, captureId: string): OpenCapture | undefined {
+  const found = getCapture(captureId)
+  if (found) return found
+  const shown = getRoutePayload(webContentsId) as
+    | { captureId?: string; path?: string; kind?: CaptureRecord['kind'] }
+    | null
+    | undefined
+  if (shown?.captureId !== captureId || !shown.path || !shown.kind) return undefined
+  if (!fs.existsSync(shown.path)) return undefined
+  return { id: captureId, kind: shown.kind, path: shown.path }
+}
+
 export function registerIpc(): void {
   ipcMain.handle(IPC.settingsGet, () => getSettings())
   ipcMain.handle(IPC.settingsSet, (_e, partial: Partial<AppSettings>) => {
@@ -115,11 +139,12 @@ export function registerIpc(): void {
     for (const key of ORGANIZING_STYLE_KEYS) {
       delete sanitized[key]
     }
+    // Changing folders goes through workspaces:switch.
+    delete sanitized.destinationFolder
     const next = setSettings(sanitized)
     if (partial.shortcuts !== undefined) {
       reregisterShortcuts()
     }
-    if (partial.destinationFolder !== undefined) restartLibraryWatch()
     refreshTrayMenu()
     return next
   })
@@ -131,6 +156,23 @@ export function registerIpc(): void {
     const next = setSettings({ destinationFolder: res.filePaths[0] })
     restartLibraryWatch()
     return next
+  })
+  ipcMain.handle(IPC.workspacesList, () => listWorkspaces())
+  ipcMain.handle(IPC.workspacesConnect, async () => {
+    const res = await dialog.showOpenDialog({
+      buttonLabel: 'Connect',
+      properties: ['openDirectory', 'createDirectory', 'multiSelections']
+    })
+    if (!res.canceled) connectWorkspaces(res.filePaths)
+    return listWorkspaces()
+  })
+  ipcMain.handle(IPC.workspacesSwitch, (_e, folder: string) => {
+    if (typeof folder === 'string' && switchWorkspace(folder)) restartLibraryWatch()
+    return listWorkspaces()
+  })
+  ipcMain.handle(IPC.workspacesRemove, (_e, folder: string) => {
+    if (typeof folder === 'string') removeWorkspace(folder)
+    return listWorkspaces()
   })
 
   ipcMain.handle(IPC.historyList, () => {
@@ -328,8 +370,8 @@ export function registerIpc(): void {
   })
   ipcMain.handle(
     IPC.annotateSave,
-    async (_e, captureId: string, dataUrl: string, opts?: { copy?: boolean }) => {
-      const item = getCapture(captureId)
+    async (e, captureId: string, dataUrl: string, opts?: { copy?: boolean }) => {
+      const item = captureShownIn(e.sender.id, captureId)
       if (!item) return false
       const base64 = dataUrl.replace(/^data:image\/\w+;base64,/, '')
       fs.writeFileSync(item.path, Buffer.from(base64, 'base64'))
@@ -509,9 +551,9 @@ export function registerIpc(): void {
     cancelToTidyRuns(Array.isArray(captureIds) ? captureIds : [])
   )
 
-  ipcMain.handle(IPC.toastOpenAnnotate, (_e, captureId: string) => {
+  ipcMain.handle(IPC.toastOpenAnnotate, (e, captureId: string) => {
+    const item = captureShownIn(e.sender.id, captureId)
     closeWindowByKey('toast')
-    const item = getCapture(captureId)
     if (item) showAnnotate({ captureId: item.id, path: item.path, kind: item.kind })
   })
   ipcMain.handle(IPC.toastDismiss, () => closeWindowByKey('toast'))

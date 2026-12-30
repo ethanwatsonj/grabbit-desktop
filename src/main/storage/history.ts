@@ -16,9 +16,11 @@ import type {
   WindowSignature
 } from '../../shared/types'
 import { dropSharedCovers } from './covers'
-import { coverPathFor, formatCaptureFilename, manifestPath } from './paths'
+import { coverPathFor, formatCaptureFilename } from './paths'
 import { resolveDestination } from './destination'
-import { IMAGE_EXTS, isMediaFile } from '../../shared/mediaFiles'
+import { workspaceFile } from './workspaces'
+import { isInsideFolder } from './workspaceState'
+import { IMAGE_EXTS } from '../../shared/mediaFiles'
 import { listFilesInDestination, stableId } from './libraryBrowser'
 import { helperTrash } from '../helper/nativeHelper'
 
@@ -28,7 +30,7 @@ const MAX_ITEMS = 500
 /** Short TTL so repeated getCapture / To Tidy ticks reuse one disk walk. */
 const LIST_CACHE_TTL_MS = 1500
 
-let listCache: { at: number; items: CaptureRecord[] } | null = null
+let listCache: { at: number; root: string; items: CaptureRecord[] } | null = null
 
 export function invalidateCaptureListCache(): void {
   listCache = null
@@ -144,14 +146,14 @@ function parseManifestFile(raw: string, destRoot: string): HistoryManifest {
 
 export function loadManifest(): HistoryManifest {
   const destRoot = resolveDestination()
-  const p = manifestPath()
+  const p = workspaceFile('manifest.json')
   if (!fs.existsSync(p)) return emptyManifest()
   const parsed = parseManifestFile(fs.readFileSync(p, 'utf8'), destRoot)
   return parsed
 }
 
 function saveManifest(manifest: HistoryManifest): void {
-  fs.writeFileSync(manifestPath(), JSON.stringify(manifest, null, 2), 'utf8')
+  fs.writeFileSync(workspaceFile('manifest.json'), JSON.stringify(manifest, null, 2), 'utf8')
   invalidateCaptureListCache()
 }
 
@@ -166,50 +168,22 @@ export function repairSharedCovers(): void {
   }
 }
 
-/** One-shot rewrite of Swift array manifest into Electron shape (keeps same path). */
-function persistNormalizedIfNeeded(items: CaptureRecord[]): void {
-  const p = manifestPath()
-  if (!fs.existsSync(p)) return
-  try {
-    const raw = JSON.parse(fs.readFileSync(p, 'utf8')) as unknown
-    if (Array.isArray(raw)) {
-      saveManifest({ version: 1, items })
-    }
-  } catch {
-    /* ignore */
-  }
-}
-
 export function listCaptures(): CaptureRecord[] {
-  if (listCache && Date.now() - listCache.at < LIST_CACHE_TTL_MS) {
+  const root = resolveDestination()
+  if (listCache?.root === root && Date.now() - listCache.at < LIST_CACHE_TTL_MS) {
     return listCache.items
   }
 
-  // Library / tray source of truth: files under the Settings destination folder.
+  // Only files under the folder in use, so an empty one never shows another's.
+  // Disk walk has no thumbnailPath — merge manifest so To Tidy / grids can
+  // show persisted covers instead of loading full video files as data URLs.
   const fromDisk = listFilesInDestination('all')
-  let items: CaptureRecord[]
-  if (fromDisk.length) {
-    // Disk walk has no thumbnailPath — merge manifest so To Tidy / grids can
-    // show persisted covers instead of loading full video files as data URLs.
-    const manifest = loadManifest()
-    items = fromDisk
-      .slice(0, MAX_ITEMS)
-      .map((disk) => mergeDiskWithManifest(disk, manifest))
-  } else {
-    // Fallback: migrated Swift manifest paths that still exist
-    const manifest = loadManifest()
-    const existing = manifest.items.filter((item) => {
-      try {
-        return isMediaFile(item.path) && fs.existsSync(item.path)
-      } catch {
-        return false
-      }
-    })
-    if (existing.length) persistNormalizedIfNeeded(existing)
-    items = existing.slice(0, MAX_ITEMS)
-  }
+  const manifest = fromDisk.length ? loadManifest() : emptyManifest()
+  const items = fromDisk
+    .slice(0, MAX_ITEMS)
+    .map((disk) => mergeDiskWithManifest(disk, manifest))
 
-  listCache = { at: Date.now(), items }
+  listCache = { at: Date.now(), root, items }
   return items
 }
 
@@ -1047,6 +1021,8 @@ export async function mergeProjects(
     const underOld = itemPath === oldResolved || itemPath.startsWith(oldPrefix)
     const tagged = item.projectTag != null && sameFolderName(item.projectTag, from)
     if (!underOld && !tagged) continue
+    // A same-named project in a folder used earlier is not this one.
+    if (!isInsideFolder(destRoot, item.path)) continue
 
     let nextPath = pathRemap.get(itemPath)
     if (!nextPath && fs.existsSync(item.path)) {

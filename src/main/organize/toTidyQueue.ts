@@ -23,7 +23,7 @@ import { listCaptures, getCapture } from '../storage/history'
 import { getSettings } from '../storage/settings'
 import { hasApiKey } from '../storage/secrets'
 import { getHelperStatus } from '../helper/nativeHelper'
-import { appSupportDir } from '../storage/paths'
+import { currentWorkspace, workspaceFile } from '../storage/workspaces'
 import { suggestOrganize } from './organizeService'
 import { remapTidyFeedback } from './tidyFeedback'
 
@@ -65,9 +65,29 @@ let runNowQueue: string[] = []
 const runGenerations = new Map<string, number>()
 let drafts: ToTidyDraft[] = []
 let dismissedIds = new Set<string>()
+/** The folder `drafts` and `dismissedIds` belong to. */
+let loadedWorkspace = ''
 
+/** Saves always go back to the folder the queue was loaded for. */
 function queuePath(): string {
-  return `${appSupportDir()}/toTidyQueue.json`
+  return workspaceFile('toTidyQueue.json', loadedWorkspace || undefined)
+}
+
+/** Swap in the queue of the folder now in use, leaving the previous one as saved. */
+function followWorkspace(): boolean {
+  const next = currentWorkspace()
+  if (next === loadedWorkspace) return false
+  if (loadedWorkspace) {
+    save()
+    // Results still on their way belong to the folder we are leaving.
+    for (const d of drafts) if (d.phase === 'loading') bumpGeneration(d.captureId)
+  }
+  runNowQueue = []
+  drafts = []
+  dismissedIds = new Set()
+  loadedWorkspace = next
+  load()
+  return true
 }
 
 function usable(s: OrganizeSuggestion | null | undefined): boolean {
@@ -153,6 +173,7 @@ async function aiConfigured(): Promise<boolean> {
 }
 
 function syncFromLibrary(): boolean {
+  const switched = followWorkspace()
   const allCaptures = listCaptures().filter(
     (c) => c.kind === 'screenshot' || c.kind === 'recording'
   )
@@ -160,7 +181,7 @@ function syncFromLibrary(): boolean {
   const liveIds = new Set(captures.map((c) => c.id))
   const existingIds = new Set(allCaptures.map((c) => c.id))
   const runNow = new Set(runNowQueue)
-  let changed = false
+  let changed = switched
 
   // Drop dismissals for captures that no longer exist / no longer need tidy.
   for (const id of Array.from(dismissedIds)) {
@@ -546,7 +567,6 @@ export function remapToTidyId(fromId: string, toId: string): void {
 }
 
 export function startToTidyQueue(): void {
-  load()
   syncFromLibrary()
   save()
 

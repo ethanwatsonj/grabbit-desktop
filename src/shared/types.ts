@@ -124,6 +124,17 @@ export interface AppSettings {
   organizingStyleProvider: OrganizingStyleProvider | null
 }
 
+/** A connected folder. Grabbit saves to and organizes only the active one. */
+export interface Workspace {
+  path: string
+  name: string
+  /** Path with the home folder shortened to ~. */
+  displayPath: string
+  active: boolean
+  /** False when the folder was moved, deleted, or is on a disconnected disk. */
+  available: boolean
+}
+
 /** Alternate project destination from Tidy vision, with a short why. */
 export interface ProjectRecommendation {
   project: string
