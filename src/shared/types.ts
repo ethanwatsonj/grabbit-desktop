@@ -69,6 +69,8 @@ export interface ReadFileDataUrlOptions {
   allowDownload?: boolean
   /** When true, skip the 512px cover downscale (annotation / full preview). */
   fullResolution?: boolean
+  /** When true, videos return a still cover instead of the movie bytes. */
+  asCover?: boolean
 }
 
 export type ReadFileDataUrlResult =

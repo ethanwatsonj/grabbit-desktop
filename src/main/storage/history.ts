@@ -22,6 +22,7 @@ import { workspaceFile } from './workspaces'
 import { isInsideFolder } from './workspaceState'
 import { IMAGE_EXTS } from '../../shared/mediaFiles'
 import { listFilesInDestination, stableId } from './libraryBrowser'
+import { existingLocalThumb } from './videoCover'
 import { helperTrash } from '../helper/nativeHelper'
 
 const execFileAsync = promisify(execFile)
@@ -208,15 +209,19 @@ function mergeDiskWithManifest(
   manifest: HistoryManifest = loadManifest()
 ): CaptureRecord {
   const idx = findManifestIndex(manifest, disk.id, disk.path)
-  if (idx < 0) return disk
-  const meta = manifest.items[idx]
-  const thumbnailPath = disk.thumbnailPath ?? meta.thumbnailPath
+  const meta = idx >= 0 ? manifest.items[idx] : undefined
+  const thumbnailPath = existingLocalThumb(
+    disk.path,
+    disk.thumbnailPath ?? meta?.thumbnailPath
+  )
+  if (!meta) {
+    return thumbnailPath ? { ...disk, thumbnailPath } : disk
+  }
   return {
     ...disk,
     // Disk path/project win; keep classifier metadata from the manifest.
     windowSignature: disk.windowSignature ?? meta.windowSignature,
-    thumbnailPath:
-      thumbnailPath && fs.existsSync(thumbnailPath) ? thumbnailPath : undefined,
+    thumbnailPath,
     customTags: disk.customTags?.length ? disk.customTags : meta.customTags,
     displayName: meta.displayName || disk.displayName,
     createdAt: meta.createdAt || disk.createdAt

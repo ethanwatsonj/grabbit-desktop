@@ -120,7 +120,7 @@ const api = {
   getRoutePayload: () => ipcRenderer.invoke(IPC.getRoutePayload),
   readFileDataUrl: (
     filePath: string,
-    opts?: { allowDownload?: boolean; fullResolution?: boolean }
+    opts?: { allowDownload?: boolean; fullResolution?: boolean; asCover?: boolean }
   ) => ipcRenderer.invoke(IPC.fileReadDataUrl, filePath, opts),
   cloudStatus: (filePath: string) => ipcRenderer.invoke(IPC.fileCloudStatus, filePath),
   ensureLocal: (filePath: string) => ipcRenderer.invoke(IPC.fileEnsureLocal, filePath),

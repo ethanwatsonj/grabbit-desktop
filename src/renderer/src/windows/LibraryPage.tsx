@@ -454,14 +454,20 @@ function invalidateCachedDataUrls(...paths: Array<string | null | undefined>) {
 function useFileDataUrl(
   path: string | null,
   version: string,
-  opts?: boolean | { cache?: boolean; allowDownload?: boolean; fullResolution?: boolean }
+  opts?: boolean | {
+    cache?: boolean
+    allowDownload?: boolean
+    fullResolution?: boolean
+    asCover?: boolean
+  }
 ): FileDataUrlResult {
   const cache = typeof opts === 'boolean' ? opts : opts?.cache !== false
   const allowDownload = typeof opts === 'boolean' ? true : opts?.allowDownload !== false
   const fullResolution = typeof opts === 'boolean' ? false : opts?.fullResolution === true
+  const asCover = typeof opts === 'boolean' ? false : opts?.asCover === true
   const epoch = useMediaEpoch()
   const key = path
-    ? `${path}|${version}|e:${epoch}|dl:${allowDownload ? 1 : 0}|fr:${fullResolution ? 1 : 0}`
+    ? `${path}|${version}|e:${epoch}|dl:${allowDownload ? 1 : 0}|fr:${fullResolution ? 1 : 0}|cv:${asCover ? 1 : 0}`
     : null
   const pathRef = useRef(path)
   const [state, setState] = useState<FileDataUrlResult>(() => {
@@ -489,7 +495,11 @@ function useFileDataUrl(
     let cancelled = false
     void (async () => {
       try {
-        const next = await window.grabbit.readFileDataUrl(path, { allowDownload, fullResolution })
+        const next = await window.grabbit.readFileDataUrl(path, {
+          allowDownload,
+          fullResolution,
+          asCover
+        })
         if (cancelled) return
         if (isReadUnavailable(next)) {
           setState({ url: null, unavailable: next.unavailable })
@@ -514,7 +524,7 @@ function useFileDataUrl(
     return () => {
       cancelled = true
     }
-  }, [key, path, cache, allowDownload, fullResolution])
+  }, [key, path, cache, allowDownload, fullResolution, asCover])
 
   return state
 }
@@ -522,9 +532,14 @@ function useFileDataUrl(
 /**
  * Prefer Application Support thumb. Fallback to the destination file is OK —
  * callers pass allowDownload:false so cloud-only originals stay cold.
+ * Video fallbacks are read as still covers, never as movie bytes.
  */
 function coverSourcePath(entry: CaptureRecord): string | null {
   return entry.thumbnailPath ?? entry.path
+}
+
+function isImageDataUrl(url: string | null): url is string {
+  return Boolean(url?.startsWith('data:image'))
 }
 
 /* ───────────────────────── page ───────────────────────── */
@@ -3767,16 +3782,9 @@ function ProjectGridCell({ entry, onOpen }: { entry: CaptureRecord; onOpen: () =
   const { url: coverUrl, unavailable: coverUnavailable } = useFileDataUrl(
     coverSourcePath(entry),
     entry.createdAt,
-    { allowDownload: false }
-  )
-  // First-frame stand-in only when local (allowDownload false keeps iCloud cold).
-  const { url: videoUrl } = useFileDataUrl(
-    isVideo && !entry.thumbnailPath ? entry.path : null,
-    entry.createdAt,
-    { cache: false, allowDownload: false }
+    { allowDownload: false, asCover: isVideo }
   )
   const imgRef = useRef<HTMLImageElement>(null)
-  const videoRef = useRef<HTMLVideoElement>(null)
   const [portraitPhoto, setPortraitPhoto] = useState(false)
   const cloudTitle =
     coverUnavailable === 'cloudOnly' || coverUnavailable === 'downloading'
@@ -3795,19 +3803,6 @@ function ProjectGridCell({ entry, onOpen }: { entry: CaptureRecord; onOpen: () =
     if (img.complete) sync()
     else setPortraitPhoto(false)
   }, [coverUrl, isVideo])
-
-  useEffect(() => {
-    const v = videoRef.current
-    if (!v || !isVideo) return
-    v.muted = true
-    v.playsInline = true
-    v.pause()
-    try {
-      if (v.currentTime !== 0) v.currentTime = 0
-    } catch {
-      /* ignore seek errors before metadata */
-    }
-  }, [isVideo, videoUrl])
 
   const photoClass = portraitPhoto ? 'is-contained' : undefined
   const syncPortraitPhoto = (img: HTMLImageElement) => {
@@ -3830,19 +3825,8 @@ function ProjectGridCell({ entry, onOpen }: { entry: CaptureRecord; onOpen: () =
         <ImageIcon />
       </span>
     )
-  } else if (coverUrl) {
+  } else if (isImageDataUrl(coverUrl)) {
     thumb = <img src={coverUrl} alt="" draggable={false} />
-  } else if (videoUrl) {
-    thumb = (
-      <video
-        ref={videoRef}
-        src={videoUrl}
-        muted
-        playsInline
-        preload="auto"
-        draggable={false}
-      />
-    )
   } else {
     thumb = (
       <span className="library-project__thumb-fallback" aria-hidden title={cloudTitle}>
@@ -3939,9 +3923,9 @@ function PreviewPane({
     fullResolution: !isVideo
   })
   const { url: posterUrl } = useFileDataUrl(
-    isVideo ? entry.thumbnailPath ?? null : null,
+    isVideo ? coverSourcePath(entry) : null,
     entry.createdAt,
-    { allowDownload: false }
+    { allowDownload: false, asCover: true }
   )
   const previewDownloading =
     mediaUnavailable === 'cloudOnly' || mediaUnavailable === 'downloading'
@@ -4368,11 +4352,11 @@ function BulkThumb({
   const { url: coverUrl, unavailable: coverUnavailable } = useFileDataUrl(
     coverSourcePath(entry),
     entry.createdAt,
-    { allowDownload: false }
+    { allowDownload: false, asCover: isVideo }
   )
-  // Expanded preview may download; collapsed first-frame stand-in stays local-only.
+  // Expanded preview may download; collapsed covers stay stills.
   const { url: videoUrl } = useFileDataUrl(
-    isVideo && (expanded || !entry.thumbnailPath) ? entry.path : null,
+    isVideo && expanded ? entry.path : null,
     entry.createdAt,
     { cache: false, allowDownload: expanded }
   )
@@ -4417,7 +4401,7 @@ function BulkThumb({
 
   // Prefer the persisted cover image — full video data-URLs are unreliable for
   // .mov and flood IPC when many To Tidy rows load at once.
-  if (coverUrl && !(expanded && videoUrl)) {
+  if (isImageDataUrl(coverUrl) && !(expanded && videoUrl)) {
     return (
       <div className={className}>
         <img src={coverUrl} alt="" draggable={false} />
@@ -4429,31 +4413,15 @@ function BulkThumb({
   if (expanded && videoUrl) {
     return (
       <div className={className}>
-        {coverUrl ? <img src={coverUrl} alt="" draggable={false} /> : null}
+        {isImageDataUrl(coverUrl) ? <img src={coverUrl} alt="" draggable={false} /> : null}
         <video
           ref={videoRef}
           src={videoUrl}
-          poster={coverUrl ?? undefined}
+          poster={isImageDataUrl(coverUrl) ? coverUrl : undefined}
           muted
           loop
           playsInline
           autoPlay
-          draggable={false}
-        />
-      </div>
-    )
-  }
-
-  // No persisted cover yet — paused video paints the first frame as the cover.
-  if (videoUrl) {
-    return (
-      <div className={className}>
-        <video
-          ref={videoRef}
-          src={videoUrl}
-          muted
-          playsInline
-          preload="auto"
           draggable={false}
         />
       </div>

@@ -54,7 +54,7 @@ function PreviewThumb({ entry }: { entry: CaptureRecord }) {
     void (async () => {
       let next: unknown = null
       try {
-        next = await window.grabbit.readFileDataUrl(path, { allowDownload: false })
+        next = await window.grabbit.readFileDataUrl(path, { allowDownload: false, asCover: true })
       } catch {
         /* show the empty tile */
       }

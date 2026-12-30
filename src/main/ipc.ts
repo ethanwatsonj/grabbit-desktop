@@ -81,6 +81,11 @@ import {
 import { ensureLocalFile, getCloudAvailability } from './storage/cloudFile'
 import { coverPathFor } from './storage/paths'
 import {
+  ensureVideoCoverImage,
+  existingLocalThumb,
+  isVideoFilePath
+} from './storage/videoCover'
+import {
   forgetTidyOutcome,
   recordTidyOutcome,
   renameTidyFeedbackProject
@@ -612,13 +617,24 @@ export function registerIpc(): void {
       }
 
       const lower = filePath.toLowerCase()
-      const isVideo =
-        lower.endsWith('.webm') ||
-        lower.endsWith('.mp4') ||
-        lower.endsWith('.m4v') ||
-        lower.endsWith('.mov') ||
-        lower.endsWith('.avi') ||
-        lower.endsWith('.mkv')
+      const isVideo = isVideoFilePath(filePath)
+      // Cover / grid reads must never ship movie bytes — To Tidy blanks when
+      // several recordings load at once, and files over 12MB are refused.
+      const asCover = opts?.asCover === true || (isVideo && !allowDownload)
+
+      if (isVideo && asCover) {
+        const image = await ensureVideoCoverImage(filePath)
+        if (!image || image.isEmpty()) return null
+        tryBackfillThumb(filePath, image)
+        const thumbPath = existingLocalThumb(filePath)
+        if (thumbPath) {
+          const item = getCapture(stableId(filePath))
+          if (item && item.thumbnailPath !== thumbPath) {
+            updateCapture(item.id, { thumbnailPath: thumbPath })
+          }
+        }
+        return image.toDataURL()
+      }
 
       // Images: decode via nativeImage and downscale so To Tidy can load dozens
       // of covers without saturating IPC (full-res thumbs are often multi‑MB).
