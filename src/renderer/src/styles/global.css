@@ -4501,6 +4501,14 @@ button {
   cursor: default;
 }
 
+/* Same highlight as a project folder that files are dragged onto. */
+.library-nav-btn.is-drop-target,
+.library-nav-btn.is-drop-target:disabled {
+  background: color-mix(in srgb, var(--primary) 14%, var(--list-selection));
+  color: var(--sidebar-text);
+  opacity: 1;
+}
+
 .library-nav-btn:focus-visible {
   outline: 1.5px solid var(--soft-border);
   outline-offset: -1px;

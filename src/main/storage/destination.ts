@@ -4,6 +4,10 @@ import path from 'path'
 import { getSettings } from './settings'
 import { destinationMirrorPath } from './paths'
 
+export function defaultDestination(): string {
+  return path.join(os.homedir(), 'Desktop')
+}
+
 export function resolveDestination(): string {
   const settings = getSettings()
   if (settings.destinationFolder && fs.existsSync(settings.destinationFolder)) {
@@ -14,5 +18,5 @@ export function resolveDestination(): string {
     const p = fs.readFileSync(mirror, 'utf8').trim()
     if (p && fs.existsSync(p)) return p
   }
-  return path.join(os.homedir(), 'Desktop')
+  return defaultDestination()
 }

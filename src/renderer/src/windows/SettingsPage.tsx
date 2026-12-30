@@ -7,7 +7,13 @@ import {
   type ReactNode
 } from 'react'
 import { createPortal } from 'react-dom'
-import type { AiStatus, AppSettings, OrganizeProvider, OrganizingStyleProvider } from '../../../shared/types'
+import type {
+  AiStatus,
+  AppSettings,
+  OrganizeProvider,
+  OrganizingStyleProvider,
+  Workspace
+} from '../../../shared/types'
 import { OPENAI_COMPAT_DEFAULTS } from '../../../shared/types'
 import type { ShortcutAction, ShortcutMap } from '../../../shared/shortcuts'
 import {
@@ -24,6 +30,7 @@ import {
   ArrowLeftIcon,
   CheckIcon,
   Cross2Icon,
+  FolderIcon,
   GeminiLogo,
   OpenAILogo,
   type IconProps
@@ -257,25 +264,7 @@ export function SettingsPage() {
         ) : (
           <div className="settings-detail__scroll">
             {section === 'general' ? (
-              <section className="settings-section">
-                <h2 className="section-heading">Save Location</h2>
-                <div className="settings-row">
-                  <span>Save to</span>
-                  <span className="path" title={settings.destinationFolder || undefined}>
-                    {settings.destinationFolder || 'Desktop (default)'}
-                  </span>
-                  <button
-                    className="btn"
-                    type="button"
-                    onClick={async () => {
-                      const next = await window.grabbit.settingsPickFolder()
-                      setLocal(next)
-                    }}
-                  >
-                    Change…
-                  </button>
-                </div>
-              </section>
+              <WorkspacesSection refresh={refresh} />
             ) : null}
 
             {section === 'ai' ? (
@@ -317,6 +306,102 @@ export function SettingsPage() {
         )}
       </main>
     </div>
+  )
+}
+
+function WorkspacesSection({ refresh }: { refresh: () => Promise<void> }) {
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([])
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    const load = () => void window.grabbit.workspacesList().then(setWorkspaces)
+    load()
+    // Folders can go missing or come back while Settings is open.
+    window.addEventListener('focus', load)
+    return () => window.removeEventListener('focus', load)
+  }, [])
+
+  const run = async (action: () => Promise<Workspace[]>) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      setWorkspaces(await action())
+      await refresh()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const missing = workspaces.find((w) => w.active && !w.available)
+
+  return (
+    <section className="settings-section">
+      <h2 className="section-heading">Workspaces</h2>
+      <p className="settings-ai-hint">
+        Grabbit works in one folder at a time. New captures are saved there, and each folder keeps
+        its own chats and Tidy suggestions.
+      </p>
+      {missing ? (
+        <p className="settings-ai-hint is-warn">
+          Grabbit can’t find {missing.name}, so it’s using your Desktop until the folder is back.
+        </p>
+      ) : null}
+
+      <div className="settings-provider-list">
+        {workspaces.map((w) => (
+          <div key={w.path} className="settings-provider" role="group" aria-label={w.name}>
+            <FolderIcon size={20} />
+            <div className="settings-provider__text">
+              <span className="settings-provider__name">{w.name}</span>
+              <span className="settings-provider__detail" title={w.path}>
+                {w.displayPath}
+              </span>
+            </div>
+            <div className="settings-provider__actions">
+              {!w.available ? (
+                <span className="settings-provider__state is-warn">Not found</span>
+              ) : w.active ? (
+                <span className="settings-provider__state">In use</span>
+              ) : null}
+              {!w.active ? (
+                <button
+                  className="btn ghost"
+                  type="button"
+                  title="Remove from this list. Your files stay where they are."
+                  aria-label={`Remove ${w.name}`}
+                  disabled={busy}
+                  onClick={() => void run(() => window.grabbit.workspacesRemove(w.path))}
+                >
+                  Remove
+                </button>
+              ) : null}
+              {!w.active && w.available ? (
+                <button
+                  className="btn"
+                  type="button"
+                  aria-label={`Switch to ${w.name}`}
+                  disabled={busy}
+                  onClick={() => void run(() => window.grabbit.workspacesSwitch(w.path))}
+                >
+                  Switch
+                </button>
+              ) : null}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="settings-row">
+        <button
+          className="btn"
+          type="button"
+          disabled={busy}
+          onClick={() => void run(() => window.grabbit.workspacesConnect())}
+        >
+          Connect folder…
+        </button>
+      </div>
+    </section>
   )
 }
 

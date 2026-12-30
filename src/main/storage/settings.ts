@@ -15,10 +15,21 @@ export const ORGANIZING_STYLE_KEYS = [
   'organizingStyleProvider'
 ] as const
 
-const store = new Store<AppSettings>({
+type WorkspaceStyle = Pick<AppSettings, (typeof ORGANIZING_STYLE_KEYS)[number]>
+
+interface StoredSettings extends AppSettings {
+  /** Connected folders. `destinationFolder` is the one in use. */
+  workspaceFolders: string[]
+  /** Organize styles of the connected folders that are not in use. */
+  workspaceStyles: Record<string, WorkspaceStyle>
+}
+
+const store = new Store<StoredSettings>({
   name: 'settings',
   defaults: {
     destinationFolder: null,
+    workspaceFolders: [],
+    workspaceStyles: {},
     onboardingComplete: false,
     libraryIntroSeen: false,
     organizeProvider: 'gemini',
@@ -103,6 +114,29 @@ export function setSettings(partial: Partial<AppSettings>): AppSettings {
     fs.writeFileSync(destinationMirrorPath(), partial.destinationFolder, 'utf8')
   }
   return getSettings()
+}
+
+export function getWorkspaceFolders(): string[] {
+  const raw: unknown = store.get('workspaceFolders')
+  return Array.isArray(raw) ? raw.filter((p): p is string => typeof p === 'string') : []
+}
+
+export function setWorkspaceFolders(folders: string[]): void {
+  store.set('workspaceFolders', folders)
+}
+
+export function getWorkspaceStyle(folder: string): WorkspaceStyle {
+  return (
+    store.get('workspaceStyles')?.[folder] ?? {
+      organizingStyle: null,
+      organizingStyleUpdatedAt: null,
+      organizingStyleProvider: null
+    }
+  )
+}
+
+export function setWorkspaceStyle(folder: string, style: WorkspaceStyle): void {
+  store.set('workspaceStyles', { ...store.get('workspaceStyles'), [folder]: style })
 }
 
 export function setOrganizeProvider(provider: OrganizeProvider): void {

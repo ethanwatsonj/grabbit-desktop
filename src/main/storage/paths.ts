@@ -18,10 +18,6 @@ export function recentsDir(): string {
   return dir
 }
 
-export function manifestPath(): string {
-  return path.join(recentsDir(), 'manifest.json')
-}
-
 export function destinationMirrorPath(): string {
   return path.join(appSupportDir(), 'destinationFolderPath.txt')
 }

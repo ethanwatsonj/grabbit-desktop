@@ -37,6 +37,7 @@ let watchedRoot = ''
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let lastFingerprint = ''
+let lastRoot = ''
 let started = false
 
 function fingerprint(root: string): string {
@@ -75,6 +76,7 @@ function broadcastLibraryChanged(): void {
 
 function onLibraryMutated(): void {
   const root = resolveDestination()
+  lastRoot = root
   lastFingerprint = fingerprint(root)
   invalidateCaptureListCache()
   nudgeToTidyQueue()
@@ -129,7 +131,8 @@ function poll(): void {
   const root = resolveDestination()
   if (root !== watchedRoot) bindWatcher()
   const next = fingerprint(root)
-  if (next === lastFingerprint) return
+  // The root moves by itself when the folder's disk is disconnected or comes back.
+  if (next === lastFingerprint && root === lastRoot) return
   lastFingerprint = next
   onLibraryMutated()
 }
@@ -140,6 +143,7 @@ export function startLibraryWatch(): void {
     return
   }
   started = true
+  lastRoot = resolveDestination()
   lastFingerprint = fingerprint(resolveDestination())
   bindWatcher()
   if (pollTimer) clearInterval(pollTimer)

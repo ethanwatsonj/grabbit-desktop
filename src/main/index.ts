@@ -3,7 +3,9 @@ import { setupAppMenu } from './appMenu'
 import { registerIpc } from './ipc'
 import { startToTidyQueue } from './organize/toTidyQueue'
 import { repairSharedCovers } from './storage/history'
+import { adoptUntaggedChats } from './storage/libraryChatStore'
 import { startLibraryWatch } from './storage/libraryWatch'
+import { chosenWorkspace, prepareWorkspaces } from './storage/workspaces'
 import { createTray, refreshTrayMenu } from './tray'
 import { ensureOnboarding, registerShortcuts } from './shortcuts'
 import { preloadApiKey } from './storage/secrets'
@@ -23,6 +25,8 @@ app.whenReady().then(() => {
     app.dock?.hide()
   }
 
+  prepareWorkspaces()
+  adoptUntaggedChats(chosenWorkspace())
   repairSharedCovers()
   setupAppMenu()
   registerIpc()

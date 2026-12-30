@@ -1,11 +1,17 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC } from '../shared/ipc'
-import type { AiStatus } from '../shared/types'
+import type { AiStatus, Workspace } from '../shared/types'
 
 const api = {
   settingsGet: () => ipcRenderer.invoke(IPC.settingsGet),
   settingsSet: (partial: unknown) => ipcRenderer.invoke(IPC.settingsSet, partial),
   settingsPickFolder: () => ipcRenderer.invoke(IPC.settingsPickFolder),
+  workspacesList: (): Promise<Workspace[]> => ipcRenderer.invoke(IPC.workspacesList),
+  workspacesConnect: (): Promise<Workspace[]> => ipcRenderer.invoke(IPC.workspacesConnect),
+  workspacesSwitch: (folder: string): Promise<Workspace[]> =>
+    ipcRenderer.invoke(IPC.workspacesSwitch, folder),
+  workspacesRemove: (folder: string): Promise<Workspace[]> =>
+    ipcRenderer.invoke(IPC.workspacesRemove, folder),
   historyList: () => ipcRenderer.invoke(IPC.historyList),
   onHistoryChanged: (cb: () => void): (() => void) => {
     const listener = () => cb()

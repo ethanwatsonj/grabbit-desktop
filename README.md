@@ -51,7 +51,7 @@ On first launch, onboarding walks through:
 
 1. **Screen Recording** — screenshots and recordings
 2. **Accessibility** — global keyboard shortcuts (grant **Grabbit**, not node / Electron / the helper)
-3. **Save folder** — where captures are written
+3. **Save folder** — where captures are written. Connect more folders and switch between them in Settings → General; Grabbit works in one at a time.
 
 In local/dev, `npm run dev` / `make dev` rebrands Electron as `Grabbit.app` (bundle id `ewew.design.grabbit-desktop`) so System Settings lists **Grabbit**. Prefer that over a VS Code Node launch when granting Accessibility. If an old **node** or **Electron** toggle is still enabled, remove it, open Accessibility prefs from the app, and enable **Grabbit**.
 

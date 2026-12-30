@@ -24,7 +24,8 @@ import {
   type RestoreCaptureRequest,
   type ToastPayload,
   type ToTidyDraft,
-  type ToTidySnapshot
+  type ToTidySnapshot,
+  type Workspace
 } from '../../../shared/types'
 
 const MOCK_ROOT = '/Users/demo/Pictures/Grabbit'
@@ -475,6 +476,49 @@ function createInitialState(): MockState {
 }
 
 let state: MockState = createInitialState()
+
+/** Sample folders. Each keeps its own library while another one is in use. */
+const mockFolders = ['Grabbit', 'Client work', 'References'].map((name) => ({
+  name,
+  path: `/Users/demo/Pictures/${name}`,
+  library: null as Pick<
+    MockState,
+    'captures' | 'projects' | 'drafts' | 'dismissedDraftIds' | 'chats' | 'activeChatId'
+  > | null
+}))
+let connectedMockFolders = mockFolders.slice(0, 2)
+
+function mockWorkspaces(): Workspace[] {
+  return connectedMockFolders.map(({ name, path }) => ({
+    path,
+    name,
+    displayPath: path.replace('/Users/demo', '~'),
+    active: path === state.settings.destinationFolder,
+    available: true
+  }))
+}
+
+function switchMockWorkspace(path: string): void {
+  const from = mockFolders.find((f) => f.path === state.settings.destinationFolder)
+  const to = connectedMockFolders.find((f) => f.path === path)
+  if (!from || !to || from === to) return
+  const { captures, projects, drafts, dismissedDraftIds, chats, activeChatId } = state
+  from.library = { captures, projects, drafts, dismissedDraftIds, chats, activeChatId }
+  state = {
+    ...state,
+    ...(to.library ?? {
+      captures: [],
+      projects: [],
+      drafts: new Map(),
+      dismissedDraftIds: new Set<string>(),
+      chats: [],
+      activeChatId: null
+    }),
+    settings: { ...state.settings, destinationFolder: path }
+  }
+  emitHistory()
+  emitToTidy()
+}
 const historyListeners = new Set<() => void>()
 const toTidyListeners = new Set<(snapshot: ToTidySnapshot) => void>()
 const libraryChatListeners = new Set<(threads: LibraryChatThreadSummary[]) => void>()
@@ -588,6 +632,23 @@ function createMockApi(): Window['grabbit'] {
     settingsPickFolder: async () => {
       emitNotice('Folder picker is mocked in browser preview')
       return { ...state.settings }
+    },
+    workspacesList: async () => mockWorkspaces(),
+    workspacesConnect: async () => {
+      const next = mockFolders.find((f) => !connectedMockFolders.includes(f))
+      if (next) connectedMockFolders = [...connectedMockFolders, next]
+      else emitNotice('Folder picker is mocked in browser preview')
+      return mockWorkspaces()
+    },
+    workspacesSwitch: async (path) => {
+      switchMockWorkspace(path)
+      return mockWorkspaces()
+    },
+    workspacesRemove: async (path) => {
+      connectedMockFolders = connectedMockFolders.filter(
+        (f) => f.path !== path || path === state.settings.destinationFolder
+      )
+      return mockWorkspaces()
     },
     historyList: async () => [...state.captures],
     onHistoryChanged: (cb) => {
@@ -709,6 +770,7 @@ function createMockApi(): Window['grabbit'] {
       }
       state.captures[idx] = updated
       if (!needsTidying(updated)) state.drafts.delete(id)
+      if (patch.projectTag !== undefined && !nextProject) state.dismissedDraftIds.delete(id)
       emitHistory()
       emitToTidy()
       return updated
