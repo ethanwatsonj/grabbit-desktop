@@ -770,6 +770,7 @@ function createMockApi(): Window['grabbit'] {
       }
       state.captures[idx] = updated
       if (!needsTidying(updated)) state.drafts.delete(id)
+      if (patch.projectTag !== undefined && !nextProject) state.dismissedDraftIds.delete(id)
       emitHistory()
       emitToTidy()
       return updated

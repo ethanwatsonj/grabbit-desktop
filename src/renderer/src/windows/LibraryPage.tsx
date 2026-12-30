@@ -79,6 +79,8 @@ import {
 
 const ACCEPT_ALL_MIN_CONFIDENCE = 0.7
 const NONE_GROUP = 'None'
+/** Drop target key for the To Tidy row — not a valid folder name, so no project matches it. */
+const TO_TIDY_DROP = '/to-tidy'
 const DRAG_TYPE = 'application/x-grabbit-capture-ids'
 const PROJECT_DRAG_TYPE = 'application/x-grabbit-project-name'
 const IMPORT_IMAGE_EXTS = new Set([
@@ -1247,6 +1249,25 @@ export function LibraryPage() {
     }
   }, [])
 
+  /** Show files that just arrived in To Tidy, when its list is already open. */
+  const addToOpenToTidy = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0 || !reviewFromQueueRef.current || !reviewIdsRef.current) return
+      const byId = new Map(entriesRef.current.map((e) => [e.id, e]))
+      reviewPinsRef.current.forEach((pin, id) => {
+        if (!byId.has(id)) byId.set(id, pin)
+      })
+      const nextReview = Array.from(new Set([...ids, ...reviewIdsRef.current])).sort(
+        (a, b) => entryActivityTime(byId.get(b)) - entryActivityTime(byId.get(a))
+      )
+      reviewIdsRef.current = nextReview
+      setReviewIds(nextReview)
+      setToTidyScrollTopTick((n) => n + 1)
+      bumpReview()
+    },
+    [bumpReview]
+  )
+
   const handleImportDroppedImages = useCallback(
     async (fileList: FileList) => {
       const files = Array.from(fileList).filter(isImageFile)
@@ -1275,23 +1296,10 @@ export function LibraryPage() {
       entriesRef.current = nextEntries
       setEntries(nextEntries)
 
-      if (reviewFromQueueRef.current && reviewIdsRef.current) {
-        const byId = new Map(nextEntries.map((e) => [e.id, e]))
-        reviewPinsRef.current.forEach((pin, id) => {
-          if (!byId.has(id)) byId.set(id, pin)
-        })
-        const nextReview = [
-          ...imported.map((c) => c.id),
-          ...reviewIdsRef.current.filter((id) => !importedIds.has(id))
-        ].sort((a, b) => entryActivityTime(byId.get(b)) - entryActivityTime(byId.get(a)))
-        reviewIdsRef.current = nextReview
-        setReviewIds(nextReview)
-        setToTidyScrollTopTick((n) => n + 1)
-        bumpReview()
-      }
+      addToOpenToTidy(imported.map((c) => c.id))
       scheduleReload()
     },
-    [bumpReview, scheduleReload]
+    [addToOpenToTidy, scheduleReload]
   )
 
   /* — sidebar click handling — */
@@ -1640,6 +1648,32 @@ export function LibraryPage() {
       }
     }
     setExpandedGroups((prev) => new Set(prev).add(groupName))
+  }
+
+  /** Dropped on To Tidy: out of their projects, back in the queue. */
+  const moveCapturesToTidy = async (ids: string[]) => {
+    clearDragState()
+    const moved: string[] = []
+    for (const id of ids) {
+      const entry = entriesRef.current.find((e) => e.id === id)
+      if (!entry || !projectOf(entry)) continue
+      try {
+        const res = await moveEntryToProject(id, '')
+        if (!res) continue
+        moved.push(res.id)
+        // No longer tidied — drop the finished state so it can be reviewed again.
+        if (rowsRef.current[res.id]?.acceptedSnapshot) {
+          updateRow(res.id, (r) => {
+            r.acceptedSnapshot = null
+            r.acceptHandoffName = null
+            r.acceptHandoffProject = null
+          })
+        }
+      } catch {
+        /* one file that can't move shouldn't stop the rest */
+      }
+    }
+    addToOpenToTidy(moved)
   }
 
   /* — Tidy — */
@@ -2676,7 +2710,7 @@ export function LibraryPage() {
       onRevert={() => void revertSuggestion(entry.id)}
       onUndoTrash={() => void undoTrash(entry.id)}
       onShowTrashedInFinder={() => showInFinder(entry.id)}
-      draggable={groupBy === 'project' && !rows[entry.id]?.trashed}
+      draggable={!rows[entry.id]?.trashed}
       onDragStart={(e) => {
         const ids = !isOnToTidy && selection.has(entry.id) ? Array.from(selection) : [entry.id]
         draggingIdsRef.current = ids
@@ -2852,10 +2886,41 @@ export function LibraryPage() {
 
           <div className="library-sidebar__divider" role="separator" />
 
-          <div className="library-sidebar__nav titlebar-no-drag">
+          {/* The row handles drops because a disabled button gets no drag events. */}
+          <div
+            className="library-sidebar__nav titlebar-no-drag"
+            onDragOver={(e) => {
+              if (!e.dataTransfer.types.includes(DRAG_TYPE)) return
+              e.preventDefault()
+              const valid = canDropOnGroup(NONE_GROUP)
+              e.dataTransfer.dropEffect = valid ? 'move' : 'none'
+              setDropTarget(valid ? TO_TIDY_DROP : null)
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                setDropTarget((t) => (t === TO_TIDY_DROP ? null : t))
+              }
+            }}
+            onDrop={(e) => {
+              const raw = e.dataTransfer.getData(DRAG_TYPE)
+              if (!raw) return
+              e.preventDefault()
+              try {
+                void moveCapturesToTidy(JSON.parse(raw) as string[])
+              } catch {
+                clearDragState()
+              }
+            }}
+          >
             <button
               type="button"
-              className={`library-nav-btn${showBulkReview && reviewFromQueueRef.current ? ' is-active' : ''}`}
+              className={[
+                'library-nav-btn',
+                showBulkReview && reviewFromQueueRef.current ? 'is-active' : '',
+                dropTarget === TO_TIDY_DROP ? 'is-drop-target' : ''
+              ]
+                .filter(Boolean)
+                .join(' ')}
               disabled={!showsFooter}
               aria-pressed={showBulkReview && reviewFromQueueRef.current}
               onClick={() => {

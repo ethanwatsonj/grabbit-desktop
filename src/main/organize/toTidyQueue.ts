@@ -523,6 +523,11 @@ export function dismissToTidy(captureId: string): ToTidySnapshot {
   return snap
 }
 
+/** A capture taken out of its project is asking to be tidied again. */
+export function undismissToTidy(captureId: string): void {
+  if (dismissedIds.delete(captureId)) save()
+}
+
 /** Drop a capture from the queue after accept / tidy / delete (not a dismiss). */
 export function removeFromToTidy(captureId: string): void {
   if (!captureId) return

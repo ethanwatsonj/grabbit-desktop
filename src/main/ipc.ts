@@ -94,7 +94,8 @@ import {
   nudgeToTidyQueue,
   remapToTidyId,
   removeFromToTidy,
-  runNowToTidy
+  runNowToTidy,
+  undismissToTidy
 } from './organize/toTidyQueue'
 import {
   closeWindowByKey,
@@ -251,6 +252,7 @@ export function registerIpc(): void {
       const nextId = stableId(record.path)
       if (patch.projectTag !== undefined) recordTidyOutcome(original, record, nextId, id)
       if (nextId !== id) remapToTidyId(id, nextId)
+      if (patch.projectTag !== undefined && !record.projectTag) undismissToTidy(nextId)
       if (!needsTidying(record)) {
         removeFromToTidy(id)
         if (nextId !== id) removeFromToTidy(nextId)
