@@ -167,6 +167,17 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.libraryBrowse, (_e, relativePath: string, view: LibraryPrimaryView) =>
     browseLibraryFolder(relativePath || '', view || 'all')
   )
+  ipcMain.handle(IPC.librarySearch, (_e, query: string): LibrarySearchResult => {
+    const captures = listCaptures()
+    const { byPath, unread } = knownContents(captures.map((c) => c.path))
+    const searchable = captures.map((c) => ({
+      id: c.id,
+      name: c.displayName || path.parse(c.path).name,
+      project: c.projectTag,
+      contents: byPath.get(c.path)
+    }))
+    return { matches: searchCaptures(String(query ?? ''), searchable), unread }
+  })
   ipcMain.handle(IPC.libraryListProjects, () => listProjectFolders())
   ipcMain.handle(IPC.libraryCreateProject, (_e, name: string) => {
     const result = createProject(name)
