@@ -1,9 +1,11 @@
 /** Search at the top of the library sidebar: by name, project, and what is in a capture. */
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { keepTrashed } from '../../../shared/librarySearch'
 import type { LibrarySearchResult } from '../../../shared/types'
 import { Cross2Icon, FolderIcon, MagnifyingGlassIcon } from '../design/Icons'
 
+const PLACEHOLDER = 'Search files, folders, etc'
+const SHORT_PLACEHOLDER = 'Search files, folders, …'
 const TYPING_PAUSE_MS = 120
 /** How soon to look again while captures are still being read. */
 const REFRESH_MS = 2000
@@ -57,6 +59,34 @@ export function useLibrarySearch(
   return { query, setQuery, isSearching: trimmed !== '', result: trimmed ? (found?.result ?? null) : null }
 }
 
+/** The full placeholder when the field has room for it, otherwise the short one. */
+function useFittingPlaceholder(inputRef: RefObject<HTMLInputElement | null>): string {
+  const [fits, setFits] = useState(false)
+
+  useLayoutEffect(() => {
+    const input = inputRef.current
+    const context = document.createElement('canvas').getContext('2d')
+    if (!input || !context) return
+    const measure = () => {
+      const style = getComputedStyle(input)
+      context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+      context.letterSpacing = style.letterSpacing === 'normal' ? '0px' : style.letterSpacing
+      setFits(Math.ceil(context.measureText(PLACEHOLDER).width) <= input.clientWidth)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(input)
+    // The app's font can arrive after the first measurement.
+    document.fonts.addEventListener('loadingdone', measure)
+    return () => {
+      observer.disconnect()
+      document.fonts.removeEventListener('loadingdone', measure)
+    }
+  }, [inputRef])
+
+  return fits ? PLACEHOLDER : SHORT_PLACEHOLDER
+}
+
 export function LibrarySearchField({
   inputRef,
   query,
@@ -69,6 +99,8 @@ export function LibrarySearchField({
   /** Return or the down arrow: go to the results. */
   onOpenFirst: () => void
 }) {
+  const placeholder = useFittingPlaceholder(inputRef)
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'f') return
@@ -98,7 +130,7 @@ export function LibrarySearchField({
         className="library-search__input"
         type="text"
         value={query}
-        placeholder="Search files, folders, …"
+        placeholder={placeholder}
         aria-label="Search captures"
         title="Search names, projects, and what’s in your captures (⌘F)"
         spellCheck={false}
