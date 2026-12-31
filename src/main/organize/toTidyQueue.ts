@@ -551,7 +551,8 @@ export function removeFromToTidy(captureId: string): void {
 export function remapToTidyId(fromId: string, toId: string): void {
   if (fromId === toId) return
   remapTidyFeedback(fromId, toId)
-  let changed = false
+  // At launch the queue may not have been read yet.
+  let changed = followWorkspace()
   for (const d of drafts) {
     if (d.captureId === fromId) {
       d.captureId = toId

@@ -8,29 +8,14 @@ import fs from 'fs'
 import path from 'path'
 import { IPC } from '../../shared/ipc'
 import { resolveDestination } from './destination'
-import { nudgeToTidyQueue } from '../organize/toTidyQueue'
-import { invalidateCaptureListCache } from './history'
+import { renameTidyFeedbackProject } from '../organize/tidyFeedback'
+import { nudgeToTidyQueue, remapToTidyId } from '../organize/toTidyQueue'
+import { invalidateCaptureListCache, listCaptures, onFinderChanges } from './history'
+import { readNewCaptures } from './imageContents'
 import { refreshTrayMenu } from '../tray'
 
 const DEBOUNCE_MS = 350
 const POLL_MS = 8_000
-const MEDIA_EXT = new Set([
-  '.png',
-  '.jpg',
-  '.jpeg',
-  '.gif',
-  '.webp',
-  '.tif',
-  '.tiff',
-  '.heic',
-  '.bmp',
-  '.mp4',
-  '.mov',
-  '.webm',
-  '.m4v',
-  '.avi',
-  '.mkv'
-])
 
 let watcher: fs.FSWatcher | null = null
 let watchedRoot = ''
@@ -40,6 +25,7 @@ let lastFingerprint = ''
 let lastRoot = ''
 let started = false
 
+/** Every file and folder, because projects also show their other files and subfolders. */
 function fingerprint(root: string): string {
   const parts: string[] = []
   const walk = (dir: string, depth: number) => {
@@ -53,14 +39,8 @@ function fingerprint(root: string): string {
     for (const entry of entries) {
       if (entry.name.startsWith('.')) continue
       const full = path.join(dir, entry.name)
-      if (entry.isDirectory()) {
-        walk(full, depth + 1)
-        continue
-      }
-      if (!entry.isFile()) continue
-      const ext = path.extname(entry.name).toLowerCase()
-      if (!MEDIA_EXT.has(ext)) continue
       parts.push(full)
+      if (entry.isDirectory()) walk(full, depth + 1)
     }
   }
   if (fs.existsSync(root)) walk(root, 0)
@@ -74,12 +54,26 @@ function broadcastLibraryChanged(): void {
   }
 }
 
+/** Run at launch, before anything lists captures: keep up with moves and renames in Finder. */
+export function followFinderChanges(): void {
+  onFinderChanges((changes) => {
+    for (const { fromId, toId } of changes.captures) remapToTidyId(fromId, toId)
+    for (const { from, to } of changes.projects) renameTidyFeedbackProject(from, to)
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send(IPC.historyFollowed, changes)
+    }
+  })
+}
+
 function onLibraryMutated(): void {
   const root = resolveDestination()
   lastRoot = root
   lastFingerprint = fingerprint(root)
   invalidateCaptureListCache()
+  // First, so the queue and the windows know the new paths before they look for the old ones.
+  listCaptures()
   nudgeToTidyQueue()
+  readNewCaptures()
   broadcastLibraryChanged()
   try {
     refreshTrayMenu()

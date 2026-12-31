@@ -1,5 +1,6 @@
 import { keyHint } from '../../../shared/keyHint'
 import { lastChatActivity } from '../../../shared/libraryChatActivity'
+import { searchCaptures } from '../../../shared/librarySearch'
 import { needsTidying } from '../../../shared/needsTidying'
 import { DEFAULT_SHORTCUTS, mergeShortcuts } from '../../../shared/shortcuts'
 import {
@@ -9,6 +10,7 @@ import {
   type CaptureLocationSnapshot,
   type CaptureRecord,
   type DeleteCaptureResult,
+  type ImageContents,
   type ImportImageInput,
   type LibraryBrowseResult,
   type LibraryChatAskResult,
@@ -520,6 +522,15 @@ function switchMockWorkspace(path: string): void {
   emitHistory()
   emitToTidy()
 }
+/** Reads the words out of the sample pictures, as the Mac app does with real ones. */
+function mockContents(capture: CaptureRecord): ImageContents | undefined {
+  const url = state.fileUrls.get(capture.path)
+  if (!url?.startsWith('data:image/svg')) return undefined
+  const svg = decodeURIComponent(url.slice(url.indexOf(',') + 1))
+  const lines = Array.from(svg.matchAll(/<text[^>]*>([^<]*)</g), (m) => m[1])
+  return { text: lines.join('\n'), labels: [] }
+}
+
 const historyListeners = new Set<() => void>()
 const toTidyListeners = new Set<(snapshot: ToTidySnapshot) => void>()
 const libraryChatListeners = new Set<(threads: LibraryChatThreadSummary[]) => void>()
@@ -682,6 +693,18 @@ function createMockApi(): Window['grabbit'] {
       })
       return { root: MOCK_ROOT, relativePath: normalized, folders, files }
     },
+    librarySearch: async (query) => ({
+      matches: searchCaptures(
+        query,
+        state.captures.map((c) => ({
+          id: c.id,
+          name: c.displayName ?? '',
+          project: c.projectTag,
+          contents: mockContents(c)
+        }))
+      ),
+      unread: 0
+    }),
     libraryListProjects: async () => [...state.projects],
     libraryCreateProject: async (name) => {
       const trimmed = name.trim()

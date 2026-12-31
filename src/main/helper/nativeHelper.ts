@@ -3,7 +3,7 @@ import { spawn, execFile } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 import { promisify } from 'util'
-import type { WindowSignature } from '../../shared/types'
+import type { ImageContents, WindowSignature } from '../../shared/types'
 
 const execFileAsync = promisify(execFile)
 
@@ -97,6 +97,23 @@ export async function helperOcr(imagePath: string): Promise<string> {
     return parsed.text ?? ''
   } catch {
     return ''
+  }
+}
+
+/** Text and subject of an image. Null when it can't be read, or the helper predates this. */
+export async function helperReadImage(imagePath: string): Promise<ImageContents | null> {
+  const helperPath = resolveHelperPath()
+  if (!helperPath) return null
+  try {
+    const { stdout } = await execFileAsync(helperPath, ['read-image', imagePath], {
+      timeout: 30000,
+      maxBuffer: 8 * 1024 * 1024
+    })
+    const parsed = JSON.parse(stdout) as Partial<ImageContents>
+    if (typeof parsed.text !== 'string' || !Array.isArray(parsed.labels)) return null
+    return { text: parsed.text, labels: parsed.labels }
+  } catch {
+    return null
   }
 }
 

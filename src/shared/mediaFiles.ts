@@ -36,6 +36,10 @@ function extOf(filePath: string): string {
   return dot > 0 ? name.slice(dot).toLowerCase() : ''
 }
 
+export function isVideoFile(filePath: string): boolean {
+  return VIDEO_EXTS.has(extOf(filePath))
+}
+
 /** Images and videos: the only files Tidy may read or send to an AI provider. */
 export function isVisualFile(filePath: string): boolean {
   const ext = extOf(filePath)

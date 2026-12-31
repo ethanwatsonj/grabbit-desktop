@@ -10,7 +10,7 @@ struct GrabbitHelperMain {
         let args = Array(CommandLine.arguments.dropFirst())
         guard let command = args.first else {
             fputs(
-                "usage: grabbit-helper <status|frontmost-window|ocr|screenshot|apple-fm|cloud-status|start-download|trash> ...\n",
+                "usage: grabbit-helper <status|frontmost-window|ocr|read-image|screenshot|apple-fm|cloud-status|start-download|trash> ...\n",
                 stderr
             )
             exit(2)
@@ -29,6 +29,9 @@ struct GrabbitHelperMain {
                 guard args.count >= 2 else { throw HelperError.usage }
                 let text = try await ocr(path: args[1])
                 try printJSON(["text": text])
+            case "read-image":
+                guard args.count >= 2 else { throw HelperError.usage }
+                try printJSON(try readImage(path: args[1]))
             case "screenshot":
                 if #available(macOS 14.0, *) {
                     try await screenshot(args: Array(args.dropFirst()))
@@ -124,6 +127,24 @@ func ocr(path: String) async throws -> String {
     try handler.perform([request])
     let observations = request.results ?? []
     return observations.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+}
+
+/// The text in an image and what it pictures, both worked out on this Mac.
+func readImage(path: String) throws -> [String: Any] {
+    let handler = VNImageRequestHandler(url: URL(fileURLWithPath: path), options: [:])
+    let textRequest = VNRecognizeTextRequest()
+    textRequest.recognitionLevel = .accurate
+    textRequest.automaticallyDetectsLanguage = true
+    try handler.perform([textRequest])
+    let lines = (textRequest.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+
+    // The text is still worth having if this part fails.
+    let classifyRequest = VNClassifyImageRequest()
+    try? handler.perform([classifyRequest])
+    let labels = (classifyRequest.results ?? [])
+        .filter { $0.hasMinimumRecall(0.01, forPrecision: 0.9) }
+        .map(\.identifier)
+    return ["text": lines.joined(separator: "\n"), "labels": labels]
 }
 
 /// Metadata-only iCloud / APFS dataless probe — does not open file contents (TN3150).

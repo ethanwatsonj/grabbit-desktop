@@ -10,6 +10,7 @@ import type {
   CaptureRecord,
   CreateProjectResult,
   DeleteCaptureResult,
+  FinderChanges,
   HistoryManifest,
   ImportImageInput,
   RestoreCaptureRequest,
@@ -22,6 +23,7 @@ import { workspaceFile } from './workspaces'
 import { isInsideFolder } from './workspaceState'
 import { IMAGE_EXTS } from '../../shared/mediaFiles'
 import { listFilesInDestination, listProjectFolders, stableId } from './libraryBrowser'
+import { fileKey, findMoves, type FileKeys, type FileMove } from './finderMoves'
 import {
   assertMayTrash,
   copyCover,
@@ -199,6 +201,92 @@ export function repairSharedCovers(): void {
   }
 }
 
+/** Where each capture and project folder was the last time the folder was read. */
+interface KnownFiles {
+  captures: FileKeys
+  projects: FileKeys
+}
+
+let known: { file: string; json: string; files: KnownFiles } | null = null
+/** Where Grabbit itself moved something since then. The code that moved it handles the rest. */
+const ownMoves = new Set<string>()
+let onFollowed: ((changes: FinderChanges) => void) | null = null
+
+/** Called when captures or projects turn out to have been moved or renamed in Finder. */
+export function onFinderChanges(listener: (changes: FinderChanges) => void): void {
+  onFollowed = listener
+}
+
+function readKnownFiles(file: string): KnownFiles {
+  if (known?.file === file) return known.files
+  try {
+    const { captures, projects } = JSON.parse(fs.readFileSync(file, 'utf8')) as KnownFiles
+    if (captures && projects) return { captures, projects }
+  } catch {
+    /* first run, or damaged: start over from what is there now */
+  }
+  return { captures: {}, projects: {} }
+}
+
+function projectFolderKeys(root: string): FileKeys {
+  const keys: FileKeys = {}
+  for (const name of listProjectFolders()) {
+    const dir = path.join(root, name)
+    try {
+      keys[dir] = fileKey(fs.statSync(dir))
+    } catch {
+      /* gone again */
+    }
+  }
+  return keys
+}
+
+/** Point the saved details of moved captures at their new paths. Finder's name and folder win. */
+function followInManifest(moves: FileMove[], root: string): void {
+  if (moves.length === 0) return
+  const manifest = loadManifest()
+  const newPaths = new Map(moves.map(({ from, to }) => [from, to]))
+  if (!manifest.items.some((c) => newPaths.has(c.path))) return
+  const taken = new Set(moves.map(({ to }) => to))
+  manifest.items = manifest.items
+    .filter((c) => !taken.has(c.path))
+    .map((c) => {
+      const to = newPaths.get(c.path)
+      if (!to) return c
+      const projectTag = projectFromPath(to, root)
+      return { ...c, id: stableId(to), path: to, projectTag, displayName: path.parse(to).name }
+    })
+  saveManifest(manifest)
+}
+
+/** Compare the folder with how it was last seen, and carry over what was moved in Finder. */
+function followFinder(captures: FileKeys, root: string): FinderChanges | null {
+  const file = workspaceFile('files.json')
+  const before = readKnownFiles(file)
+  const files: KnownFiles = { captures, projects: projectFolderKeys(root) }
+  const isFinders = ({ to }: FileMove): boolean => !ownMoves.has(to)
+  const moved = findMoves(before.captures, files.captures).filter(isFinders)
+  const projects = findMoves(before.projects, files.projects).filter(isFinders)
+
+  followInManifest(moved, root)
+  const json = JSON.stringify(files)
+  if (known?.file !== file || known.json !== json) writeStateFile(file, json)
+  known = { file, json, files }
+  ownMoves.clear()
+
+  if (moved.length === 0 && projects.length === 0) return null
+  return {
+    captures: moved.map(({ from, to }) => ({
+      fromId: stableId(from),
+      toId: stableId(to),
+      path: to,
+      displayName: path.parse(to).name,
+      projectTag: projectFromPath(to, root)
+    })),
+    projects: projects.map(({ from, to }) => ({ from: path.basename(from), to: path.basename(to) }))
+  }
+}
+
 export function listCaptures(): CaptureRecord[] {
   const root = resolveDestination()
   if (listCache?.root === root && Date.now() - listCache.at < LIST_CACHE_TTL_MS) {
@@ -208,13 +296,21 @@ export function listCaptures(): CaptureRecord[] {
   // Only files under the folder in use, so an empty one never shows another's.
   // Disk walk has no thumbnailPath — merge manifest so To Tidy / grids can
   // show persisted covers instead of loading full video files as data URLs.
-  const fromDisk = listFilesInDestination('all')
+  const keys: FileKeys = {}
+  const fromDisk = listFilesInDestination('all', keys)
+  let followed: FinderChanges | null = null
+  try {
+    followed = followFinder(keys, root)
+  } catch (err) {
+    console.warn('[grabbit] could not follow changes made in Finder', err)
+  }
   const manifest = fromDisk.length ? loadManifest() : emptyManifest()
   const items = fromDisk
     .slice(0, MAX_ITEMS)
     .map((disk) => mergeDiskWithManifest(disk, manifest))
 
   listCache = { at: Date.now(), root, items }
+  if (followed) onFollowed?.(followed)
   return items
 }
 
@@ -285,6 +381,7 @@ export function getCapture(id: string): CaptureRecord | undefined {
 function writeCaptureRecord(previous: CaptureRecord, patch: Partial<CaptureRecord>): CaptureRecord {
   const destRoot = resolveDestination()
   const nextPath = patch.path ?? previous.path
+  if (nextPath !== previous.path) ownMoves.add(nextPath)
   const nextId = stableId(nextPath)
   const record: CaptureRecord = {
     ...normalizeRecord({ ...previous, ...patch, id: nextId, path: nextPath }, destRoot)!,
@@ -559,6 +656,7 @@ export async function deleteCapture(id: string): Promise<DeleteCaptureResult> {
 
 function commitRestoredCapture(record: CaptureRecord, thumbnailPath?: string): CaptureRecord {
   const dest = path.resolve(record.path)
+  ownMoves.add(dest)
   const restored: CaptureRecord = {
     ...record,
     id: stableId(dest),
@@ -876,11 +974,12 @@ export function moveCaptureToProject(id: string, project: string | undefined): C
   const projectDir = projectTag ? path.join(destRoot, projectTag) : destRoot
   fs.mkdirSync(projectDir, { recursive: true })
   const basename = path.basename(item.path)
-  // Same folder no-op keeps the path; otherwise avoid clobbering an existing file.
-  const newPath =
-    path.resolve(path.dirname(item.path)) === path.resolve(projectDir)
-      ? path.join(projectDir, basename)
-      : uniquePathInDir(projectDir, basename)
+  // Already there: keep the path, and leave a file in one of the project's subfolders alone.
+  const isThere = projectTag
+    ? isInsideFolder(projectDir, item.path)
+    : path.resolve(path.dirname(item.path)) === path.resolve(projectDir)
+  // Otherwise avoid clobbering an existing file.
+  const newPath = isThere ? item.path : uniquePathInDir(projectDir, basename)
   if (item.path !== newPath) {
     moveFile(item.path, newPath)
     if (!projectTag && item.projectTag) {
@@ -995,8 +1094,8 @@ function hasLeftoverFiles(dir: string): boolean {
 }
 
 /**
- * Merge project folder `from` into `to`: move everything in it into the target folder,
- * rewrite tags/paths, then move the emptied source folder to the Trash.
+ * Merge project folder `from` into `to`: move everything in it into the target folder, with
+ * subfolders kept whole, rewrite tags/paths, then move the emptied source folder to the Trash.
  */
 export async function mergeProjects(
   fromName: string,
@@ -1025,31 +1124,47 @@ export async function mergeProjects(
   const remaps: Array<{ fromId: string; toId: string }> = []
   const pathRemap = new Map<string, string>()
 
+  const noteMoved = (oldPath: string, newPath: string): void => {
+    pathRemap.set(path.resolve(oldPath), newPath)
+    ownMoves.add(newPath)
+    const fromId = stableId(oldPath)
+    const toId = stableId(newPath)
+    if (fromId !== toId) remaps.push({ fromId, toId })
+  }
+
   const moveFileIntoTarget = (oldPath: string): string | null => {
-    const resolved = path.resolve(oldPath)
-    const existing = pathRemap.get(resolved)
+    const existing = pathRemap.get(path.resolve(oldPath))
     if (existing) return existing
     if (!fs.existsSync(oldPath)) return null
     const destPath = uniquePathInDir(newDir, path.basename(oldPath))
     try {
-      if (resolved !== path.resolve(destPath)) moveFile(oldPath, destPath)
+      moveFile(oldPath, destPath)
     } catch {
       return null
     }
-    pathRemap.set(resolved, destPath)
-    const fromId = stableId(oldPath)
-    const toId = stableId(destPath)
-    if (fromId !== toId) remaps.push({ fromId, toId })
+    noteMoved(oldPath, destPath)
     return destPath
   }
 
   if (oldExists) {
-    for (const oldPath of collectMediaPaths(oldDir)) {
-      if (!moveFileIntoTarget(oldPath)) {
-        // What did move is in the target folder, so look again.
-        invalidateCaptureListCache()
-        return { ok: false }
+    try {
+      for (const entry of fs.readdirSync(oldDir, { withFileTypes: true })) {
+        if (entry.name === '.DS_Store') continue
+        const full = path.join(oldDir, entry.name)
+        const inside = entry.isDirectory() ? collectMediaPaths(full) : []
+        // An empty folder goes to the Trash with the project folder.
+        if (entry.isDirectory() && !hasLeftoverFiles(full)) continue
+        const dest = uniquePathInDir(newDir, entry.name)
+        moveFile(full, dest)
+        if (entry.isFile()) noteMoved(full, dest)
+        for (const p of inside) noteMoved(p, path.join(dest, path.relative(full, p)))
       }
+    } catch (err) {
+      // What did move is in the target folder. Look again, and follow it like a move in Finder.
+      for (const newPath of pathRemap.values()) ownMoves.delete(newPath)
+      console.warn('[grabbit] merge stopped part-way', oldDir, err)
+      invalidateCaptureListCache()
+      return { ok: false }
     }
   }
 
@@ -1091,13 +1206,6 @@ export async function mergeProjects(
 
   if (oldExists) {
     try {
-      // Hidden files, links and very deep folders were not moved above. Bring them too.
-      for (const entry of fs.readdirSync(oldDir, { withFileTypes: true })) {
-        if (entry.name === '.DS_Store') continue
-        const full = path.join(oldDir, entry.name)
-        if (entry.isDirectory() && !hasLeftoverFiles(full)) continue
-        moveFile(full, uniquePathInDir(newDir, entry.name))
-      }
       if (!hasLeftoverFiles(oldDir)) await moveToTrash(oldDir)
     } catch (err) {
       // Leave the folder where it is rather than lose what is in it.
@@ -1136,7 +1244,9 @@ export function renameProject(fromName: string, toRawName: string): RenameProjec
   const oldPrefix = oldResolved + path.sep
 
   if (fs.existsSync(newDir)) {
+    ownMoves.add(newDir)
     for (const newPath of collectMediaPaths(newDir)) {
+      ownMoves.add(newPath)
       const rel = path.relative(newResolved, newPath)
       const oldPath = path.join(oldResolved, rel)
       const fromId = stableId(oldPath)

@@ -88,6 +88,51 @@ export interface CaptureRecord {
   customTags: string[]
   windowSignature?: WindowSignature
   displayName?: string
+  /** In a folder inside its project. The project only counts these. */
+  inSubfolder?: boolean
+}
+
+/** What a project folder holds besides the captures shown in it. */
+export interface ProjectContents {
+  /** Everything that is not an image or video, in subfolders too. */
+  otherFiles: number
+  /** One of them, to show in Finder. */
+  otherFilePath?: string
+  subfolderCaptures: number
+  /** The first subfolder with captures, to show in Finder. */
+  subfolderPath?: string
+}
+
+/** Captures and projects that were moved or renamed in Finder. */
+export interface FinderChanges {
+  captures: Array<{
+    fromId: string
+    toId: string
+    path: string
+    displayName: string
+    projectTag?: string
+  }>
+  projects: Array<{ from: string; to: string }>
+}
+
+/** What can be seen in a capture, read on this Mac. */
+export interface ImageContents {
+  /** The text it shows, one line per line of text. */
+  text: string
+  /** Apple's names for what it pictures, such as "food" or "consumer_electronics". */
+  labels: string[]
+}
+
+export interface LibrarySearchMatch {
+  id: string
+  /** What matched inside the capture. Missing when its name or project matched. */
+  snippet?: string
+}
+
+export interface LibrarySearchResult {
+  matches: LibrarySearchMatch[]
+  /** Captures not looked into yet, so they can only be found by name for now. */
+  unread: number
 }
 
 export interface HistoryManifest {

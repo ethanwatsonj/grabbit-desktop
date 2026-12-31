@@ -71,6 +71,7 @@ import {
   type LibraryChatMergeNotice,
   type LibraryChatRequest
 } from './LibraryChatPanel'
+import { LibrarySearchField, LibrarySearchNote, useLibrarySearch } from './LibrarySearch'
 import {
   ScreenshotAnnotator,
   type ScreenshotAnnotatorHandle
@@ -667,6 +668,11 @@ export function LibraryPage() {
 
   useThrottledTick(30_000)
 
+  const search = useLibrarySearch(restoredView?.searchQuery ?? '', entries, (id) =>
+    Boolean(rowsRef.current[id]?.trashed)
+  )
+  const searchInputRef = useRef<HTMLInputElement>(null)
+
   const saveViewRef = useRef(() => {})
   saveViewRef.current = () =>
     saveLibraryView(
@@ -679,7 +685,8 @@ export function LibraryPage() {
         activeChatId,
         reviewIds: reviewIdsRef.current,
         reviewFromQueue: reviewFromQueueRef.current,
-        previewFromToTidyId
+        previewFromToTidyId,
+        searchQuery: search.query
       },
       rowsRef.current
     )
@@ -909,7 +916,20 @@ export function LibraryPage() {
     [expandedGroups]
   )
 
+  /** Null when not searching, or while the first results are on their way. */
+  const searchResults = useMemo(() => {
+    if (!search.result) return null
+    const byId = new Map(filteredEntries.map((e) => [e.id, e]))
+    return search.result.matches.flatMap(({ id, snippet }) => {
+      const entry = byId.get(id)
+      return entry ? [{ entry, snippet }] : []
+    })
+  }, [search.result, filteredEntries])
+
   const sidebarNavItems = useMemo((): SidebarNavItem[] => {
+    if (search.isSearching) {
+      return (searchResults ?? []).map(({ entry }) => ({ kind: 'capture', id: entry.id }))
+    }
     if (groupBy !== 'project') {
       return filteredEntries.map((e) => ({ kind: 'capture', id: e.id }))
     }
@@ -917,7 +937,7 @@ export function LibraryPage() {
       { kind: 'group', name: g.name },
       ...visibleInGroup(g).map((e): SidebarNavItem => ({ kind: 'capture', id: e.id }))
     ])
-  }, [groupBy, projectGroups, visibleInGroup, filteredEntries])
+  }, [groupBy, projectGroups, visibleInGroup, filteredEntries, search.isSearching, searchResults])
   const sidebarNavItemsRef = useRef(sidebarNavItems)
   sidebarNavItemsRef.current = sidebarNavItems
 
@@ -1544,6 +1564,17 @@ export function LibraryPage() {
         .querySelector<HTMLElement>(`.library-item[data-capture-id="${CSS.escape(id)}"]`)
         ?.scrollIntoView({ block: 'nearest' })
     })
+  }
+
+  const openFirstSearchResult = () => {
+    const id = search.isSearching ? selectableIdsRef.current[0] : undefined
+    if (!id) return
+    // The arrow keys move through the list once the field has let go of them.
+    searchInputRef.current?.blur()
+    setChatOpen(false)
+    clearReviewSession()
+    commitSelection(new Set([id]), id)
+    scrollSidebarItemIntoView(id)
   }
 
   const focusGroupHeader = useCallback(
@@ -2634,6 +2665,8 @@ export function LibraryPage() {
 
   const groupByRef = useRef(groupBy)
   groupByRef.current = groupBy
+  const isSearchingRef = useRef(search.isSearching)
+  isSearchingRef.current = search.isSearching
   const expandedGroupsRef = useRef(expandedGroups)
   expandedGroupsRef.current = expandedGroups
 
@@ -2669,7 +2702,7 @@ export function LibraryPage() {
       }
 
       if (key === 'ArrowLeft' || key === 'ArrowRight') {
-        if (groupByRef.current !== 'project') return
+        if (groupByRef.current !== 'project' || isSearchingRef.current) return
         let groupName: string | null = focusedGroup
         if (!groupName && currentCapture) {
           const entry = entriesRef.current.find((item) => item.id === currentCapture)
@@ -2740,13 +2773,14 @@ export function LibraryPage() {
     ? projectGroups.find((g) => g.name === navFocusGroup) ?? { name: navFocusGroup, entries: [] }
     : null
 
-  const renderRow = (entry: CaptureRecord, nested: boolean) => (
+  const renderRow = (entry: CaptureRecord, nested: boolean, detail?: string) => (
     <SidebarRow
       key={entry.id}
       entry={entry}
       row={rows[entry.id] ?? emptyRow()}
       selected={!isOnToTidy && selection.has(entry.id)}
       nested={nested}
+      detail={detail}
       isRenaming={renameTarget?.id === entry.id && renameTarget.site === 'sidebar'}
       renameDraft={renameDraft}
       onRenameDraft={setRenameDraft}
@@ -2886,7 +2920,37 @@ export function LibraryPage() {
           </div>
         </div>
 
-        <div className="library-sidebar__list">
+        {hasEntries || search.query ? (
+          <LibrarySearchField
+            inputRef={searchInputRef}
+            query={search.query}
+            onChange={search.setQuery}
+            onOpenFirst={openFirstSearchResult}
+          />
+        ) : null}
+
+        {search.isSearching ? (
+          <div className="library-sidebar__list">
+            {search.result && searchResults ? (
+              <div className="library-sidebar__section titlebar-no-drag">
+                {searchResults.length > 0 ? (
+                  <div className="library-sidebar__section-label">Results</div>
+                ) : null}
+                {searchResults.map(({ entry, snippet }) =>
+                  renderRow(entry, false, snippet ?? projectOf(entry))
+                )}
+                <LibrarySearchNote
+                  query={search.query}
+                  result={search.result}
+                  shownCount={searchResults.length}
+                />
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/* Hidden, not removed, so it is still scrolled to the same place after a search. */}
+        <div className="library-sidebar__list" hidden={search.isSearching}>
           <div className="library-sidebar__section titlebar-no-drag">
             <div className="library-sidebar__section-label">Chat</div>
             <div className="library-chat-list">
@@ -3597,6 +3661,7 @@ function SidebarRow({
   row,
   selected,
   nested,
+  detail,
   isRenaming,
   renameDraft,
   onRenameDraft,
@@ -3615,6 +3680,8 @@ function SidebarRow({
   row: RowState
   selected: boolean
   nested: boolean
+  /** Second line, under the name. */
+  detail?: string
   isRenaming: boolean
   renameDraft: string
   onRenameDraft: (v: string) => void
@@ -3723,6 +3790,7 @@ function SidebarRow({
         'library-item',
         selected ? 'is-selected' : '',
         nested ? 'is-nested' : '',
+        detail ? 'has-detail' : '',
         isRenaming ? 'is-renaming' : ''
       ]
         .filter(Boolean)
@@ -3774,6 +3842,11 @@ function SidebarRow({
         )}
       </div>
       {trailing}
+      {detail ? (
+        <div className="library-item__detail" title={detail}>
+          {detail}
+        </div>
+      ) : null}
     </div>
   )
 }

@@ -10,6 +10,7 @@ export interface LibraryView {
   reviewIds: string[] | null
   reviewFromQueue: boolean
   previewFromToTidyId: string | null
+  searchQuery: string
 }
 
 interface RowOutcome {

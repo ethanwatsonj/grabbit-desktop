@@ -4,7 +4,8 @@ import { registerIpc } from './ipc'
 import { startToTidyQueue } from './organize/toTidyQueue'
 import { repairSharedCovers } from './storage/history'
 import { adoptUntaggedChats } from './storage/libraryChatStore'
-import { startLibraryWatch } from './storage/libraryWatch'
+import { readNewCaptures } from './storage/imageContents'
+import { followFinderChanges, startLibraryWatch } from './storage/libraryWatch'
 import { chosenWorkspace, prepareWorkspaces } from './storage/workspaces'
 import { createTray, refreshTrayMenu } from './tray'
 import { ensureOnboarding, registerShortcuts } from './shortcuts'
@@ -16,6 +17,8 @@ import { showLibrary } from './windows/windowManager'
 // scripts/fix-electron-name.js (dev) or electron-builder productName (dist).
 app.setName('Grabbit')
 
+/** Once the library has drawn and its covers have loaded. */
+const READ_CAPTURES_DELAY_MS = 5000
 /** After the library has drawn, and well before Tidy's first background run. */
 const KEY_PRELOAD_DELAY_MS = 2000
 
@@ -28,6 +31,7 @@ app.whenReady().then(() => {
   prepareWorkspaces()
   adoptUntaggedChats(chosenWorkspace())
   repairSharedCovers()
+  followFinderChanges()
   setupAppMenu()
   registerIpc()
   createTray()
@@ -35,6 +39,7 @@ app.whenReady().then(() => {
   refreshTrayMenu()
   startToTidyQueue()
   startLibraryWatch()
+  setTimeout(readNewCaptures, READ_CAPTURES_DELAY_MS)
 
   const settings = getSettings()
   if (!settings.onboardingComplete) {
