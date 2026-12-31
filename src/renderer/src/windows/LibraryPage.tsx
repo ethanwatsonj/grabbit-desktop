@@ -3825,8 +3825,8 @@ function SidebarRow({
         ) : row.isLoading ? (
           <ShimmerText
             active
-            baseColor="var(--color-sidebar-text-muted)"
-            highlightColor="var(--color-sidebar-text)"
+            baseColor="var(--color-muted-foreground)"
+            highlightColor="var(--color-foreground)"
           >
             {nameOf(entry)}
           </ShimmerText>

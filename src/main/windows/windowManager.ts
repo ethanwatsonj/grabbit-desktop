@@ -1,4 +1,4 @@
-import { BrowserWindow, app, screen, shell } from 'electron'
+import { BrowserWindow, app, nativeTheme, screen, shell } from 'electron'
 import path from 'path'
 import type { RendererRoute, ToastPayload } from '../../shared/types'
 import { IPC } from '../../shared/ipc'
@@ -9,6 +9,11 @@ const windows = new Map<string, BrowserWindow>()
 
 /** Capture to open in the library, until the library asks for it. */
 let openRequest: string | null = null
+
+/** Shown before the page paints. Matches --color-sidebar in global.css. */
+function windowBackground(): string {
+  return nativeTheme.shouldUseDarkColors ? '#171717' : '#F5F5F5'
+}
 
 /**
  * Mirrors Swift AppDockPresentation: accessory (menu-bar only) by default;
@@ -126,7 +131,7 @@ function ensureLibraryWindow(initialRoute: 'library' | 'settings' = 'library'): 
     // Keep a visible corner inset: tighter than the old hiddenInset chrome,
     // looser than the native minimum.
     trafficLightPosition: { x: 16, y: 14 },
-    backgroundColor: '#F5F5F5',
+    backgroundColor: windowBackground(),
     skipTaskbar: false
   })
 
@@ -202,7 +207,7 @@ export function showKitchenSink(): BrowserWindow {
     minWidth: 640,
     minHeight: 480,
     titleBarStyle: 'hiddenInset',
-    backgroundColor: '#F5F5F5',
+    backgroundColor: windowBackground(),
     alwaysOnTop: true
   })
 }
