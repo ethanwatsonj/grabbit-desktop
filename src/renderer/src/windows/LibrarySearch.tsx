@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { keepTrashed } from '../../../shared/librarySearch'
 import type { LibrarySearchResult } from '../../../shared/types'
-import { Cross2Icon, MagnifyingGlassIcon } from '../design/Icons'
+import { Cross2Icon, FolderIcon, MagnifyingGlassIcon } from '../design/Icons'
 
 const TYPING_PAUSE_MS = 120
 /** How soon to look again while captures are still being read. */
@@ -132,6 +132,31 @@ export function LibrarySearchField({
           <Cross2Icon size={12} />
         </button>
       ) : null}
+    </div>
+  )
+}
+
+/** A project folder in the results. Opens the project's page. */
+export function LibrarySearchFolder({
+  name,
+  count,
+  isSelected,
+  onOpen
+}: {
+  name: string
+  count: number
+  isSelected: boolean
+  onOpen: () => void
+}) {
+  return (
+    <div className={`library-group__header is-result${isSelected ? ' is-selected' : ''}`}>
+      <button type="button" className="library-group__name-btn" data-group-name={name} onClick={onOpen}>
+        <span className="library-search__folder-icon" aria-hidden>
+          <FolderIcon size={14} />
+        </span>
+        <span className="library-group__name">{name}</span>
+        <span className="library-search__folder-count">{count}</span>
+      </button>
     </div>
   )
 }

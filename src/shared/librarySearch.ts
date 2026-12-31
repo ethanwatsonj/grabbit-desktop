@@ -80,6 +80,13 @@ export function searchCaptures(query: string, captures: SearchableCapture[]): Li
   return found.sort((a, b) => a.rank - b.rank).map((f) => f.match)
 }
 
+/** Project folders that have every word of `query` in their name. */
+export function searchFolders(query: string, names: string[]): string[] {
+  const words = fold(query).split(' ').filter(Boolean)
+  if (words.length === 0) return []
+  return names.filter((name) => words.every((word) => fold(name).includes(word)))
+}
+
 /**
  * New results for the same search, with captures the user just trashed kept in their place,
  * so that Undo stays within reach.

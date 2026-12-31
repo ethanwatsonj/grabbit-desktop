@@ -25,6 +25,7 @@ import type {
   OrganizeSuggestion,
   ToTidySnapshot
 } from '../../../shared/types'
+import { searchFolders } from '../../../shared/librarySearch'
 import { needsTidying } from '../../../shared/needsTidying'
 import { getLibraryView, saveLibraryView } from '../../../shared/libraryView'
 import { remapReviewIds } from '../../../shared/reviewIds'
@@ -71,7 +72,12 @@ import {
   type LibraryChatMergeNotice,
   type LibraryChatRequest
 } from './LibraryChatPanel'
-import { LibrarySearchField, LibrarySearchNote, useLibrarySearch } from './LibrarySearch'
+import {
+  LibrarySearchField,
+  LibrarySearchFolder,
+  LibrarySearchNote,
+  useLibrarySearch
+} from './LibrarySearch'
 import {
   ScreenshotAnnotator,
   type ScreenshotAnnotatorHandle
@@ -926,9 +932,18 @@ export function LibraryPage() {
     })
   }, [search.result, filteredEntries])
 
+  const folderResults = useMemo(() => {
+    const names = new Set(searchFolders(search.query, projectGroups.map((g) => g.name)))
+    return projectGroups.filter((g) => names.has(g.name))
+  }, [search.query, projectGroups])
+
   const sidebarNavItems = useMemo((): SidebarNavItem[] => {
     if (search.isSearching) {
-      return (searchResults ?? []).map(({ entry }) => ({ kind: 'capture', id: entry.id }))
+      if (!searchResults) return []
+      return [
+        ...folderResults.map((g): SidebarNavItem => ({ kind: 'group', name: g.name })),
+        ...searchResults.map(({ entry }): SidebarNavItem => ({ kind: 'capture', id: entry.id }))
+      ]
     }
     if (groupBy !== 'project') {
       return filteredEntries.map((e) => ({ kind: 'capture', id: e.id }))
@@ -937,7 +952,15 @@ export function LibraryPage() {
       { kind: 'group', name: g.name },
       ...visibleInGroup(g).map((e): SidebarNavItem => ({ kind: 'capture', id: e.id }))
     ])
-  }, [groupBy, projectGroups, visibleInGroup, filteredEntries, search.isSearching, searchResults])
+  }, [
+    groupBy,
+    projectGroups,
+    visibleInGroup,
+    filteredEntries,
+    search.isSearching,
+    searchResults,
+    folderResults
+  ])
   const sidebarNavItemsRef = useRef(sidebarNavItems)
   sidebarNavItemsRef.current = sidebarNavItems
 
@@ -1567,10 +1590,15 @@ export function LibraryPage() {
   }
 
   const openFirstSearchResult = () => {
-    const id = search.isSearching ? selectableIdsRef.current[0] : undefined
-    if (!id) return
+    const first = search.isSearching ? sidebarNavItemsRef.current[0] : undefined
+    if (!first) return
     // The arrow keys move through the list once the field has let go of them.
     searchInputRef.current?.blur()
+    if (first.kind === 'group') {
+      focusGroupHeader(first.name)
+      return
+    }
+    const { id } = first
     setChatOpen(false)
     clearReviewSession()
     commitSelection(new Set([id]), id)
@@ -2923,8 +2951,22 @@ export function LibraryPage() {
           <div className="library-sidebar__list">
             {search.result && searchResults ? (
               <div className="library-sidebar__section titlebar-no-drag">
+                {folderResults.length > 0 ? (
+                  <div className="library-search__folders">
+                    <div className="library-sidebar__section-label">Projects</div>
+                    {folderResults.map((group) => (
+                      <LibrarySearchFolder
+                        key={group.name}
+                        name={group.name}
+                        count={group.entries.length}
+                        isSelected={navFocusGroup === group.name}
+                        onOpen={() => focusGroupHeader(group.name)}
+                      />
+                    ))}
+                  </div>
+                ) : null}
                 {searchResults.length > 0 ? (
-                  <div className="library-sidebar__section-label">Results</div>
+                  <div className="library-sidebar__section-label">Captures</div>
                 ) : null}
                 <LazyBlocks items={searchResults} rowHeight={42} pinnedId={anchorRef.current}>
                   {({ entry, snippet }) => renderRow(entry, false, snippet ?? projectOf(entry))}
@@ -2932,7 +2974,7 @@ export function LibraryPage() {
                 <LibrarySearchNote
                   query={search.query}
                   result={search.result}
-                  shownCount={searchResults.length}
+                  shownCount={folderResults.length + searchResults.length}
                 />
               </div>
             ) : null}

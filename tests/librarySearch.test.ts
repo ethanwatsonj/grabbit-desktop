@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { keepTrashed, searchCaptures, type SearchableCapture } from '../src/shared/librarySearch'
+import { keepTrashed, searchCaptures, searchFolders, type SearchableCapture } from '../src/shared/librarySearch'
 
 const capture = (id: string, text = '', labels: string[] = [], project?: string): SearchableCapture => ({
   id,
@@ -24,6 +24,14 @@ test('finds by name, project, text and what is pictured, best first', () => {
     { id: 'one', snippet: 'Checkout total' },
     { id: 'two', snippet: 'Looks like checkout counter' }
   ])
+})
+
+test('finds folders by name, empty ones too', () => {
+  const names = ['Brand', 'Café menus', 'Grabbit', 'Grabbit Mobile']
+  assert.deepEqual(searchFolders('grab', names), ['Grabbit', 'Grabbit Mobile'])
+  assert.deepEqual(searchFolders('mobile grabbit', names), ['Grabbit Mobile'])
+  assert.deepEqual(searchFolders('cafe', names), ['Café menus'])
+  assert.deepEqual(searchFolders(' ', names), [])
 })
 
 test('every word has to match, but each one anywhere', () => {

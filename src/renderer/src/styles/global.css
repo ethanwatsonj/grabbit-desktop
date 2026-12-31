@@ -4138,6 +4138,39 @@ button {
   color: var(--sidebar-text);
 }
 
+.library-group__header.is-result .library-group__name-btn {
+  gap: var(--library-icon-gap);
+  padding: var(--space-xs) var(--library-row-pad-x) var(--space-xs)
+    calc(var(--library-align) - var(--library-hover-inset));
+}
+
+.library-group__header.is-result .library-group__name {
+  flex: 1;
+}
+
+.library-search__folders {
+  margin-bottom: var(--space-md);
+}
+
+.library-search__folder-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 16px;
+  /* The folder is drawn low in its square. */
+  margin-top: -2px;
+}
+
+.library-search__folder-count {
+  flex-shrink: 0;
+  color: var(--sidebar-text-muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.library-group__header.is-selected .library-search__folder-count {
+  color: var(--sidebar-active-text-muted);
+}
+
 .library-search__note {
   margin: 0;
   padding: var(--space-xs) var(--space-sm);
