@@ -71,10 +71,8 @@ import {
   type LibraryChatMergeNotice,
   type LibraryChatRequest
 } from './LibraryChatPanel'
-import {
-  ScreenshotAnnotator,
-  type ScreenshotAnnotatorHandle
-} from './ScreenshotAnnotator'
+import { ImageCropper } from './ImageCropper'
+import { VideoTrimmer } from './VideoTrimmer'
 
 /* ───────────────────────── constants / small helpers ───────────────────────── */
 
@@ -530,6 +528,36 @@ function useFileDataUrl(
   return state
 }
 
+/** Address to play a video of any size from, once it is on this Mac. */
+function usePlayableVideo(entry: CaptureRecord | null): FileDataUrlResult {
+  const epoch = useMediaEpoch()
+  const id = entry?.id
+  const path = entry?.path
+  const [localPath, setLocalPath] = useState<string | null>(null)
+  const [isMissing, setIsMissing] = useState(false)
+
+  useEffect(() => {
+    if (!path) return
+    let cancelled = false
+    void window.grabbit
+      .ensureLocal(path)
+      .then(({ ok }) => {
+        if (cancelled) return
+        setIsMissing(!ok)
+        if (ok) setLocalPath(path)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [path])
+
+  return {
+    url: id && localPath === path ? window.grabbit.videoUrl(id, epoch) : null,
+    unavailable: isMissing ? 'cloudOnly' : null
+  }
+}
+
 /**
  * Prefer Application Support thumb. Fallback to the destination file is OK —
  * callers pass allowDownload:false so cloud-only originals stay cold.
@@ -865,6 +893,21 @@ export function LibraryPage() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [mergeConfirm])
+
+  // A capture picked in the menu bar.
+  useEffect(() => {
+    if (!loaded) return
+    const open = async () => {
+      const id = await window.grabbit.libraryTakeOpenRequest()
+      if (!id) return
+      clearReviewSession()
+      setPreviewFromToTidyId(null)
+      setChatOpen(false)
+      commitSelection(new Set([id]), id)
+    }
+    void open()
+    return window.grabbit.onLibraryOpenRequested(() => void open())
+  }, [loaded, clearReviewSession, commitSelection])
 
   const filteredEntries = useMemo(() => {
     if (mediaFilters.length === 0) return entries
@@ -2615,7 +2658,7 @@ export function LibraryPage() {
   redoFileRenameRef.current = redoFileRename
 
   /* ⌘Z / ⌘⇧Z restore a file rename after the name field has committed.
-     Capture phase so preview annotation undo does not swallow the shortcut. */
+     Capture phase so nothing in the preview swallows the shortcut. */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== 'z') return
@@ -3352,7 +3395,6 @@ export function LibraryPage() {
             onTidy={() => tidyOpenCapture(selectedEntry.id)}
             onAcceptName={(name) => void commitRename(name, { id: selectedEntry.id })}
             onHideSuggestion={() => hideSuggestionBar(selectedEntry.id)}
-            onRetake={() => void window.grabbit.captureRegion()}
             onMoveToTrash={() => void moveToTrash(selectedEntry.id, { revealDestination: true })}
             fromToTidy={isPreviewFromToTidy}
             onBackToProject={() => {
@@ -3375,12 +3417,9 @@ export function LibraryPage() {
               })
               focusGroupHeader(project)
             }}
-            onAnnotated={() => {
+            onEdited={() => {
               invalidateCachedDataUrls(selectedEntry.path, selectedEntry.thumbnailPath)
               bumpMediaEpoch()
-            }}
-            onAnnotatorEdited={() => {
-              renameIsLatestRef.current = false
             }}
             onContextMenu={(e) => {
               if (isTypingTarget(e.target)) return
@@ -3908,12 +3947,10 @@ function PreviewPane({
   onTidy,
   onAcceptName,
   onHideSuggestion,
-  onRetake,
   onMoveToTrash,
   fromToTidy = false,
   onBackToProject,
-  onAnnotated,
-  onAnnotatorEdited,
+  onEdited,
   onContextMenu
 }: {
   entry: CaptureRecord
@@ -3930,19 +3967,15 @@ function PreviewPane({
   onTidy: () => void
   onAcceptName: (name: string) => void
   onHideSuggestion: () => void
-  onRetake: () => void
   onMoveToTrash: () => void
   fromToTidy?: boolean
   onBackToProject: () => void
-  onAnnotated: () => void
-  onAnnotatorEdited?: () => void
+  /** The file was cropped or trimmed. */
+  onEdited: () => void
   onContextMenu: (e: ReactMouseEvent) => void
 }) {
   const skipCommit = useRef(false)
   const nameCellRef = useRef<HTMLDivElement>(null)
-  const annotatorRef = useRef<ScreenshotAnnotatorHandle>(null)
-  const [annotationDirty, setAnnotationDirty] = useState(false)
-  const [savingAnnotation, setSavingAnnotation] = useState(false)
   const [discardAlertDismissed, setDiscardAlertDismissed] = useState(false)
   const committedProject = projectOf(entry)
   const displayedName = nameOf(entry)
@@ -3957,14 +3990,12 @@ function PreviewPane({
       : null
 
   const isVideo = isRecording(entry)
-  const {
-    url: mediaUrl,
-    unavailable: mediaUnavailable
-  } = useFileDataUrl(entry.path, entry.createdAt, {
-    cache: !isVideo,
+  const image = useFileDataUrl(isVideo ? null : entry.path, entry.createdAt, {
     allowDownload: true,
-    fullResolution: !isVideo
+    fullResolution: true
   })
+  const video = usePlayableVideo(isVideo ? entry : null)
+  const { url: mediaUrl, unavailable: mediaUnavailable } = isVideo ? video : image
   const { url: posterUrl } = useFileDataUrl(
     isVideo ? coverSourcePath(entry) : null,
     entry.createdAt,
@@ -4109,21 +4140,6 @@ function PreviewPane({
           <span className="library-slash">/</span>
           {nameCell}
           <div className="library-preview__actions titlebar-no-drag">
-            {annotationDirty ? (
-              <button
-                type="button"
-                className="btn compact primary library-preview__save titlebar-no-drag"
-                disabled={savingAnnotation}
-                onClick={() => {
-                  setSavingAnnotation(true)
-                  void annotatorRef.current
-                    ?.save({ copy: false })
-                    .finally(() => setSavingAnnotation(false))
-                }}
-              >
-                Save
-              </button>
-            ) : null}
             <SoftDropdown
               iconOnly
               className="library-preview__more"
@@ -4156,15 +4172,10 @@ function PreviewPane({
             <ExclamationTriangleIcon size={14} />
           </span>
           <p className="library-preview__alert-text">
-            <strong>Move to Trash or retake.</strong>{' '}
+            <strong>Move to Trash?</strong>{' '}
             {row.suggestion.recommendDiscard.reason}
           </p>
           <div className="library-preview__alert-actions">
-            {!isVideo ? (
-              <button type="button" className="btn compact" onClick={onRetake}>
-                Retake
-              </button>
-            ) : null}
             <button
               type="button"
               className="btn compact library-preview__alert-trash"
@@ -4186,32 +4197,25 @@ function PreviewPane({
       ) : null}
 
       <div
-        className={`library-preview__body${
-          !isVideo && mediaUrl ? ' is-annotating' : ''
-        }`}
+        className={`library-preview__body${mediaUrl ? ' has-tools' : ''}`}
         onContextMenu={onContextMenu}
       >
         {isVideo ? (
           mediaUrl ? (
-            <video key={entry.path} src={mediaUrl} poster={posterUrl ?? undefined} controls />
+            <VideoTrimmer
+              captureId={entry.id}
+              path={entry.path}
+              videoUrl={mediaUrl}
+              posterUrl={posterUrl}
+              onSaved={onEdited}
+            />
           ) : posterUrl ? (
             <img src={posterUrl} alt="" className="is-loading" />
           ) : (
             previewLoading
           )
         ) : mediaUrl ? (
-          <ScreenshotAnnotator
-            ref={annotatorRef}
-            captureId={entry.id}
-            imageUrl={mediaUrl}
-            variant="preview"
-            copyOnSave={false}
-            onDirtyChange={(dirty) => {
-              setAnnotationDirty(dirty)
-              if (dirty) onAnnotatorEdited?.()
-            }}
-            onSaved={() => onAnnotated()}
-          />
+          <ImageCropper captureId={entry.id} imageUrl={mediaUrl} onSaved={onEdited} />
         ) : (
           previewLoading
         )}

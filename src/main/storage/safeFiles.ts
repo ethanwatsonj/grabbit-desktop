@@ -16,6 +16,9 @@ import { isInsideFolder } from './workspaceState'
  */
 export const TEMP_PREFIX = 'grabbit-'
 
+/** What to write: bytes, or another file's content. */
+export type NewContent = Buffer | { file: string }
+
 /** In the folder of kept originals. See readEdits. */
 const EDITS_FILE = 'edits.json'
 
@@ -77,6 +80,43 @@ export function writeNewFile(to: string, data: Buffer): void {
 
 const sha256 = (data: Buffer): string => createHash('sha256').update(data).digest('hex')
 
+/** Videos can be bigger than memory, so files are read in parts. */
+function readParts(filePath: string, onPart: (part: Buffer) => void): void {
+  const fd = fs.openSync(filePath, 'r')
+  try {
+    const buffer = Buffer.allocUnsafe(4 * 1024 * 1024)
+    for (;;) {
+      const length = fs.readSync(fd, buffer, 0, buffer.length, null)
+      if (length === 0) return
+      onPart(buffer.subarray(0, length))
+    }
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+function hashFile(filePath: string): string {
+  const hash = createHash('sha256')
+  readParts(filePath, (part) => hash.update(part))
+  return hash.digest('hex')
+}
+
+/** Write over a file in place, so it keeps its Finder tags. */
+function overwrite(filePath: string, content: NewContent): void {
+  if (Buffer.isBuffer(content)) {
+    fs.writeFileSync(filePath, content)
+    return
+  }
+  const fd = fs.openSync(filePath, 'w')
+  try {
+    readParts(content.file, (part) => {
+      for (let done = 0; done < part.length; ) done += fs.writeSync(fd, part, done)
+    })
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
 /**
  * Which edited files already have their original kept: the sha256 of the bytes Grabbit last
  * wrote, to the original's name in `keepDir`. By content, because files get renamed and moved.
@@ -117,11 +157,11 @@ function recordEdit(keepDir: string, oldHash: string, newHash: string, kept: str
   }
 }
 
-/** Copy `filePath` into `keepDir`, and check that the copy holds exactly `current`. */
-function keepCopy(filePath: string, current: Buffer, keepDir: string, basename: string): string {
+/** Copy `filePath` into `keepDir`, and check that the copy has the content hashed before. */
+function keepCopy(filePath: string, hash: string, keepDir: string, basename: string): string {
   const copy = uniquePathInDir(keepDir, basename)
   copyToNewFile(filePath, copy)
-  if (!fs.readFileSync(copy).equals(current)) throw new Error(`Changed while copying: ${filePath}`)
+  if (hashFile(copy) !== hash) throw new Error(`Changed while copying: ${filePath}`)
   return copy
 }
 
@@ -129,21 +169,25 @@ function keepCopy(filePath: string, current: Buffer, keepDir: string, basename: 
  * Replace one of the user's files, keeping only its original (in `keepDir`) and the new
  * version. Content Grabbit did not write itself counts as an original. Returns the original.
  */
-export function replaceKeepingOriginal(filePath: string, data: Buffer, keepDir: string): string {
-  if (data.length === 0) throw new Error(`Refusing to empty ${filePath}`)
+export function replaceKeepingOriginal(
+  filePath: string,
+  content: NewContent,
+  keepDir: string
+): string {
+  const size = Buffer.isBuffer(content) ? content.length : fs.statSync(content.file).size
+  if (size === 0) throw new Error(`Refusing to empty ${filePath}`)
+  const newHash = Buffer.isBuffer(content) ? sha256(content) : hashFile(content.file)
   fs.mkdirSync(keepDir, { recursive: true })
-  const current = fs.readFileSync(filePath)
-  const currentHash = sha256(current)
+  const currentHash = hashFile(filePath)
   const base = path.basename(filePath)
 
   const alreadyKept = keptOriginal(readEdits(keepDir), currentHash, keepDir)
   // On a first save the original is the backup. After that, hold one just for this write.
-  const backup = keepCopy(filePath, current, keepDir, alreadyKept ? `Backup of ${base}` : base)
+  const backup = keepCopy(filePath, currentHash, keepDir, alreadyKept ? `Backup of ${base}` : base)
   const kept = alreadyKept ?? backup
   try {
-    // In place, so the file keeps its Finder tags.
-    fs.writeFileSync(filePath, data)
-    if (!fs.readFileSync(filePath).equals(data)) throw new Error(`Not fully saved: ${filePath}`)
+    overwrite(filePath, content)
+    if (hashFile(filePath) !== newHash) throw new Error(`Not fully saved: ${filePath}`)
   } catch (err) {
     // For example a full disk, which can leave half a file. The backup stays, to be safe.
     fs.copyFileSync(backup, filePath)
@@ -151,7 +195,7 @@ export function replaceKeepingOriginal(filePath: string, data: Buffer, keepDir: 
     if (!alreadyKept) recordEdit(keepDir, currentHash, currentHash, kept)
     throw err
   }
-  recordEdit(keepDir, currentHash, sha256(data), kept)
+  recordEdit(keepDir, currentHash, newHash, kept)
   if (alreadyKept) {
     try {
       fs.unlinkSync(backup)

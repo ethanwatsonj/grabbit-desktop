@@ -17,8 +17,6 @@ export interface LibraryBrowseResult {
   files: CaptureRecord[]
 }
 
-export type CaptureMode = 'fullscreen' | 'region' | 'window'
-
 export type OrganizeProvider = 'appleFM' | 'gemini' | 'openAICompat'
 
 export interface AiStatus {
@@ -29,7 +27,7 @@ export interface AiStatus {
   openAICompatKeyHint: string | null
   appleFMAvailable: boolean
   provider: OrganizeProvider
-  helper: { available: boolean; screenTrusted: boolean; accessibilityTrusted: boolean }
+  helper: { available: boolean; accessibilityTrusted: boolean }
 }
 
 /** Providers that can write the organize-style Settings summary. */
@@ -67,7 +65,7 @@ export interface EnsureLocalResult {
 export interface ReadFileDataUrlOptions {
   /** When false, cloud-only files return unavailable instead of downloading. Default true. */
   allowDownload?: boolean
-  /** When true, skip the 512px cover downscale (annotation / full preview). */
+  /** When true, skip the 512px cover downscale (cropping / full preview). */
   fullResolution?: boolean
   /** When true, videos return a still cover instead of the movie bytes. */
   asCover?: boolean
@@ -109,15 +107,12 @@ export interface AppSettings {
   openAICompatModel: string
   libraryWidth: number
   libraryHeight: number
-  recordingBackground: 'none' | 'warm' | 'cool' | 'midnight' | 'custom'
-  micEnabledDefault: boolean
   libraryGroupBy: LibraryGroupBy
   /** Empty = show all media kinds (image + video). */
   libraryMediaFilter: LibraryMediaKind[]
   librarySidebarWidth: number
   /**
    * Global hotkeys. `null` disables that action.
-   * Defaults mirror macOS screenshot chords (⌘⇧3/4/5); remapping frees the system shortcut.
    */
   shortcuts: ShortcutMap
   /** AI-written summary of how this library is organized; Settings shows read-only. */
@@ -216,36 +211,19 @@ export type ImportImageInput =
   | { path: string }
   | { name?: string; mimeType?: string; bytes: Uint8Array }
 
-export interface CaptureResult {
-  record: CaptureRecord
-  openAnnotate: boolean
-}
+export type TrimVideoResult =
+  | { ok: true }
+  | { ok: false; reason: 'unsupported' | 'failed' }
 
 export type RendererRoute =
   | 'library'
   | 'settings'
   | 'onboarding'
-  | 'annotate'
-  | 'video-annotate'
-  | 'capture-bar'
-  | 'region'
-  | 'window-pick'
   | 'toast'
   | 'kitchen-sink'
 
-export interface AnnotatePayload {
-  captureId: string
-  path: string
-  kind: CaptureKind
-}
-
 export interface ToastPayload {
-  captureId: string
-  thumbnailDataUrl?: string
-  path: string
-  kind: CaptureKind
-  /** Kitchen-sink / message-only toast copy */
-  message?: string
+  message: string
   actionTitle?: string
 }
 

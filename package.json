@@ -1,7 +1,7 @@
 {
   "name": "grabbit-desktop",
   "version": "0.1.0",
-  "description": "Native-feel macOS capture tool — screenshots, recording, annotations, Capture Library, Tidy (Electron)",
+  "description": "Native-feel macOS organizer for screenshots, recordings and images — Library, Tidy (Electron)",
   "main": "./out/main/index.js",
   "author": "Ethan Watson",
   "license": "UNLICENSED",
@@ -73,8 +73,7 @@
         "CFBundleName": "Grabbit",
         "CFBundleDisplayName": "Grabbit",
         "LSUIElement": true,
-        "NSMicrophoneUsageDescription": "Grabbit records your microphone when you enable the mic toggle during screen recordings.",
-        "NSScreenCaptureUsageDescription": "Grabbit needs screen access to capture screenshots and recordings. Captures stay on your Mac unless you connect AI in Settings and run Tidy."
+        "NSMicrophoneUsageDescription": "Grabbit uses your microphone when you dictate a message in chat."
       }
     },
     "dmg": {

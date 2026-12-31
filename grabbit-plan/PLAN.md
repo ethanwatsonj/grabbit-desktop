@@ -2,7 +2,9 @@
 
 Product plan for **Electron on `main`**. Swift archive: [`archive/swiftui/`](../archive/swiftui/). Parity checklist: [`PARITY.md`](../PARITY.md). Build & run: [`README.md`](../README.md).
 
-A free, native-feeling macOS capture tool. Screenshots, screen recording, annotations, Capture Library, and Tidy — menu-bar only, no paywall.
+A free, native-feeling macOS organizer for screenshots, recordings and images. Library and Tidy — menu-bar only, no paywall.
+
+> **2026-12-31:** Grabbit became an organizer. Its own capture, recording and annotation were removed (code at tag `snapshot-2026-12-31`); macOS takes the captures. Crop and trim stay. Anything below about capturing, recording or annotating describes the earlier plan.
 
 Positioned against CleanShot X (bloated), Shottr (no recording, not beautiful), and Xnapper (incomplete). Grabbit aims for: lightweight, beautiful, complete (screenshots + recording), annotations that stay out of the way, and a Capture Bar competitors don't have.
 
@@ -12,7 +14,7 @@ Positioned against CleanShot X (bloated), Shottr (no recording, not beautiful), 
 
 | | |
 |--|--|
-| **Stack** | Electron + React + TypeScript (electron-vite); Swift `grabbit-helper` for ScreenCaptureKit, Vision OCR, window signature |
+| **Stack** | Electron + React + TypeScript (electron-vite); Swift `grabbit-helper` for Vision OCR and video trim |
 | **Version** | 0.1.0 |
 | **Bundle ID** | `ewew.design.grabbit-desktop` |
 | **Min macOS** | 13+ (helper / Apple FM targets newer where relevant) |
@@ -61,32 +63,13 @@ Designers, engineers, marketing, and product people who need to show or explain 
 
 Status relative to Electron on `main`. Archive gaps also tracked in [`PARITY.md`](../PARITY.md).
 
-### Capture
+### Crop and trim
 
 | Status | Detail |
 |--------|--------|
-| **Shipped** | Full screen, region, window screenshots; clipboard copy; post-capture toast → annotate; Capture Bar modes; region overlay + window picker |
-| **Partial** | Window capture and best quality prefer `grabbit-helper`; without it, Chromium `desktopCapturer` fallbacks (window may fall back to fullscreen) |
-| **Missing** | — |
-| **Code** | `src/main/capture/captureService.ts`, `src/renderer/src/windows/CaptureBarPage.tsx`, `RegionPage`, `WindowPickPage` |
-
-### Record
-
-| Status | Detail |
-|--------|--------|
-| **Shipped** | Full / window / region record via Capture Bar; WebM via renderer `MediaRecorder`; mic toggle; Esc / tray stop; toast → video annotate |
-| **Partial** | System audio toggle in UI is not wired into the encode path; region record is source + mode, not true cropped encode; `recordingBackground` setting has no live encode path |
-| **Missing** | System audio mux (helper follow-up); recording backgrounds live composite |
-| **Code** | `src/main/capture/recordingService.ts`, `CaptureBarPage.tsx` |
-
-### Annotate
-
-| Status | Detail |
-|--------|--------|
-| **Shipped** | Screenshot tools: select, spotlight, crop, text, stickers, draw, arrow, rect; Ship It overwrite PNG; Frame backgrounds + side-by-side |
-| **Partial** | Video annotate: timeline, zoom / text markers, scrub — Save currently reveals in Finder; markers are not baked into the file |
-| **Missing** | Full annotated video re-encode via helper; blur / redact tool (post-v1); snap guides |
-| **Code** | `src/renderer/src/windows/AnnotatePage.tsx`, `VideoAnnotatePage.tsx` |
+| **Shipped** | Crop images and trim videos in the Library; the first original is kept in Application Support |
+| **Partial** | Trim covers .mov, .mp4 and .m4v, not .webm, .avi or .mkv |
+| **Code** | `ImageCropper.tsx`, `VideoTrimmer.tsx`, `src/main/video/trimVideo.ts` |
 
 ### Library
 
@@ -110,7 +93,7 @@ Status relative to Electron on `main`. Archive gaps also tracked in [`PARITY.md`
 
 | Status | Detail |
 |--------|--------|
-| **Shipped** | Tray / menu bar; onboarding (Screen Recording → Accessibility → save folder); Settings (destination, AI connect, remappable shortcuts, permissions); encrypted keys via `safeStorage`; design tokens + Kitchen Sink; app menu |
+| **Shipped** | Tray / menu bar; onboarding (Accessibility → save folder); Settings (destination, AI connect, remappable shortcuts, permissions); encrypted keys via `safeStorage`; design tokens + Kitchen Sink; app menu |
 | **Partial** | Without helper, capture / OCR / FM degrade silently ("Chromium fallbacks") |
 | **Missing** | Notarization automation in CI |
 | **Code** | `src/main/tray.ts`, `shortcuts.ts`, `appMenu.ts`, `OnboardingPage`, `SettingsPage`, `storage/settings.ts`, `storage/secrets.ts` |
@@ -119,12 +102,8 @@ Status relative to Electron on `main`. Archive gaps also tracked in [`PARITY.md`
 
 | Shortcut | Action |
 |----------|--------|
-| ⌘⇧3 | Grab full screen |
-| ⌘⇧4 | Grab region |
-| ⌘⇧5 | Capture Bar |
 | ⌘7 | Show All (Capture Library) |
 | ⌘, | Settings |
-| Esc | Stop recording |
 
 Remappable in Settings (`AppSettings.shortcuts`).
 

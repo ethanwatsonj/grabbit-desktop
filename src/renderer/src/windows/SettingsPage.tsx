@@ -146,19 +146,7 @@ export function SettingsPage() {
   const saveShortcut = async (action: ShortcutAction, accel: string | null) => {
     const currentSettings = settingsRef.current
     if (!currentSettings) return
-    const current = mergeShortcuts(currentSettings.shortcuts)
-    const next: ShortcutMap = { ...current, [action]: accel }
-
-    if (accel) {
-      const norm = normalizeAccelerator(accel)
-      for (const other of SHORTCUT_ACTIONS) {
-        if (other === action) continue
-        if (next[other] && normalizeAccelerator(next[other]!) === norm) {
-          next[other] = null
-        }
-      }
-    }
-
+    const next: ShortcutMap = { ...mergeShortcuts(currentSettings.shortcuts), [action]: accel }
     const updated = await window.grabbit.settingsSet({ shortcuts: next })
     setLocal(updated)
     setRecording(null)
@@ -208,7 +196,7 @@ export function SettingsPage() {
     })
     setLocal(updated)
     setRecording(null)
-    setShortcutHint('Restored defaults (replace macOS ⌘⇧3 / ⌘⇧4 / ⌘⇧5).')
+    setShortcutHint('Restored defaults.')
   }
 
   const navItems = NAV_ITEMS.filter((item) => !item.devOnly || import.meta.env.DEV)
@@ -265,7 +253,10 @@ export function SettingsPage() {
         ) : (
           <div className="settings-detail__scroll">
             {section === 'general' ? (
-              <WorkspacesSection refresh={refresh} />
+              <>
+                <WorkspacesSection refresh={refresh} />
+                <ScreenshotsSection folder={settings.destinationFolder} />
+              </>
             ) : null}
 
             {section === 'ai' ? (
@@ -339,8 +330,8 @@ function WorkspacesSection({ refresh }: { refresh: () => Promise<void> }) {
     <section className="settings-section">
       <h2 className="section-heading">Workspaces</h2>
       <p className="settings-ai-hint">
-        Grabbit works in one folder at a time. New captures are saved there, and each folder keeps
-        its own chats and Tidy suggestions.
+        Grabbit works in one folder at a time. Each folder keeps its own chats and Tidy
+        suggestions.
       </p>
       {missing ? (
         <p className="settings-ai-hint is-warn">
@@ -411,6 +402,54 @@ function WorkspacesSection({ refresh }: { refresh: () => Promise<void> }) {
   )
 }
 
+/** Grabbit takes no screenshots itself: macOS does, and can save them into the folder in use. */
+function ScreenshotsSection({ folder }: { folder: string | null }) {
+  const [failed, setFailed] = useState(false)
+  const name = folder?.split('/').filter(Boolean).pop()
+
+  return (
+    <section className="settings-section">
+      <h2 className="section-heading">Screenshots and recordings</h2>
+      <p className="settings-ai-hint">
+        Take them with your Mac, and have macOS save them to your Grabbit folder.
+      </p>
+      <ol className="settings-steps">
+        <li>
+          Press <span className="kbd">⌘</span> <span className="kbd">⇧</span>{' '}
+          <span className="kbd">5</span>, then click Options.
+        </li>
+        <li>Under Save to, choose Other Location…</li>
+        <li>{name ? <>Pick your <strong>{name}</strong> folder.</> : 'Pick your Grabbit folder.'}</li>
+      </ol>
+      <p className="settings-ai-hint">
+        macOS remembers this for every screenshot and recording. If you switch workspaces, change it
+        there too.
+      </p>
+      {failed ? (
+        <p className="settings-ai-hint is-warn">Couldn’t open it. Press ⌘⇧5 instead.</p>
+      ) : null}
+      <div className="settings-row">
+        <button
+          className="btn"
+          type="button"
+          onClick={() => void window.grabbit.systemScreenshotOpen().then((ok) => setFailed(!ok))}
+        >
+          Open macOS screenshot bar
+        </button>
+        {folder ? (
+          <button
+            className="btn ghost"
+            type="button"
+            onClick={() => void window.grabbit.historyRevealPath(folder)}
+          >
+            Show folder in Finder
+          </button>
+        ) : null}
+      </div>
+    </section>
+  )
+}
+
 function PermissionsSection({
   ai,
   refresh
@@ -418,10 +457,8 @@ function PermissionsSection({
   ai: AiStatus
   refresh: () => Promise<void>
 }) {
-  const screenOk = ai.helper.screenTrusted
   const axOk = ai.helper.accessibilityTrusted
   const helperOk = ai.helper.available
-  const needsAttention = !screenOk || !axOk
   const refreshRef = useRef(refresh)
   refreshRef.current = refresh
 
@@ -433,40 +470,13 @@ function PermissionsSection({
   return (
     <section className="settings-section">
       <h2 className="section-heading">Permissions</h2>
-      {needsAttention ? (
+      {!axOk ? (
         <p className="settings-ai-hint is-warn">
-          Some permissions are still needed — capture and shortcuts may not work until they’re granted.
+          Accessibility is still needed. Global shortcuts may not work until it’s granted.
         </p>
       ) : null}
 
       <div className="settings-ai-providers">
-        <div className={`settings-ai-card ${screenOk ? 'is-connected' : 'is-disconnected'}`}>
-          <div className="settings-ai-card-head">
-            <div className="settings-ai-card-title">
-              <span>Screen Recording</span>
-              <span className="muted">
-                {screenOk
-                  ? 'Grabbit can capture screenshots and recordings'
-                  : 'Needed for screenshots and recordings'}
-              </span>
-            </div>
-            <ConnectionStatus
-              tone={screenOk ? 'ok' : 'warn'}
-              label={screenOk ? 'Granted' : 'Needed'}
-              showCheck={screenOk}
-            />
-          </div>
-          <div className="settings-ai-card-actions">
-            <button
-              className={`btn${screenOk ? '' : ' primary'}`}
-              type="button"
-              onClick={() => window.grabbit.permissionsOpenScreen()}
-            >
-              {screenOk ? 'Manage…' : 'Open System Settings…'}
-            </button>
-          </div>
-        </div>
-
         <div className={`settings-ai-card ${axOk ? 'is-connected' : 'is-disconnected'}`}>
           <div className="settings-ai-card-head">
             <div className="settings-ai-card-title">
@@ -500,8 +510,8 @@ function PermissionsSection({
               <span>Native helper</span>
               <span className="muted">
                 {helperOk
-                  ? 'On-device capture and Apple FM available'
-                  : 'Using Chromium fallbacks — helper not found'}
+                  ? 'Trimming, text recognition and Apple FM available'
+                  : 'Trimming, text recognition and Apple FM need it'}
               </span>
             </div>
             <ConnectionStatus
@@ -892,19 +902,11 @@ function ShortcutsSection({
   onReset: () => void
 }) {
   const shortcuts = mergeShortcuts(settings.shortcuts)
-  const replacingSystem = SHORTCUT_ACTIONS.some((action) => {
-    const accel = shortcuts[action]
-    return accel && SYSTEM_SCREENSHOT_ACCELS.has(normalizeAccelerator(accel))
-  })
-
   return (
     <section className="settings-section">
       <h2 className="section-heading">Shortcuts</h2>
       <p className="muted" style={{ margin: 0, fontSize: 'var(--type-caption)', fontWeight: 500, lineHeight: 1.4 }}>
         Click a shortcut to rebind. Backspace clears it (gives the keys back to macOS). Esc cancels.
-        {replacingSystem
-          ? ' Defaults replace macOS screenshot shortcuts (⌘⇧3 / ⌘⇧4 / ⌘⇧5) while Grabbit is running.'
-          : null}
       </p>
       {SHORTCUT_ACTIONS.map((action) => {
         const accel = shortcuts[action]

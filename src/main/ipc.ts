@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, systemPreferences } from 'electron'
+import { app, clipboard, dialog, ipcMain, nativeImage, shell, systemPreferences } from 'electron'
 import fs from 'fs'
 import path from 'path'
 import { IPC } from '../shared/ipc'
@@ -65,23 +65,14 @@ import {
   switchWorkspace
 } from './storage/workspaces'
 import { getApiKey, hasApiKey, peekApiKey, setApiKey } from './storage/secrets'
-import { takeScreenshot, listWindowsForPicker } from './capture/captureService'
-import {
-  beginRecording,
-  cancelRecording,
-  finalizeRecording,
-  getRecordingState,
-  recordingTempPath
-} from './capture/recordingService'
 import {
   getHelperStatus,
-  openAccessibilityPrefs,
-  openScreenRecordingPrefs
+  openAccessibilityPrefs
 } from './helper/nativeHelper'
 import { ensureLocalFile, getCloudAvailability } from './storage/cloudFile'
 import { coverPathFor, originalsDir, thumbsDir } from './storage/paths'
 import { copyCover, replaceKeepingOriginal } from './storage/safeFiles'
-import { isVisualFile } from '../shared/mediaFiles'
+import { isVisualFile, videoMimeType } from '../shared/mediaFiles'
 import {
   ensureVideoCoverImage,
   existingLocalThumb,
@@ -107,38 +98,17 @@ import {
 import {
   closeWindowByKey,
   getRoutePayload,
-  resolveRegionSelection,
   revealInFinder,
-  showAnnotate,
-  showCaptureBar,
   showKitchenSink,
   showLibrary,
   showOnboarding,
-  showRegionPicker,
   showSettings,
   showToast,
-  showWindowPicker
+  takeOpenRequest
 } from './windows/windowManager'
+import { trimVideo } from './video/trimVideo'
 import { refreshTrayMenu } from './tray'
 import { reregisterShortcuts } from './shortcuts'
-
-type OpenCapture = Pick<CaptureRecord, 'id' | 'kind' | 'path' | 'thumbnailPath'>
-
-/**
- * The capture an annotator or toast window is showing. It may be from the folder
- * used before a switch, where a lookup by id no longer finds it.
- */
-function captureShownIn(webContentsId: number, captureId: string): OpenCapture | undefined {
-  const found = getCapture(captureId)
-  if (found) return found
-  const shown = getRoutePayload(webContentsId) as
-    | { captureId?: string; path?: string; kind?: CaptureRecord['kind'] }
-    | null
-    | undefined
-  if (shown?.captureId !== captureId || !shown.path || !shown.kind) return undefined
-  if (!fs.existsSync(shown.path)) return undefined
-  return { id: captureId, kind: shown.kind, path: shown.path }
-}
 
 export function registerIpc(): void {
   ipcMain.handle(IPC.settingsGet, () => getSettings())
@@ -338,80 +308,35 @@ export function registerIpc(): void {
     return imported
   })
 
-  ipcMain.handle(IPC.captureFullscreen, async () => takeScreenshot('fullscreen'))
-  ipcMain.handle(IPC.captureRegion, async () => {
-    const region = await showRegionPicker()
-    if (!region || region.width < 2 || region.height < 2) return null
-    return takeScreenshot('region', { region })
-  })
-  ipcMain.handle(IPC.captureWindow, async () => {
-    showWindowPicker()
-    return null
-  })
-  ipcMain.handle(IPC.captureBarShow, () => {
-    showCaptureBar()
-  })
-
-  ipcMain.handle(IPC.recordStart, async (_e, opts: { mode: 'fullscreen' | 'region' | 'window'; micEnabled: boolean }) => {
-    return beginRecording(opts)
-  })
-  ipcMain.handle(IPC.recordStop, async (_e, tempPath?: string) => {
-    if (tempPath) return finalizeRecording(tempPath)
-    cancelRecording()
-    return null
-  })
-  ipcMain.handle(IPC.recordStatus, () => getRecordingState())
-  ipcMain.handle('record:temp-path', () => recordingTempPath())
-  ipcMain.handle('record:write-and-finalize', async (_e, base64: string) => {
-    const tempPath = recordingTempPath()
-    fs.writeFileSync(tempPath, Buffer.from(base64, 'base64'))
-    return finalizeRecording(tempPath)
-  })
-  ipcMain.handle('capture:list-windows', () => listWindowsForPicker())
-
-  ipcMain.handle(IPC.annotateOpen, async (_e, captureId: string) => {
+  ipcMain.handle(IPC.imageSaveCrop, (_e, captureId: string, dataUrl: string) => {
     const item = getCapture(captureId)
-    if (!item) return false
-    const ensured = await ensureLocalFile(item.path, { reason: 'annotate' })
-    if (!ensured.ok) return false
-    showAnnotate({ captureId: item.id, path: item.path, kind: item.kind })
+    // Crops are pictures. Never write one over a video.
+    if (!item || !isVisualFile(item.path) || isVideoFilePath(item.path)) return false
+    const bytes = Buffer.from(dataUrl.replace(/^data:image\/\w+;base64,/, ''), 'base64')
+    if (nativeImage.createFromBuffer(bytes).isEmpty()) return false
+    try {
+      replaceKeepingOriginal(item.path, bytes, originalsDir())
+    } catch (err) {
+      console.error('[grabbit] could not save the cropped picture', item.path, err)
+      return false
+    }
+    if (item.thumbnailPath) {
+      try {
+        copyCover(item.path, item.thumbnailPath, thumbsDir())
+      } catch {
+        /* thumbnail is disposable cache */
+      }
+    }
     return true
   })
-  ipcMain.handle(
-    IPC.annotateSave,
-    async (e, captureId: string, dataUrl: string, opts?: { copy?: boolean }) => {
-      const item = captureShownIn(e.sender.id, captureId)
-      // The annotator makes pictures. Never write one over a recording.
-      if (!item || !isVisualFile(item.path) || isVideoFilePath(item.path)) return false
-      const bytes = Buffer.from(dataUrl.replace(/^data:image\/\w+;base64,/, ''), 'base64')
-      if (nativeImage.createFromBuffer(bytes).isEmpty()) return false
-      try {
-        replaceKeepingOriginal(item.path, bytes, originalsDir())
-      } catch (err) {
-        console.error('[grabbit] could not save the edited picture', item.path, err)
-        return false
-      }
-      if (item.thumbnailPath) {
-        try {
-          copyCover(item.path, item.thumbnailPath, thumbsDir())
-        } catch {
-          /* thumbnail is disposable cache */
-        }
-      }
-      if (opts?.copy !== false) {
-        try {
-          clipboard.writeImage(nativeImage.createFromPath(item.path))
-        } catch {
-          /* ignore */
-        }
-      }
-      return true
-    }
+  ipcMain.handle(IPC.videoTrim, (_e, captureId: string, start: number, end: number) =>
+    trimVideo(captureId, start, end)
   )
 
   ipcMain.handle(IPC.libraryShow, () => {
     showLibrary()
   })
+  ipcMain.handle(IPC.libraryTakeOpenRequest, () => takeOpenRequest())
   ipcMain.handle(IPC.settingsShow, () => {
     showSettings()
   })
@@ -420,12 +345,14 @@ export function registerIpc(): void {
   })
   ipcMain.handle(IPC.kitchenSinkToast, (_e, message: string, withAction?: boolean) => {
     showToast({
-      captureId: '',
-      path: '',
-      kind: 'screenshot',
       message,
       actionTitle: withAction ? 'Open' : undefined
     })
+  })
+  ipcMain.handle(IPC.systemScreenshotOpen, async () => {
+    // The same bar as ⌘⇧5.
+    const error = await shell.openPath('/System/Applications/Utilities/Screenshot.app')
+    return error === ''
   })
   ipcMain.handle(IPC.onboardingShow, () => {
     showOnboarding()
@@ -436,15 +363,10 @@ export function registerIpc(): void {
     return getSettings()
   })
 
-  ipcMain.handle(IPC.permissionsScreen, () => {
-    if (process.platform !== 'darwin') return true
-    return systemPreferences.getMediaAccessStatus('screen') === 'granted'
-  })
   ipcMain.handle(IPC.permissionsAccessibility, () => {
     if (process.platform !== 'darwin') return true
     return systemPreferences.isTrustedAccessibilityClient(false)
   })
-  ipcMain.handle(IPC.permissionsOpenScreen, () => openScreenRecordingPrefs())
   ipcMain.handle(IPC.permissionsOpenAccessibility, () => openAccessibilityPrefs())
 
   ipcMain.handle(IPC.aiStatus, async (): Promise<AiStatus> => {
@@ -567,25 +489,7 @@ export function registerIpc(): void {
     cancelToTidyRuns(Array.isArray(captureIds) ? captureIds : [])
   )
 
-  ipcMain.handle(IPC.toastOpenAnnotate, (e, captureId: string) => {
-    const item = captureShownIn(e.sender.id, captureId)
-    closeWindowByKey('toast')
-    if (item) showAnnotate({ captureId: item.id, path: item.path, kind: item.kind })
-  })
   ipcMain.handle(IPC.toastDismiss, () => closeWindowByKey('toast'))
-
-  ipcMain.on(IPC.regionSelected, (_e, region) => {
-    resolveRegionSelection(region)
-  })
-  ipcMain.on(IPC.regionCancel, () => {
-    resolveRegionSelection(null)
-  })
-  ipcMain.handle(IPC.windowSelected, async (_e, _sourceId: string) => {
-    closeWindowByKey('window-pick')
-    // Window-specific crop still relies on helper; fallback to fullscreen
-    return takeScreenshot('window')
-  })
-  ipcMain.on(IPC.windowCancel, () => closeWindowByKey('window-pick'))
 
   ipcMain.handle(IPC.helperStatus, () => getHelperStatus())
   ipcMain.handle(IPC.appQuit, () => app.quit())
@@ -625,7 +529,6 @@ export function registerIpc(): void {
         }
       }
 
-      const lower = filePath.toLowerCase()
       const isVideo = isVideoFilePath(filePath)
       // Cover / grid reads must never ship movie bytes — To Tidy blanks when
       // several recordings load at once, and files over 12MB are refused.
@@ -682,23 +585,10 @@ export function registerIpc(): void {
       const buf = fs.readFileSync(filePath)
       // Huge media as base64 saturates IPC and blanks every To Tidy thumb.
       if (buf.length > 12 * 1024 * 1024) return null
-      const mime = lower.endsWith('.webm')
-        ? 'video/webm'
-        : lower.endsWith('.mp4') || lower.endsWith('.m4v')
-          ? 'video/mp4'
-          : lower.endsWith('.mov')
-            ? 'video/quicktime'
-            : lower.endsWith('.avi')
-              ? 'video/x-msvideo'
-              : lower.endsWith('.mkv')
-                ? 'video/x-matroska'
-                : 'video/mp4'
-      return `data:${mime};base64,${buf.toString('base64')}`
+      return `data:${videoMimeType(filePath)};base64,${buf.toString('base64')}`
     }
   )
 
-  // Forward stop requests already handled via webContents.send
-  void BrowserWindow
 }
 
 /** Persist a downscaled cover under Application Support when missing. */

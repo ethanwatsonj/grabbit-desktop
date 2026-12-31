@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC } from '../shared/ipc'
-import type { AiStatus, Workspace } from '../shared/types'
+import { videoUrl } from '../shared/mediaFiles'
+import type { AiStatus, TrimVideoResult, Workspace } from '../shared/types'
 
 const api = {
   settingsGet: () => ipcRenderer.invoke(IPC.settingsGet),
@@ -48,28 +49,29 @@ const api = {
       return ''
     }
   },
-  captureFullscreen: () => ipcRenderer.invoke(IPC.captureFullscreen),
-  captureRegion: () => ipcRenderer.invoke(IPC.captureRegion),
-  captureWindow: () => ipcRenderer.invoke(IPC.captureWindow),
-  captureBarShow: () => ipcRenderer.invoke(IPC.captureBarShow),
-  listWindows: () => ipcRenderer.invoke('capture:list-windows'),
-  recordStart: (opts: unknown) => ipcRenderer.invoke(IPC.recordStart, opts),
-  recordStop: (tempPath?: string) => ipcRenderer.invoke(IPC.recordStop, tempPath),
-  recordStatus: () => ipcRenderer.invoke(IPC.recordStatus),
-  recordTempPath: () => ipcRenderer.invoke('record:temp-path'),
-  recordWriteAndFinalize: (base64: string) => ipcRenderer.invoke('record:write-and-finalize', base64),
-  annotateOpen: (id: string) => ipcRenderer.invoke(IPC.annotateOpen, id),
-  annotateSave: (id: string, dataUrl: string, opts?: { copy?: boolean }) =>
-    ipcRenderer.invoke(IPC.annotateSave, id, dataUrl, opts),
+  imageSaveCrop: (id: string, dataUrl: string): Promise<boolean> =>
+    ipcRenderer.invoke(IPC.imageSaveCrop, id, dataUrl),
+  videoTrim: (id: string, start: number, end: number): Promise<TrimVideoResult> =>
+    ipcRenderer.invoke(IPC.videoTrim, id, start, end),
+  videoUrl,
   libraryShow: () => ipcRenderer.invoke(IPC.libraryShow),
+  onLibraryOpenRequested: (cb: () => void): (() => void) => {
+    const listener = () => cb()
+    ipcRenderer.on(IPC.libraryOpenRequested, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC.libraryOpenRequested, listener)
+    }
+  },
+  /** The capture picked in the menu bar, once. */
+  libraryTakeOpenRequest: (): Promise<string | null> =>
+    ipcRenderer.invoke(IPC.libraryTakeOpenRequest),
   settingsShow: () => ipcRenderer.invoke(IPC.settingsShow),
   kitchenSinkShow: () => ipcRenderer.invoke(IPC.kitchenSinkShow),
   kitchenSinkToast: (message: string, withAction?: boolean) =>
     ipcRenderer.invoke(IPC.kitchenSinkToast, message, withAction),
+  systemScreenshotOpen: () => ipcRenderer.invoke(IPC.systemScreenshotOpen),
   onboardingComplete: () => ipcRenderer.invoke(IPC.onboardingComplete),
-  permissionsScreen: () => ipcRenderer.invoke(IPC.permissionsScreen),
   permissionsAccessibility: () => ipcRenderer.invoke(IPC.permissionsAccessibility),
-  permissionsOpenScreen: () => ipcRenderer.invoke(IPC.permissionsOpenScreen),
   permissionsOpenAccessibility: () => ipcRenderer.invoke(IPC.permissionsOpenAccessibility),
   aiStatus: (): Promise<AiStatus> => ipcRenderer.invoke(IPC.aiStatus),
   aiConnectGemini: (key: string) => ipcRenderer.invoke(IPC.aiConnectGemini, key),
@@ -110,12 +112,7 @@ const api = {
       ipcRenderer.removeListener(IPC.toTidyChanged, listener)
     }
   },
-  toastOpenAnnotate: (id: string) => ipcRenderer.invoke(IPC.toastOpenAnnotate, id),
   toastDismiss: () => ipcRenderer.invoke(IPC.toastDismiss),
-  regionSelected: (region: unknown) => ipcRenderer.send(IPC.regionSelected, region),
-  regionCancel: () => ipcRenderer.send(IPC.regionCancel),
-  windowSelected: (sourceId: string) => ipcRenderer.invoke(IPC.windowSelected, sourceId),
-  windowCancel: () => ipcRenderer.send(IPC.windowCancel),
   helperStatus: () => ipcRenderer.invoke(IPC.helperStatus),
   getRoutePayload: () => ipcRenderer.invoke(IPC.getRoutePayload),
   readFileDataUrl: (
@@ -125,13 +122,6 @@ const api = {
   cloudStatus: (filePath: string) => ipcRenderer.invoke(IPC.fileCloudStatus, filePath),
   ensureLocal: (filePath: string) => ipcRenderer.invoke(IPC.fileEnsureLocal, filePath),
   quit: () => ipcRenderer.invoke(IPC.appQuit),
-  onRecordRequestStop: (cb: () => void): (() => void) => {
-    const listener = () => cb()
-    ipcRenderer.on('record:request-stop', listener)
-    return () => {
-      ipcRenderer.removeListener('record:request-stop', listener)
-    }
-  },
   onRouteNavigate: (cb: (route: string) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, route: string) => cb(route)
     ipcRenderer.on('route:navigate', listener)

@@ -1,7 +1,6 @@
-import AppKit
+import AVFoundation
 import Darwin
 import Foundation
-import ScreenCaptureKit
 import Vision
 
 @main
@@ -10,7 +9,7 @@ struct GrabbitHelperMain {
         let args = Array(CommandLine.arguments.dropFirst())
         guard let command = args.first else {
             fputs(
-                "usage: grabbit-helper <status|frontmost-window|ocr|screenshot|apple-fm|cloud-status|start-download|trash> ...\n",
+                "usage: grabbit-helper <status|ocr|trim|apple-fm|cloud-status|start-download|trash> ...\n",
                 stderr
             )
             exit(2)
@@ -23,18 +22,16 @@ struct GrabbitHelperMain {
                     "version": "0.1.0",
                     "appleFMAvailable": appleFMAvailable()
                 ])
-            case "frontmost-window":
-                try printJSON(frontmostWindow())
             case "ocr":
                 guard args.count >= 2 else { throw HelperError.usage }
                 let text = try await ocr(path: args[1])
                 try printJSON(["text": text])
-            case "screenshot":
-                if #available(macOS 14.0, *) {
-                    try await screenshot(args: Array(args.dropFirst()))
-                } else {
-                    throw HelperError.captureFailed
+            case "trim":
+                guard args.count >= 5, let start = Double(args[3]), let end = Double(args[4]) else {
+                    throw HelperError.usage
                 }
+                try await trim(input: args[1], output: args[2], start: start, end: end)
+                try printJSON(["ok": true])
             case "apple-fm":
                 let rest = Array(args.dropFirst())
                 guard let first = rest.first else { throw HelperError.usage }
@@ -72,9 +69,7 @@ struct GrabbitHelperMain {
 enum HelperError: Error, CustomStringConvertible {
     case usage
     case unknownCommand(String)
-    case captureFailed
-    case missingOutput
-    case invalidRegion
+    case trimFailed
     case downloadFailed
     case downloadTimeout
 
@@ -82,9 +77,7 @@ enum HelperError: Error, CustomStringConvertible {
         switch self {
         case .usage: return "invalid arguments"
         case .unknownCommand(let c): return "unknown command \(c)"
-        case .captureFailed: return "capture failed"
-        case .missingOutput: return "missing --out"
-        case .invalidRegion: return "invalid region"
+        case .trimFailed: return "trim failed"
         case .downloadFailed: return "download failed"
         case .downloadTimeout: return "download timed out"
         }
@@ -96,24 +89,6 @@ func printJSON(_ value: Any) throws {
     if let str = String(data: data, encoding: .utf8) {
         print(str)
     }
-}
-
-func frontmostWindow() -> [String: String] {
-    let app = NSWorkspace.shared.frontmostApplication
-    var result: [String: String] = [:]
-    if let name = app?.localizedName { result["appName"] = name }
-    if let bid = app?.bundleIdentifier { result["bundleID"] = bid }
-
-    let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-    if let info = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] {
-        let pid = app?.processIdentifier ?? 0
-        if let match = info.first(where: { ($0[kCGWindowOwnerPID as String] as? pid_t) == pid }) {
-            if let title = match[kCGWindowName as String] as? String {
-                result["windowTitle"] = title
-            }
-        }
-    }
-    return result
 }
 
 func ocr(path: String) async throws -> String {
@@ -227,64 +202,23 @@ func startDownload(path: String) async throws -> [String: Any] {
     return status
 }
 
-@available(macOS 14.0, *)
-func screenshot(args: [String]) async throws {
-    var mode = "fullscreen"
-    var out: String?
-    var x: Double?
-    var y: Double?
-    var w: Double?
-    var h: Double?
-    var windowId: UInt32?
+/// Copy part of a video to a new file without re-encoding, so nothing loses quality.
+func trim(input: String, output: String, start: Double, end: Double) async throws {
+    let asset = AVURLAsset(url: URL(fileURLWithPath: input))
+    let duration = try await asset.load(.duration)
+    let from = CMTime(seconds: max(0, start), preferredTimescale: 600)
+    let to = min(CMTime(seconds: end, preferredTimescale: 600), duration)
+    guard from < to else { throw HelperError.usage }
 
-    var i = 0
-    while i < args.count {
-        let a = args[i]
-        func next() -> String? {
-            i += 1
-            return i < args.count ? args[i] : nil
-        }
-        switch a {
-        case "--mode": mode = next() ?? mode
-        case "--out": out = next()
-        case "--x": x = Double(next() ?? "")
-        case "--y": y = Double(next() ?? "")
-        case "--w": w = Double(next() ?? "")
-        case "--h": h = Double(next() ?? "")
-        case "--window-id": windowId = UInt32(next() ?? "")
-        default: break
-        }
-        i += 1
-    }
-
-    guard let out else { throw HelperError.missingOutput }
-
-    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-    guard let display = content.displays.first else { throw HelperError.captureFailed }
-
-    let filter: SCContentFilter
-    if mode == "window", let windowId, let window = content.windows.first(where: { $0.windowID == windowId }) {
-        filter = SCContentFilter(desktopIndependentWindow: window)
-    } else {
-        filter = SCContentFilter(display: display, excludingWindows: [])
-    }
-
-    let config = SCStreamConfiguration()
-    if mode == "region", let x, let y, let w, let h, w > 0, h > 0 {
-        let scale = NSScreen.main?.backingScaleFactor ?? 2
-        config.sourceRect = CGRect(x: x, y: y, width: w, height: h)
-        config.width = Int(w * scale)
-        config.height = Int(h * scale)
-    } else {
-        config.width = display.width * 2
-        config.height = display.height * 2
-    }
-    config.showsCursor = false
-    config.capturesAudio = false
-
-    let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-    let reps = NSBitmapImageRep(cgImage: image)
-    guard let png = reps.representation(using: .png, properties: [:]) else { throw HelperError.captureFailed }
-    try png.write(to: URL(fileURLWithPath: out))
-    try printJSON(["ok": true, "path": out])
+    let destination = URL(fileURLWithPath: output)
+    let types: [String: AVFileType] = ["mov": .mov, "mp4": .mp4, "m4v": .m4v]
+    guard let type = types[destination.pathExtension.lowercased()],
+          let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough),
+          session.supportedFileTypes.contains(type)
+    else { throw HelperError.trimFailed }
+    session.outputURL = destination
+    session.outputFileType = type
+    session.timeRange = CMTimeRange(start: from, end: to)
+    await session.export()
+    guard session.status == .completed else { throw session.error ?? HelperError.trimFailed }
 }

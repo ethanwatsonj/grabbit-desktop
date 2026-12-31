@@ -5,6 +5,7 @@ import { startToTidyQueue } from './organize/toTidyQueue'
 import { repairSharedCovers } from './storage/history'
 import { adoptUntaggedChats } from './storage/libraryChatStore'
 import { startLibraryWatch } from './storage/libraryWatch'
+import { allowVideoUrls, serveVideos } from './video/videoProtocol'
 import { chosenWorkspace, prepareWorkspaces } from './storage/workspaces'
 import { createTray, refreshTrayMenu } from './tray'
 import { ensureOnboarding, registerShortcuts } from './shortcuts'
@@ -15,6 +16,7 @@ import { showLibrary } from './windows/windowManager'
 // Brand before ready — Dock / About / getName(); menu bar name also needs
 // scripts/fix-electron-name.js (dev) or electron-builder productName (dist).
 app.setName('Grabbit')
+allowVideoUrls()
 
 /** After the library has drawn, and well before Tidy's first background run. */
 const KEY_PRELOAD_DELAY_MS = 2000
@@ -30,6 +32,7 @@ app.whenReady().then(() => {
   repairSharedCovers()
   setupAppMenu()
   registerIpc()
+  serveVideos()
   createTray()
   registerShortcuts()
   refreshTrayMenu()

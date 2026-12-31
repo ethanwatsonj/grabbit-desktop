@@ -1,6 +1,6 @@
 /**
  * DesignTokens — ported from archive/swiftui DesignTokens.swift
- * Prefer CSS vars in styles; use these constants for JS-driven UI (kitchen sink, annotate).
+ * Prefer CSS vars in styles; use these constants for JS-driven UI (kitchen sink).
  */
 
 export const Radius = {
@@ -161,26 +161,6 @@ export const PALETTE_ORDER: PaletteName[] = [
   'flamingo'
 ]
 
-/** Annotation picker order — solid (600) stops. */
-export const ANNOTATION_PALETTE = [
-  Palette.tomato[600],
-  Palette.tangerine[600],
-  Palette.gold[600],
-  Palette.sage[600],
-  Palette.peacock[600],
-  Palette.blue[600],
-  Palette.grape[600],
-  Palette.flamingo[600]
-] as const
-
-export const RecordingGradients = {
-  warm: [Palette.tangerine[400], Palette.flamingo[600]] as const,
-  cool: [Palette.peacock[400], Palette.blue[700]] as const,
-  midnight: [Palette.blue[900], Palette.neutral[1000]] as const
-} as const
-
-export type RecordingBackgroundStyle = 'none' | 'warm' | 'cool' | 'midnight' | 'custom'
-
 export const Typography = {
   caption: { size: 13, weight: 400, label: 'Geist Regular' },
   label: { size: 14, weight: 500, label: 'Geist Medium' },
@@ -208,7 +188,6 @@ export const SEMANTIC_SWATCHES = [
   { name: 'On Primary', varName: '--text-on-primary' },
   { name: 'Panel', varName: '--panel-surface' },
   { name: 'Selection', varName: '--list-selection' },
-  { name: 'Region', varName: '--region-accent' },
   { name: 'Text Primary', varName: '--text' },
   { name: 'Text Secondary', varName: '--text-secondary' },
   { name: 'Text Tertiary', varName: '--text-tertiary' },
@@ -218,12 +197,4 @@ export const SEMANTIC_SWATCHES = [
   { name: 'Status Off', varName: '--status-off-bg' },
   { name: 'Status Warn', varName: '--status-warn-bg' },
   { name: 'Status Info', varName: '--status-info-bg' }
-] as const
-
-export const SCREENSHOT_TOOLS = [
-  { id: 'select', label: 'Select', symbol: '↖' },
-  { id: 'spotlight', label: 'Spotlight', symbol: '▣' },
-  { id: 'crop', label: 'Crop', symbol: '⬚' },
-  { id: 'text', label: 'Text', symbol: 'T' },
-  { id: 'emoji', label: 'Sticker', symbol: '☺' }
 ] as const

@@ -3,47 +3,34 @@
  *
  * Prefer these exports over importing Radix directly so size / a11y defaults stay consistent.
  */
-import { useId, useLayoutEffect, useRef, useState, type ElementType, type Ref } from 'react'
+import { useLayoutEffect, useRef, useState, type ElementType, type Ref } from 'react'
 import {
   ArrowLeftIcon as RadixArrowLeftIcon,
-  ArrowTopRightIcon as RadixArrowTopRightIcon,
-  BorderDashedIcon as RadixBorderDashedIcon,
   CheckIcon as RadixCheckIcon,
   ChevronDownIcon as RadixChevronDownIcon,
   ChevronRightIcon as RadixChevronRightIcon,
   ChatBubbleIcon as RadixChatBubbleIcon,
   ChevronUpIcon as RadixChevronUpIcon,
   CircleBackslashIcon as RadixCircleBackslashIcon,
-  CopyIcon as RadixCopyIcon,
   CropIcon as RadixCropIcon,
   Cross2Icon as RadixCross2Icon,
-  CursorArrowIcon as RadixCursorArrowIcon,
   CursorTextIcon as RadixCursorTextIcon,
-  DesktopIcon as RadixDesktopIcon,
-  DotFilledIcon as RadixDotFilledIcon,
   DotsHorizontalIcon as RadixDotsHorizontalIcon,
-  EnterFullScreenIcon as RadixEnterFullScreenIcon,
   ExclamationTriangleIcon as RadixExclamationTriangleIcon,
-  FaceIcon as RadixFaceIcon,
   GearIcon as RadixGearIcon,
   ImageIcon as RadixImageIcon,
   LayersIcon as RadixLayersIcon,
   ListBulletIcon as RadixListBulletIcon,
   MixerHorizontalIcon as RadixMixerHorizontalIcon,
   PauseIcon as RadixPauseIcon,
-  Pencil1Icon as RadixPencil1Icon,
   Pencil2Icon as RadixPencil2Icon,
   PlayIcon as RadixPlayIcon,
   PlusIcon as RadixPlusIcon,
   ResetIcon as RadixResetIcon,
-  SpeakerLoudIcon as RadixSpeakerLoudIcon,
-  SpeakerOffIcon as RadixSpeakerOffIcon,
-  SquareIcon as RadixSquareIcon,
-  TextIcon as RadixTextIcon,
+  ScissorsIcon as RadixScissorsIcon,
   TrashIcon as RadixTrashIcon,
   VideoIcon as RadixVideoIcon,
   ViewGridIcon as RadixViewGridIcon,
-  ZoomInIcon as RadixZoomInIcon
 } from '@radix-ui/react-icons'
 
 /** Radix Icons are drawn on a 15×15 canvas. */
@@ -142,22 +129,13 @@ export const MixerHorizontalIcon = createIcon(RadixMixerHorizontalIcon, 'MixerHo
 export const GearIcon = createIcon(RadixGearIcon, 'GearIcon')
 export const ArrowLeftIcon = createIcon(RadixArrowLeftIcon, 'ArrowLeftIcon')
 export const DotsHorizontalIcon = createIcon(RadixDotsHorizontalIcon, 'DotsHorizontalIcon')
-export const CopyIcon = createIcon(RadixCopyIcon, 'CopyIcon')
-export const SpeakerLoudIcon = createIcon(RadixSpeakerLoudIcon, 'SpeakerLoudIcon')
-export const SpeakerOffIcon = createIcon(RadixSpeakerOffIcon, 'SpeakerOffIcon')
 export const PlayIcon = createIcon(RadixPlayIcon, 'PlayIcon')
 export const PauseIcon = createIcon(RadixPauseIcon, 'PauseIcon')
-export const CursorArrowIcon = createIcon(RadixCursorArrowIcon, 'CursorArrowIcon')
 export const CursorTextIcon = createIcon(RadixCursorTextIcon, 'CursorTextIcon')
 export const LayersIcon = createIcon(RadixLayersIcon, 'LayersIcon')
-export const Pencil1Icon = createIcon(RadixPencil1Icon, 'Pencil1Icon')
 export const Pencil2Icon = createIcon(RadixPencil2Icon, 'Pencil2Icon')
-export const ArrowTopRightIcon = createIcon(RadixArrowTopRightIcon, 'ArrowTopRightIcon')
-export const SquareIcon = createIcon(RadixSquareIcon, 'SquareIcon')
-export const ZoomInIcon = createIcon(RadixZoomInIcon, 'ZoomInIcon')
 export const CropIcon = createIcon(RadixCropIcon, 'CropIcon')
-export const TextIcon = createIcon(RadixTextIcon, 'TextIcon')
-export const FaceIcon = createIcon(RadixFaceIcon, 'FaceIcon')
+export const ScissorsIcon = createIcon(RadixScissorsIcon, 'ScissorsIcon')
 export const TrashIcon = createIcon(RadixTrashIcon, 'TrashIcon')
 export const ExclamationTriangleIcon = createIcon(
   RadixExclamationTriangleIcon,
@@ -214,110 +192,6 @@ export function FolderMoveIcon({ size = ICON_SIZE, className }: IconProps) {
       />
     </svg>
   )
-}
-
-/** Capture-mode composite (region / window / display + optional record badge). */
-export function ModeIcon({
-  mode
-}: {
-  mode:
-    | 'screenshotRegion'
-    | 'screenshotWindow'
-    | 'screenshotFullScreen'
-    | 'recordFullScreen'
-    | 'recordWindow'
-    | 'recordRegion'
-}) {
-  const isRec = mode.startsWith('record')
-  let Icon = RadixEnterFullScreenIcon
-  if (mode === 'screenshotRegion' || mode === 'recordRegion') Icon = RadixBorderDashedIcon
-  else if (mode === 'screenshotWindow' || mode === 'recordWindow') Icon = RadixDesktopIcon
-
-  return (
-    <span className="mode-glyph" aria-hidden>
-      <Icon width={ICON_SIZE} height={ICON_SIZE} className="mode-glyph__icon" />
-      {isRec ? (
-        <RadixDotFilledIcon width={9} height={9} className="mode-glyph__rec" />
-      ) : null}
-    </span>
-  )
-}
-
-/** Spotlight glyph — clear rectangle over diagonal hatch (SF Symbol: squareshape.on.pattern.diagonalline). */
-export function SpotlightIcon({ size = ICON_SIZE, className }: IconProps) {
-  const uid = useId().replace(/:/g, '')
-  const clipId = `spotlight-outer-${uid}`
-  const maskId = `spotlight-hole-${uid}`
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 15 15"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      className={className}
-      aria-hidden
-    >
-      <defs>
-        <clipPath id={clipId}>
-          <rect x="1" y="1" width="13" height="13" rx="1.5" />
-        </clipPath>
-        <mask id={maskId}>
-          <rect x="0" y="0" width="15" height="15" fill="white" />
-          <rect x="4" y="4" width="7" height="7" rx="1" fill="black" />
-        </mask>
-      </defs>
-      {/* Diagonal hatch outside the clear rect */}
-      <g clipPath={`url(#${clipId})`} mask={`url(#${maskId})`}>
-        <path
-          d="M-1 3.5L3.5 -1M-1 7L7 -1M-1 10.5L10.5 -1M-1 14L14 -1M2 16L16 2M5.5 16L16 5.5M9 16L16 9M12.5 16L16 12.5"
-          stroke="currentColor"
-          strokeWidth="1"
-          strokeLinecap="square"
-        />
-      </g>
-      {/* Clear spotlight rectangle */}
-      <rect
-        x="4"
-        y="4"
-        width="7"
-        height="7"
-        rx="1"
-        stroke="currentColor"
-        strokeWidth="1.2"
-      />
-    </svg>
-  )
-}
-
-/** Annotate toolbar tools. */
-export function ToolIcon({
-  tool,
-  size = ICON_SIZE
-}: {
-  tool: 'select' | 'draw' | 'arrow' | 'rect' | 'spotlight' | 'crop' | 'text' | 'emoji' | 'zoom'
-  size?: number
-}) {
-  switch (tool) {
-    case 'select':
-      return <CursorArrowIcon size={size} />
-    case 'draw':
-      return <Pencil1Icon size={size} />
-    case 'arrow':
-      return <ArrowTopRightIcon size={size} />
-    case 'rect':
-      return <SquareIcon size={size} />
-    case 'spotlight':
-      return <SpotlightIcon size={size} />
-    case 'zoom':
-      return <ZoomInIcon size={size} />
-    case 'crop':
-      return <CropIcon size={size} />
-    case 'text':
-      return <TextIcon size={size} />
-    case 'emoji':
-      return <FaceIcon size={size} />
-  }
 }
 
 /** Send / submit — upward arrow on 15×15. */

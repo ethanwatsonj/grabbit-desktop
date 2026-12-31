@@ -16,7 +16,7 @@ import type {
   WindowSignature
 } from '../../shared/types'
 import { dropSharedCovers } from './covers'
-import { coverPathFor, formatCaptureFilename, thumbsDir, unsavedDir } from './paths'
+import { coverPathFor, formatCaptureFilename, thumbsDir } from './paths'
 import { resolveDestination } from './destination'
 import { workspaceFile } from './workspaces'
 import { isInsideFolder } from './workspaceState'
@@ -663,92 +663,6 @@ export async function restoreCapture(req: RestoreCaptureRequest): Promise<Captur
 
 export { resolveDestination }
 
-/** Thrown when a new capture can't be put in the library. The file is safe at `keptAt`. */
-export class CaptureNotSavedError extends Error {
-  constructor(
-    readonly keptAt: string,
-    cause: unknown
-  ) {
-    super(`Could not save the capture. It is kept at ${keptAt}`, { cause })
-  }
-}
-
-/** macOS clears temp files after a few days, so move the capture somewhere it stays. */
-function keepUnsaved(sourcePath: string, filename: string): string {
-  try {
-    const kept = uniquePathInDir(unsavedDir(), filename)
-    moveFile(sourcePath, kept)
-    return kept
-  } catch {
-    return sourcePath
-  }
-}
-
-/** Copy a new capture into the library. The caller can discard its temp file afterwards. */
-export function addCaptureFile(opts: {
-  kind: CaptureKind
-  sourcePath: string
-  windowSignature?: WindowSignature
-  projectTag?: string
-  displayName?: string
-  /** Optional still (PNG) used as the recording cover / To Tidy thumb. */
-  thumbnailSourcePath?: string
-}): CaptureRecord {
-  const destRoot = resolveDestination()
-  const projectDir = opts.projectTag ? path.join(destRoot, opts.projectTag) : destRoot
-  const filename = opts.displayName ?? formatCaptureFilename(opts.kind)
-  let destPath: string
-  try {
-    fs.mkdirSync(projectDir, { recursive: true })
-    // Names only go down to the second, so two quick captures can ask for the same one.
-    destPath = uniquePathInDir(projectDir, filename)
-    copyToNewFile(opts.sourcePath, destPath)
-  } catch (err) {
-    throw new CaptureNotSavedError(keepUnsaved(opts.sourcePath, filename), err)
-  }
-
-  let thumbnailPath: string | undefined
-  if (opts.kind === 'screenshot') {
-    thumbnailPath = coverPathFor(destPath)
-    try {
-      copyCover(destPath, thumbnailPath, thumbsDir())
-    } catch {
-      thumbnailPath = undefined
-    }
-  } else if (
-    opts.kind === 'recording' &&
-    opts.thumbnailSourcePath &&
-    fs.existsSync(opts.thumbnailSourcePath)
-  ) {
-    thumbnailPath = coverPathFor(destPath)
-    try {
-      copyCover(opts.thumbnailSourcePath, thumbnailPath, thumbsDir())
-    } catch {
-      thumbnailPath = undefined
-    }
-  }
-
-  const record: CaptureRecord = {
-    id: stableId(destPath),
-    kind: opts.kind,
-    path: destPath,
-    createdAt: new Date().toISOString(),
-    thumbnailPath,
-    projectTag: opts.projectTag,
-    customTags: [],
-    windowSignature: opts.windowSignature,
-    displayName: path.parse(destPath).name
-  }
-
-  const manifest = loadManifest()
-  manifest.items = [
-    record,
-    ...manifest.items.filter((c) => c.id !== record.id && c.path !== record.path)
-  ].slice(0, MAX_ITEMS)
-  saveManifest(manifest)
-  return record
-}
-
 const MIME_TO_EXT: Record<string, string> = {
   'image/png': '.png',
   'image/jpeg': '.jpg',
@@ -767,11 +681,11 @@ function sanitizeImportFilename(rawName: string | undefined, mimeType?: string):
   const ext = path.extname(cleaned).toLowerCase()
   const stem = cleaned ? path.parse(cleaned).name.trim() : ''
   if (ext && IMAGE_EXTS.has(ext)) {
-    return `${stem || path.parse(formatCaptureFilename('screenshot')).name}${ext}`
+    return `${stem || path.parse(formatCaptureFilename()).name}${ext}`
   }
   const fromMime = mimeType ? MIME_TO_EXT[mimeType.toLowerCase().split(';')[0].trim()] : undefined
   if (!fromMime) return null
-  return `${stem || path.parse(formatCaptureFilename('screenshot')).name}${fromMime}`
+  return `${stem || path.parse(formatCaptureFilename()).name}${fromMime}`
 }
 
 function writeImportedThumb(destPath: string): string | undefined {

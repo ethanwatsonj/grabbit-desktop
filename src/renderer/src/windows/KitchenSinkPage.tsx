@@ -1,21 +1,16 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import {
-  ANNOTATION_PALETTE,
   COLOR_TINTS,
   Elevation,
   PALETTE_ORDER,
   Palette,
   Radius,
-  RecordingGradients,
   SEMANTIC_SWATCHES,
-  SCREENSHOT_TOOLS,
   Spacing,
   Typography,
   type PaletteName,
-  type RecordingBackgroundStyle,
   type TypeStyle
 } from '../design/tokens'
-import { ToolIcon } from '../design/Icons'
 import { RabbitHopLoader, RabbitIcon } from '../design/RabbitHopLoader'
 import { TagKindDropdown, TidyNameField } from '../design/TagControls'
 
@@ -90,15 +85,12 @@ function TypeRow({ style }: { style: TypeStyle }) {
 
 export function KitchenSinkPage({ embedded = false }: { embedded?: boolean }) {
   const [appearance, setAppearance] = useState<Appearance>('system')
-  const [bgStyle, setBgStyle] = useState<RecordingBackgroundStyle>('warm')
-  const [paletteIndex, setPaletteIndex] = useState(0)
   const [demoToggle, setDemoToggle] = useState(true)
-  const [demoPicker, setDemoPicker] = useState('Region')
+  const [demoPicker, setDemoPicker] = useState('Small')
   const [tags, setTags] = useState([
     { id: '1', kind: 'project', name: 'Grabbit' },
     { id: '2', kind: 'custom', name: 'WIP' }
   ])
-  const [tool, setTool] = useState('select')
   const [aoLoading, setAoLoading] = useState(false)
   const [projectOptions, setProjectOptions] = useState(['Apple', 'Grabbit', 'Autumn'])
   const [committedProject, setCommittedProject] = useState('Apple')
@@ -156,41 +148,6 @@ export function KitchenSinkPage({ embedded = false }: { embedded?: boolean }) {
             ))}
           </div>
 
-          <p className="ks-sublabel" style={{ marginTop: Spacing.sm }}>
-            Annotation palette (solid 600)
-          </p>
-          <div className="ks-anno-row">
-            {ANNOTATION_PALETTE.map((color) => (
-              <span
-                key={color}
-                className="ks-anno-dot"
-                style={{ background: color }}
-              />
-            ))}
-          </div>
-
-          <p className="ks-sublabel" style={{ marginTop: Spacing.sm }}>
-            Recording gradients
-          </p>
-          <div className="ks-grad-row">
-            {(
-              [
-                ['Warm', RecordingGradients.warm],
-                ['Cool', RecordingGradients.cool],
-                ['Midnight', RecordingGradients.midnight]
-              ] as const
-            ).map(([label, stops]) => (
-              <div key={label} className="ks-grad-chip">
-                <div
-                  className="ks-grad-chip__swatch"
-                  style={{
-                    background: `linear-gradient(135deg, ${stops[0]}, ${stops[1]})`
-                  }}
-                />
-                <span>{label}</span>
-              </div>
-            ))}
-          </div>
         </Section>
 
         <Section title="Typography">
@@ -267,13 +224,13 @@ export function KitchenSinkPage({ embedded = false }: { embedded?: boolean }) {
 
         <Section title="Key Badges">
           <div className="ks-key-row">
-            {['⌘', '⇧', '3'].map((k) => (
+            {['⌘', '7'].map((k) => (
               <span key={k} className="kbd">
                 {k}
               </span>
             ))}
             <span className="muted" style={{ marginLeft: Spacing.sm, fontSize: 14, fontWeight: 500 }}>
-              Grab Screen
+              Show All
             </span>
           </div>
         </Section>
@@ -322,85 +279,6 @@ export function KitchenSinkPage({ embedded = false }: { embedded?: boolean }) {
           </div>
         </Section>
 
-        <Section title="Background Style Swatches">
-          <div className="ks-bg-swatches">
-            {(
-              [
-                ['none', null],
-                ['warm', RecordingGradients.warm],
-                ['cool', RecordingGradients.cool],
-                ['midnight', RecordingGradients.midnight]
-              ] as const
-            ).map(([style, stops]) => (
-              <button
-                key={style}
-                type="button"
-                className={`ks-bg-swatch ${bgStyle === style ? 'is-selected' : ''}`}
-                onClick={() => setBgStyle(style)}
-                style={
-                  stops
-                    ? { background: `linear-gradient(135deg, ${stops[0]}, ${stops[1]})` }
-                    : { background: 'var(--surface)' }
-                }
-                title={style}
-              />
-            ))}
-            <button
-              type="button"
-              className={`ks-bg-swatch ks-bg-swatch--custom ${bgStyle === 'custom' ? 'is-selected' : ''}`}
-              onClick={() => setBgStyle('custom')}
-              title="custom"
-            />
-          </div>
-        </Section>
-
-        <Section title="Annotation Color Buttons">
-          <div className="ks-color-btns">
-            {ANNOTATION_PALETTE.map((color, i) => (
-              <button
-                key={color}
-                type="button"
-                className={`ks-color-btn ${paletteIndex === i ? 'is-selected' : ''}`}
-                style={{ background: color }}
-                onClick={() => setPaletteIndex(i)}
-              />
-            ))}
-            <button type="button" className="ks-color-btn ks-color-btn--custom" title="Custom" />
-          </div>
-        </Section>
-
-        <Section title="Annotation Tools">
-          <div className="ks-anno-chrome">
-            <p className="ks-sublabel">Action bar</p>
-            <div className="ks-action-bar">
-              <span className="ks-action-bar__icon">⧉</span>
-              <span>Open in Grabbit</span>
-            </div>
-
-            <p className="ks-sublabel" style={{ marginTop: Spacing.lg }}>
-              Toolbar pill (screenshot tools)
-            </p>
-            <div className="ks-toolbar-pill">
-              {SCREENSHOT_TOOLS.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  className={tool === t.id ? 'is-active' : ''}
-                  title={t.label}
-                  onClick={() => setTool(t.id)}
-                >
-                  <ToolIcon tool={t.id} />
-                </button>
-              ))}
-              <span className="ks-toolbar-pill__sep" />
-              <span
-                className="ks-toolbar-pill__color"
-                style={{ background: ANNOTATION_PALETTE[paletteIndex] }}
-              />
-            </div>
-          </div>
-        </Section>
-
         <Section title="Controls">
           <label className="ks-checkbox">
             <button
@@ -415,7 +293,7 @@ export function KitchenSinkPage({ embedded = false }: { embedded?: boolean }) {
           </label>
 
           <div className="ks-segmented" style={{ maxWidth: 320, marginTop: Spacing.md }}>
-            {['Region', 'Window', 'Display'].map((opt) => (
+            {['Small', 'Medium', 'Large'].map((opt) => (
               <button
                 key={opt}
                 type="button"
@@ -459,7 +337,7 @@ export function KitchenSinkPage({ embedded = false }: { embedded?: boolean }) {
             <button
               type="button"
               className="btn"
-              onClick={() => void window.grabbit.kitchenSinkToast('Capture saved', true)}
+              onClick={() => void window.grabbit.kitchenSinkToast('Moved to Grabbit', true)}
             >
               Show action toast
             </button>

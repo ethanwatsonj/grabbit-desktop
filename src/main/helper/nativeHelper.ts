@@ -3,14 +3,12 @@ import { spawn, execFile } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 import { promisify } from 'util'
-import type { WindowSignature } from '../../shared/types'
 
 const execFileAsync = promisify(execFile)
 
 export interface HelperStatus {
   available: boolean
   path: string | null
-  screenTrusted: boolean
   accessibilityTrusted: boolean
   appleFMAvailable: boolean
   version?: string
@@ -35,10 +33,6 @@ export function resolveHelperPath(): string | null {
 
 export async function getHelperStatus(): Promise<HelperStatus> {
   const helperPath = resolveHelperPath()
-  const screenTrusted =
-    process.platform === 'darwin'
-      ? systemPreferences.getMediaAccessStatus('screen') === 'granted'
-      : true
   const accessibilityTrusted =
     process.platform === 'darwin' ? systemPreferences.isTrustedAccessibilityClient(false) : true
 
@@ -46,7 +40,6 @@ export async function getHelperStatus(): Promise<HelperStatus> {
     return {
       available: false,
       path: null,
-      screenTrusted,
       accessibilityTrusted,
       appleFMAvailable: false
     }
@@ -61,7 +54,6 @@ export async function getHelperStatus(): Promise<HelperStatus> {
     return {
       available: true,
       path: helperPath,
-      screenTrusted,
       accessibilityTrusted,
       appleFMAvailable: Boolean(parsed.appleFMAvailable),
       version: parsed.version
@@ -70,21 +62,9 @@ export async function getHelperStatus(): Promise<HelperStatus> {
     return {
       available: true,
       path: helperPath,
-      screenTrusted,
       accessibilityTrusted,
       appleFMAvailable: false
     }
-  }
-}
-
-export async function helperCaptureWindowSignature(): Promise<WindowSignature | undefined> {
-  const helperPath = resolveHelperPath()
-  if (!helperPath) return undefined
-  try {
-    const { stdout } = await execFileAsync(helperPath, ['frontmost-window'], { timeout: 3000 })
-    return JSON.parse(stdout) as WindowSignature
-  } catch {
-    return undefined
   }
 }
 
@@ -229,41 +209,31 @@ export async function helperTrash(filePath: string): Promise<string | undefined>
   }
 }
 
-export async function helperScreenshot(opts: {
-  mode: 'fullscreen' | 'region' | 'window'
+/**
+ * Copy the part of a video between two times to a new file, without re-encoding. False when
+ * the helper is missing, predates `trim`, or can't read the video.
+ */
+export async function helperTrim(opts: {
+  inputPath: string
   outputPath: string
-  region?: { x: number; y: number; width: number; height: number }
-  windowId?: number
+  start: number
+  end: number
 }): Promise<boolean> {
   const helperPath = resolveHelperPath()
   if (!helperPath) return false
-  const args = ['screenshot', '--mode', opts.mode, '--out', opts.outputPath]
-  if (opts.region) {
-    args.push(
-      '--x',
-      String(Math.round(opts.region.x)),
-      '--y',
-      String(Math.round(opts.region.y)),
-      '--w',
-      String(Math.round(opts.region.width)),
-      '--h',
-      String(Math.round(opts.region.height))
-    )
-  }
-  if (opts.windowId != null) args.push('--window-id', String(opts.windowId))
   try {
-    await execFileAsync(helperPath, args, { timeout: 20000 })
+    await execFileAsync(helperPath, [
+      'trim',
+      opts.inputPath,
+      opts.outputPath,
+      opts.start.toFixed(3),
+      opts.end.toFixed(3)
+    ])
     return fs.existsSync(opts.outputPath)
-  } catch {
+  } catch (err) {
+    console.error('[grabbit] could not trim', opts.inputPath, err)
     return false
   }
-}
-
-export function openScreenRecordingPrefs(): void {
-  spawn('open', ['x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'], {
-    detached: true,
-    stdio: 'ignore'
-  }).unref()
 }
 
 export function openAccessibilityPrefs(): void {

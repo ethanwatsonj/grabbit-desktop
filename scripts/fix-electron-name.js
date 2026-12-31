@@ -5,7 +5,7 @@
  * Dock tooltip uses the .app bundle filename, not CFBundleDisplayName —
  * so Electron.app must become Grabbit.app (and the Mach-O + path.txt
  * must match). Also align CFBundleIdentifier with electron-builder appId
- * so Accessibility / Screen Recording list Grabbit instead of Electron/node.
+ * so Accessibility lists Grabbit instead of Electron/node.
  * Packaged builds get the name from electron-builder productName.
  */
 const { execFileSync, spawnSync } = require('child_process')
@@ -80,7 +80,7 @@ function sign(app, identity) {
 // Stamp a modern linked SDK, then re-sign — vtool invalidates the signature.
 const stamped = stampAppBundle(finalApp, NAME)
 
-// macOS ties Keychain and Screen Recording access to the signature. An ad-hoc one
+// macOS ties Keychain and Accessibility access to the signature. An ad-hoc one
 // changes with every build, so access is asked for again; a certificate keeps it.
 const identity = developmentIdentity()
 if (identity && (stamped || !isSignedBy(finalApp, identity.name))) {
