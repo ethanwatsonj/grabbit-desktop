@@ -197,11 +197,11 @@
   --library-hover-inset: calc(var(--space-sm) + var(--space-xs));
   /* Sidebar chrome and banner right inset. */
   --library-sidebar-end-inset: calc(var(--library-inset) + var(--space-xxs));
-  /* Sidebar list right inset — line up hover pills with Group by chrome. */
+  /* Sidebar list right inset — line up hover pills with the top row. */
   --library-list-pad-end: var(--library-sidebar-end-inset);
   /* Sidebar chrome starts just below the traffic lights. */
   --library-chrome-pad-top: 41px;
-  /* Sidebar chrome (Group by + action buttons) bottom padding above the list */
+  /* Sidebar chrome (search + action buttons) bottom padding above the list */
   --library-sidebar-chrome-pad-bottom: var(--space-sm);
   /* Sidebar icon slot: uniform wrapper size and gap so every row's icon & text align. */
   --library-icon-size: 16px;
@@ -780,18 +780,9 @@ button {
   gap: var(--space-sm);
   padding-top: var(--library-chrome-pad-top); /* below traffic lights */
   padding-bottom: var(--library-sidebar-chrome-pad-bottom);
-  /* Group by stays 4px left of the list content line. */
+  /* Search starts 4px left of the list content line. */
   padding-left: calc(var(--library-align) - var(--space-xs));
   padding-right: var(--library-sidebar-end-inset);
-}
-
-/* Keep Group by at content width — never clip the soft control border/chevron. */
-.library-sidebar__group-by {
-  flex-shrink: 0;
-}
-
-.library-sidebar__group-by .soft-dropdown {
-  flex-shrink: 0;
 }
 
 .library-sidebar__list {
@@ -2917,6 +2908,123 @@ button {
   padding-bottom: var(--space-md);
 }
 
+.library-search {
+  display: flex;
+  align-items: center;
+  gap: var(--library-icon-gap);
+  flex: 1;
+  min-width: 0;
+  /* With the 1px border, the icon and text line up with the rows below. */
+  padding: 0 var(--space-xs);
+  height: 27px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  color: var(--sidebar-text);
+  cursor: text;
+  transition:
+    background 0.12s ease-out,
+    border-color 0.12s ease-out;
+}
+
+/* Just the icon at rest, like a file name that shows its field on hover. */
+.library-search:hover,
+.library-search:focus-within,
+.library-search.has-query {
+  background: var(--soft-fill);
+  border-color: var(--soft-border);
+}
+
+.library-search__icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 15px;
+}
+
+.library-search__input {
+  all: unset;
+  display: block;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  color: var(--sidebar-text);
+  font: inherit;
+  font-size: var(--type-caption);
+  line-height: 25px;
+  cursor: text;
+  user-select: text;
+}
+
+.library-search__input::placeholder {
+  color: var(--sidebar-text-muted);
+  opacity: 0;
+  transition: opacity 0.12s ease-out;
+}
+
+.library-search:hover .library-search__input::placeholder,
+.library-search:focus-within .library-search__input::placeholder {
+  opacity: 1;
+}
+
+.library-search__clear {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--sidebar-text-muted);
+}
+
+.library-search__clear:hover {
+  background: var(--soft-fill-hovered);
+  color: var(--sidebar-text);
+}
+
+.library-group__header.is-result .library-group__name-btn {
+  gap: var(--library-icon-gap);
+  padding: var(--space-xs) var(--library-row-pad-x) var(--space-xs)
+    calc(var(--library-align) - var(--library-hover-inset));
+}
+
+.library-group__header.is-result .library-group__name {
+  flex: 1;
+}
+
+.library-search__folders {
+  margin-bottom: var(--space-md);
+}
+
+.library-search__folder-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 16px;
+  /* The folder is drawn low in its square. */
+  margin-top: -2px;
+}
+
+.library-search__folder-count {
+  flex-shrink: 0;
+  color: var(--sidebar-text-muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.library-group__header.is-selected .library-search__folder-count {
+  color: var(--sidebar-active-text-muted);
+}
+
+.library-search__note {
+  margin: 0;
+  padding: var(--space-xs) var(--space-sm);
+  color: var(--sidebar-text-muted);
+  font-size: var(--type-caption);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
 .library-resize {
   position: relative;
   z-index: 2;
@@ -3239,6 +3347,28 @@ button {
   color: var(--sidebar-text);
   cursor: text;
   user-select: text;
+}
+
+.library-item.has-detail {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+/* Starts under the first letter of the name, which has a 1.5px transparent border. */
+.library-item__detail {
+  flex: 1 0 100%;
+  min-width: 0;
+  overflow: hidden;
+  padding-bottom: 1px;
+  color: var(--sidebar-text-muted);
+  font-size: var(--type-micro);
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-item.is-selected .library-item__detail {
+  color: var(--sidebar-active-text-muted);
 }
 
 .library-item__slot {
@@ -3608,7 +3738,7 @@ button {
   display: flex;
   flex-direction: column;
   gap: var(--space-xxs);
-  padding: var(--space-md) var(--space-md) var(--space-sm);
+  min-width: 0;
 }
 
 .library-project__title {

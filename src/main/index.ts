@@ -4,6 +4,7 @@ import { registerIpc } from './ipc'
 import { startToTidyQueue } from './organize/toTidyQueue'
 import { repairSharedCovers } from './storage/history'
 import { adoptUntaggedChats } from './storage/libraryChatStore'
+import { readNewCaptures } from './storage/imageContents'
 import { startLibraryWatch } from './storage/libraryWatch'
 import { allowVideoUrls, serveVideos } from './video/videoProtocol'
 import { chosenWorkspace, prepareWorkspaces } from './storage/workspaces'
@@ -18,6 +19,8 @@ import { showLibrary } from './windows/windowManager'
 app.setName('Grabbit')
 allowVideoUrls()
 
+/** Once the library has drawn and its covers have loaded. */
+const READ_CAPTURES_DELAY_MS = 5000
 /** After the library has drawn, and well before Tidy's first background run. */
 const KEY_PRELOAD_DELAY_MS = 2000
 
@@ -38,6 +41,7 @@ app.whenReady().then(() => {
   refreshTrayMenu()
   startToTidyQueue()
   startLibraryWatch()
+  setTimeout(readNewCaptures, READ_CAPTURES_DELAY_MS)
 
   const settings = getSettings()
   if (!settings.onboardingComplete) {

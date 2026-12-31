@@ -13,6 +13,7 @@ import type {
   LibraryChatMessage,
   LibraryChatThread,
   LibraryPrimaryView,
+  LibrarySearchResult,
   OrganizeProvider,
   OrganizeSuggestion,
   ReadFileDataUrlOptions,
@@ -57,6 +58,7 @@ import {
 } from './storage/history'
 import { browseLibraryFolder, listProjectFolders, stableId } from './storage/libraryBrowser'
 import { resolveDestination } from './storage/destination'
+import { knownContents } from './storage/imageContents'
 import { restartLibraryWatch } from './storage/libraryWatch'
 import {
   connectWorkspaces,
@@ -72,6 +74,7 @@ import {
 import { ensureLocalFile, getCloudAvailability } from './storage/cloudFile'
 import { coverPathFor, originalsDir, thumbsDir } from './storage/paths'
 import { copyCover, replaceKeepingOriginal } from './storage/safeFiles'
+import { searchCaptures } from '../shared/librarySearch'
 import { isVisualFile, videoMimeType } from '../shared/mediaFiles'
 import {
   ensureVideoCoverImage,

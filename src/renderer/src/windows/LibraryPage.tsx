@@ -1,5 +1,4 @@
 import {
-  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -26,6 +25,7 @@ import type {
   OrganizeSuggestion,
   ToTidySnapshot
 } from '../../../shared/types'
+import { searchFolders } from '../../../shared/librarySearch'
 import { needsTidying } from '../../../shared/needsTidying'
 import { getLibraryView, saveLibraryView } from '../../../shared/libraryView'
 import { remapReviewIds } from '../../../shared/reviewIds'
@@ -49,6 +49,7 @@ import {
   TrashIcon,
   VideoIcon
 } from '../design/Icons'
+import { LazyBlocks, useIsNear } from '../design/LazyBlocks'
 import { RabbitHopLoader, RabbitIcon } from '../design/RabbitHopLoader'
 import { ShimmerText } from '../design/Shimmer'
 import { SidebarReveal } from '../design/SidebarReveal'
@@ -73,6 +74,12 @@ import {
 } from './LibraryChatPanel'
 import { canTrimVideo } from '../../../shared/mediaFiles'
 import { ImageCropper, type MediaToolHandle } from './ImageCropper'
+import {
+  LibrarySearchField,
+  LibrarySearchFolder,
+  LibrarySearchNote,
+  useLibrarySearch
+} from './LibrarySearch'
 import { VideoTrimmer } from './VideoTrimmer'
 
 /* ───────────────────────── constants / small helpers ───────────────────────── */
@@ -696,6 +703,11 @@ export function LibraryPage() {
 
   useThrottledTick(30_000)
 
+  const search = useLibrarySearch(restoredView?.searchQuery ?? '', entries, (id) =>
+    Boolean(rowsRef.current[id]?.trashed)
+  )
+  const searchInputRef = useRef<HTMLInputElement>(null)
+
   const saveViewRef = useRef(() => {})
   saveViewRef.current = () =>
     saveLibraryView(
@@ -708,7 +720,8 @@ export function LibraryPage() {
         activeChatId,
         reviewIds: reviewIdsRef.current,
         reviewFromQueue: reviewFromQueueRef.current,
-        previewFromToTidyId
+        previewFromToTidyId,
+        searchQuery: search.query
       },
       rowsRef.current
     )
@@ -953,7 +966,29 @@ export function LibraryPage() {
     [expandedGroups]
   )
 
+  /** Null when not searching, or while the first results are on their way. */
+  const searchResults = useMemo(() => {
+    if (!search.result) return null
+    const byId = new Map(filteredEntries.map((e) => [e.id, e]))
+    return search.result.matches.flatMap(({ id, snippet }) => {
+      const entry = byId.get(id)
+      return entry ? [{ id, entry, snippet }] : []
+    })
+  }, [search.result, filteredEntries])
+
+  const folderResults = useMemo(() => {
+    const names = new Set(searchFolders(search.query, projectGroups.map((g) => g.name)))
+    return projectGroups.filter((g) => names.has(g.name))
+  }, [search.query, projectGroups])
+
   const sidebarNavItems = useMemo((): SidebarNavItem[] => {
+    if (search.isSearching) {
+      if (!searchResults) return []
+      return [
+        ...folderResults.map((g): SidebarNavItem => ({ kind: 'group', name: g.name })),
+        ...searchResults.map(({ entry }): SidebarNavItem => ({ kind: 'capture', id: entry.id }))
+      ]
+    }
     if (groupBy !== 'project') {
       return filteredEntries.map((e) => ({ kind: 'capture', id: e.id }))
     }
@@ -961,7 +996,15 @@ export function LibraryPage() {
       { kind: 'group', name: g.name },
       ...visibleInGroup(g).map((e): SidebarNavItem => ({ kind: 'capture', id: e.id }))
     ])
-  }, [groupBy, projectGroups, visibleInGroup, filteredEntries])
+  }, [
+    groupBy,
+    projectGroups,
+    visibleInGroup,
+    filteredEntries,
+    search.isSearching,
+    searchResults,
+    folderResults
+  ])
   const sidebarNavItemsRef = useRef(sidebarNavItems)
   sidebarNavItemsRef.current = sidebarNavItems
 
@@ -1588,6 +1631,22 @@ export function LibraryPage() {
         .querySelector<HTMLElement>(`.library-item[data-capture-id="${CSS.escape(id)}"]`)
         ?.scrollIntoView({ block: 'nearest' })
     })
+  }
+
+  const openFirstSearchResult = () => {
+    const first = search.isSearching ? sidebarNavItemsRef.current[0] : undefined
+    if (!first) return
+    // The arrow keys move through the list once the field has let go of them.
+    searchInputRef.current?.blur()
+    if (first.kind === 'group') {
+      focusGroupHeader(first.name)
+      return
+    }
+    const { id } = first
+    setChatOpen(false)
+    clearReviewSession()
+    commitSelection(new Set([id]), id)
+    scrollSidebarItemIntoView(id)
   }
 
   const focusGroupHeader = useCallback(
@@ -2631,6 +2690,8 @@ export function LibraryPage() {
 
   const groupByRef = useRef(groupBy)
   groupByRef.current = groupBy
+  const isSearchingRef = useRef(search.isSearching)
+  isSearchingRef.current = search.isSearching
   const expandedGroupsRef = useRef(expandedGroups)
   expandedGroupsRef.current = expandedGroups
 
@@ -2666,7 +2727,7 @@ export function LibraryPage() {
       }
 
       if (key === 'ArrowLeft' || key === 'ArrowRight') {
-        if (groupByRef.current !== 'project') return
+        if (groupByRef.current !== 'project' || isSearchingRef.current) return
         let groupName: string | null = focusedGroup
         if (!groupName && currentCapture) {
           const entry = entriesRef.current.find((item) => item.id === currentCapture)
@@ -2737,13 +2798,14 @@ export function LibraryPage() {
     ? projectGroups.find((g) => g.name === navFocusGroup) ?? { name: navFocusGroup, entries: [] }
     : null
 
-  const renderRow = (entry: CaptureRecord, nested: boolean) => (
+  const renderRow = (entry: CaptureRecord, nested: boolean, detail?: string) => (
     <SidebarRow
       key={entry.id}
       entry={entry}
       row={rows[entry.id] ?? emptyRow()}
       selected={!isOnToTidy && selection.has(entry.id)}
       nested={nested}
+      detail={detail}
       isRenaming={renameTarget?.id === entry.id && renameTarget.site === 'sidebar'}
       renameDraft={renameDraft}
       onRenameDraft={setRenameDraft}
@@ -2808,20 +2870,33 @@ export function LibraryPage() {
 
       <aside className="library-sidebar" style={{ width: clampedSidebar }}>
         <div className="library-sidebar__chrome">
-          {hasEntries ? (
-            <div className="library-sidebar__group-by titlebar-no-drag">
+          {hasEntries || search.query ? (
+            <LibrarySearchField
+              inputRef={searchInputRef}
+              query={search.query}
+              onChange={search.setQuery}
+              onOpenFirst={openFirstSearchResult}
+            />
+          ) : (
+            <span style={{ flex: 1 }} />
+          )}
+          <div className="library-sidebar__chrome-actions titlebar-no-drag">
+            {hasEntries ? (
               <SoftDropdown
-                label="Group by"
-                value={groupBy === 'project' ? 'Project' : 'None'}
-                align="leading"
-                title="Group captures in the sidebar"
+                iconOnly
+                active={mediaFilters.length > 0}
+                value={<MixerHorizontalIcon />}
+                title="Group and filter captures"
+                align="trailing"
               >
                 {({ close }) => (
                   <>
+                    <SoftDropdownHeader title="Group by" />
                     <SoftDropdownRow
                       title="None"
                       icon={<ListBulletIcon />}
                       isSelected={groupBy === 'none'}
+                      dismissesMenu={false}
                       onSelect={() => setGroupBy('none')}
                       onRequestClose={close}
                     />
@@ -2829,26 +2904,12 @@ export function LibraryPage() {
                       title="Project"
                       icon={<FolderIcon />}
                       isSelected={groupBy === 'project'}
+                      dismissesMenu={false}
                       onSelect={() => setGroupBy('project')}
                       onRequestClose={close}
                     />
-                  </>
-                )}
-              </SoftDropdown>
-            </div>
-          ) : null}
-          <span style={{ flex: 1 }} />
-          <div className="library-sidebar__chrome-actions titlebar-no-drag">
-            {hasEntries ? (
-              <SoftDropdown
-                iconOnly
-                active={mediaFilters.length > 0}
-                value={<MixerHorizontalIcon />}
-                title="Filter by media type"
-                align="trailing"
-              >
-                {({ close }) => (
-                  <>
+                    <SoftDropdownDivider />
+                    <SoftDropdownHeader title="Show" />
                     <SoftDropdownRow
                       title="Image"
                       icon={<ImageIcon />}
@@ -2883,7 +2944,42 @@ export function LibraryPage() {
           </div>
         </div>
 
-        <div className="library-sidebar__list">
+        {search.isSearching ? (
+          <div className="library-sidebar__list">
+            {search.result && searchResults ? (
+              <div className="library-sidebar__section titlebar-no-drag">
+                {folderResults.length > 0 ? (
+                  <div className="library-search__folders">
+                    <div className="library-sidebar__section-label">Projects</div>
+                    {folderResults.map((group) => (
+                      <LibrarySearchFolder
+                        key={group.name}
+                        name={group.name}
+                        count={group.entries.length}
+                        isSelected={navFocusGroup === group.name}
+                        onOpen={() => focusGroupHeader(group.name)}
+                      />
+                    ))}
+                  </div>
+                ) : null}
+                {searchResults.length > 0 ? (
+                  <div className="library-sidebar__section-label">Captures</div>
+                ) : null}
+                <LazyBlocks items={searchResults} rowHeight={42} pinnedId={anchorRef.current}>
+                  {({ entry, snippet }) => renderRow(entry, false, snippet ?? projectOf(entry))}
+                </LazyBlocks>
+                <LibrarySearchNote
+                  query={search.query}
+                  result={search.result}
+                  shownCount={folderResults.length + searchResults.length}
+                />
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/* Hidden, not removed, so it is still scrolled to the same place after a search. */}
+        <div className="library-sidebar__list" hidden={search.isSearching}>
           <div className="library-sidebar__section titlebar-no-drag">
             <div className="library-sidebar__section-label">Chat</div>
             <div className="library-chat-list">
@@ -3232,15 +3328,19 @@ export function LibraryPage() {
                               {filterEmptyLabel ?? 'Empty'}
                             </div>
                           ) : (
-                            group.entries.map((entry) => (
-                              <Fragment key={entry.id}>{renderRow(entry, true)}</Fragment>
-                            ))
+                            <LazyBlocks items={group.entries} rowHeight={28} pinnedId={anchorRef.current}>
+                              {(entry) => renderRow(entry, true)}
+                            </LazyBlocks>
                           )}
                         </SidebarReveal>
                       </div>
                     )
                   })
-                : filteredEntries.map((entry) => renderRow(entry, false))}
+                : (
+                <LazyBlocks items={filteredEntries} rowHeight={28} pinnedId={anchorRef.current}>
+                  {(entry) => renderRow(entry, false)}
+                </LazyBlocks>
+              )}
             </div>
           ) : null}
         </div>
@@ -3589,6 +3689,7 @@ function SidebarRow({
   row,
   selected,
   nested,
+  detail,
   isRenaming,
   renameDraft,
   onRenameDraft,
@@ -3607,6 +3708,8 @@ function SidebarRow({
   row: RowState
   selected: boolean
   nested: boolean
+  /** Second line, under the name. */
+  detail?: string
   isRenaming: boolean
   renameDraft: string
   onRenameDraft: (v: string) => void
@@ -3715,6 +3818,7 @@ function SidebarRow({
         'library-item',
         selected ? 'is-selected' : '',
         nested ? 'is-nested' : '',
+        detail ? 'has-detail' : '',
         isRenaming ? 'is-renaming' : ''
       ]
         .filter(Boolean)
@@ -3766,6 +3870,11 @@ function SidebarRow({
         )}
       </div>
       {trailing}
+      {detail ? (
+        <div className="library-item__detail" title={detail}>
+          {detail}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -3814,8 +3923,11 @@ function ProjectPane({
 
 function ProjectGridCell({ entry, onOpen }: { entry: CaptureRecord; onOpen: () => void }) {
   const isVideo = isRecording(entry)
+  const cellRef = useRef<HTMLButtonElement>(null)
+  // A big project would otherwise load every cover at once.
+  const isNear = useIsNear(cellRef)
   const { url: coverUrl, unavailable: coverUnavailable } = useFileDataUrl(
-    coverSourcePath(entry),
+    isNear ? coverSourcePath(entry) : null,
     entry.createdAt,
     { allowDownload: false, asCover: isVideo }
   )
@@ -3872,6 +3984,7 @@ function ProjectGridCell({ entry, onOpen }: { entry: CaptureRecord; onOpen: () =
 
   return (
     <button
+      ref={cellRef}
       type="button"
       className="library-project__cell"
       onClick={onOpen}

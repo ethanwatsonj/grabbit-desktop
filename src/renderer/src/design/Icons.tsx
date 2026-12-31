@@ -20,6 +20,7 @@ import {
   ImageIcon as RadixImageIcon,
   LayersIcon as RadixLayersIcon,
   ListBulletIcon as RadixListBulletIcon,
+  MagnifyingGlassIcon as RadixMagnifyingGlassIcon,
   MixerHorizontalIcon as RadixMixerHorizontalIcon,
   PauseIcon as RadixPauseIcon,
   Pencil2Icon as RadixPencil2Icon,
@@ -123,6 +124,7 @@ export const ListBulletIcon = createIcon(RadixListBulletIcon, 'ListBulletIcon')
 export const ViewGridIcon = createIcon(RadixViewGridIcon, 'ViewGridIcon')
 export const ImageIcon = createIcon(RadixImageIcon, 'ImageIcon')
 export const VideoIcon = createIcon(RadixVideoIcon, 'VideoIcon')
+export const MagnifyingGlassIcon = createIcon(RadixMagnifyingGlassIcon, 'MagnifyingGlassIcon')
 export const MixerHorizontalIcon = createIcon(RadixMixerHorizontalIcon, 'MixerHorizontalIcon')
 export const GearIcon = createIcon(RadixGearIcon, 'GearIcon')
 export const ArrowLeftIcon = createIcon(RadixArrowLeftIcon, 'ArrowLeftIcon')

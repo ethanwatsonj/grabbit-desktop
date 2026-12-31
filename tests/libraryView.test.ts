@@ -17,6 +17,7 @@ const view = (patch: Partial<LibraryView> = {}): LibraryView => ({
   reviewIds: null,
   reviewFromQueue: false,
   previewFromToTidyId: null,
+  searchQuery: '',
   ...patch
 })
 const trashed = { trashed: {}, acceptedSnapshot: null }

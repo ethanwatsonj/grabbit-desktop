@@ -18,6 +18,7 @@ export const IPC = {
   historyCopy: 'history:copy',
   historyImportImages: 'history:import-images',
   libraryBrowse: 'library:browse',
+  librarySearch: 'library:search',
   libraryListProjects: 'library:list-projects',
   libraryCreateProject: 'library:create-project',
   libraryRenameProject: 'library:rename-project',
