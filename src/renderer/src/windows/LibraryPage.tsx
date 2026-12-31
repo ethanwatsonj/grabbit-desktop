@@ -4151,6 +4151,11 @@ function PreviewPane({
             >
               {({ close }) => (
                 <>
+                  <SoftDropdownRow
+                    title="Tidy manually"
+                    onSelect={onTidy}
+                    onRequestClose={close}
+                  />
                   {mediaUrl && (!isVideo || canTrimVideo(entry.path)) ? (
                     <SoftDropdownRow
                       title={isVideo ? 'Trim' : 'Crop'}
@@ -4158,11 +4163,6 @@ function PreviewPane({
                       onRequestClose={close}
                     />
                   ) : null}
-                  <SoftDropdownRow
-                    title="Tidy manually"
-                    onSelect={onTidy}
-                    onRequestClose={close}
-                  />
                   <SoftDropdownRow
                     title="Move to Trash"
                     onSelect={onMoveToTrash}
