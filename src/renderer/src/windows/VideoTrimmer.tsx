@@ -7,6 +7,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type Ref
 } from 'react'
+import { isForOpenLayer } from '../design/openLayer'
 import {
   formatTrimTime,
   isWholeVideo,
@@ -117,7 +118,7 @@ export function VideoTrimmer({
     if (!isTrimming) return
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
-      if (e.defaultPrevented || target?.closest('input, textarea, [contenteditable]')) return
+      if (e.defaultPrevented || isForOpenLayer(e) || target?.closest('input, textarea, [contenteditable]')) return
       const onButton = Boolean(target?.closest('button'))
       const action =
         e.key === 'Escape'

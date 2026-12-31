@@ -21,6 +21,7 @@ import type {
   TrashFileSuggestion
 } from '../../../shared/types'
 import { initialChatModel } from '../../../shared/textProviders'
+import { ModalDialog } from '../design/ModalDialog'
 import { SoftDropdown, SoftDropdownRow } from '../design/SoftDropdown'
 import {
   AppleFMIcon,
@@ -484,15 +485,6 @@ export function LibraryChatPanel({
   }, [])
 
   useEffect(() => {
-    if (!historyOpen) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setHistoryOpen(false)
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [historyOpen])
-
-  useEffect(() => {
     if (!lastMerged) return
     if (handledMergeToken.current === lastMerged.token) return
     handledMergeToken.current = lastMerged.token
@@ -865,18 +857,15 @@ export function LibraryChatPanel({
                 }
                 title="Model"
               >
-                {({ close }) =>
-                  connectedModels.map((id) => (
-                    <SoftDropdownRow
-                      key={id}
-                      title={providerLabel(id)}
-                      icon={id === 'appleFM' ? <AppleFMIcon size={13} /> : <GeminiIcon size={13} />}
-                      isSelected={activeModel === id}
-                      onSelect={() => setModel(id)}
-                      onRequestClose={close}
-                    />
-                  ))
-                }
+                {connectedModels.map((id) => (
+                  <SoftDropdownRow
+                    key={id}
+                    title={providerLabel(id)}
+                    icon={id === 'appleFM' ? <AppleFMIcon size={13} /> : <GeminiIcon size={13} />}
+                    isSelected={activeModel === id}
+                    onSelect={() => setModel(id)}
+                  />
+                ))}
               </SoftDropdown>
             ) : (
               <span className="library-chat__model-empty" title="Connect a model in Settings">
@@ -923,48 +912,39 @@ export function LibraryChatPanel({
   )
 
   const historyModal = historyOpen ? (
-    <div
-      className="modal-backdrop titlebar-no-drag"
-      onMouseDown={() => setHistoryOpen(false)}
-      role="presentation"
+    <ModalDialog
+      title="Previous chats"
+      className="library-chat__history-modal"
+      onClose={() => setHistoryOpen(false)}
     >
-      <div
-        className="modal-card library-chat__history-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="library-chat-history-title"
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <h3 id="library-chat-history-title">Previous chats</h3>
-        {history.length === 0 ? (
-          <p className="library-chat__history-empty">No saved chats yet</p>
-        ) : (
-          <ul className="library-chat__history-list">
-            {history.map((item) => (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  className={`library-chat__history-item${item.id === chatId ? ' is-current' : ''}`}
-                  onClick={() => void openChat(item.id)}
-                >
-                  <span className="library-chat__history-item-title">
-                    {(item.title || '').trim().replace(/[.]+$/, '') || 'New chat'}
-                  </span>
-                  {item.preview && item.preview !== item.title ? (
-                    <span className="library-chat__history-item-preview">{item.preview}</span>
-                  ) : null}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="modal-actions">
-          <button type="button" className="btn" onClick={() => setHistoryOpen(false)}>
-            Close
-          </button>
-        </div>
+      {history.length === 0 ? (
+        <p className="library-chat__history-empty">No saved chats yet</p>
+      ) : (
+        <ul className="library-chat__history-list">
+          {history.map((item) => (
+            <li key={item.id}>
+              <button
+                type="button"
+                className={`library-chat__history-item${item.id === chatId ? ' is-current' : ''}`}
+                onClick={() => void openChat(item.id)}
+              >
+                <span className="library-chat__history-item-title">
+                  {(item.title || '').trim().replace(/[.]+$/, '') || 'New chat'}
+                </span>
+                {item.preview && item.preview !== item.title ? (
+                  <span className="library-chat__history-item-preview">{item.preview}</span>
+                ) : null}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="modal-actions">
+        <button type="button" className="btn" onClick={() => setHistoryOpen(false)}>
+          Close
+        </button>
       </div>
-    </div>
+    </ModalDialog>
   ) : null
 
   if (isLanding) {
