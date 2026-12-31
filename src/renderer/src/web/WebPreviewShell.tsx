@@ -15,11 +15,11 @@ interface RouteSpec {
 }
 
 const ROUTES: RouteSpec[] = [
-  { id: 'library', label: 'Library', background: 'var(--bg)' },
-  { id: 'settings', label: 'Settings', background: 'var(--bg)' },
+  { id: 'library', label: 'Library', background: 'var(--color-background-200)' },
+  { id: 'settings', label: 'Settings', background: 'var(--color-background-200)' },
   { id: 'onboarding', label: 'Onboarding', width: 480, height: 560, background: '#121214', backdrop: true },
   { id: 'toast', label: 'Toast', width: 280, height: 160, background: 'transparent', backdrop: true },
-  { id: 'kitchen-sink', label: 'Kitchen Sink', background: 'var(--bg)' }
+  { id: 'kitchen-sink', label: 'Kitchen Sink', background: 'var(--color-background-200)' }
 ]
 
 function readRoute(): RendererRoute {

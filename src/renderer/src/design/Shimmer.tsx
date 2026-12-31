@@ -10,8 +10,8 @@ export function ShimmerText({
   children,
   className = '',
   style,
-  baseColor = 'var(--text-tertiary)',
-  highlightColor = 'var(--text-secondary)'
+  baseColor = 'var(--color-text-tertiary)',
+  highlightColor = 'var(--color-text-secondary)'
 }: {
   active: boolean
   children: ReactNode

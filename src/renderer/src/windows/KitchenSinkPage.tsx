@@ -74,7 +74,7 @@ function TypeRow({ style }: { style: TypeStyle }) {
         style={{
           fontSize: token.size,
           fontWeight: token.weight,
-          color: 'var(--text)'
+          color: 'var(--color-text)'
         }}
       >
         The quick brown fox

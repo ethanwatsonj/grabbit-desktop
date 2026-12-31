@@ -27,7 +27,7 @@ export function ToastPage() {
         flexDirection: 'column',
         justifyContent: 'center',
         gap: 'var(--space-sm)',
-        background: 'var(--panel-surface)',
+        background: 'var(--color-surface)',
         boxShadow: 'var(--elevation-panel)'
       }}
     >
