@@ -16,12 +16,24 @@ import type {
   WindowSignature
 } from '../../shared/types'
 import { dropSharedCovers } from './covers'
-import { coverPathFor, formatCaptureFilename } from './paths'
+import { coverPathFor, formatCaptureFilename, thumbsDir, unsavedDir } from './paths'
 import { resolveDestination } from './destination'
 import { workspaceFile } from './workspaces'
 import { isInsideFolder } from './workspaceState'
 import { IMAGE_EXTS } from '../../shared/mediaFiles'
-import { listFilesInDestination, stableId } from './libraryBrowser'
+import { listFilesInDestination, listProjectFolders, stableId } from './libraryBrowser'
+import {
+  assertMayTrash,
+  copyCover,
+  copyToNewFile,
+  isCaseChange,
+  isTaken,
+  isTrashNameFor,
+  moveFile,
+  uniquePathInDir,
+  writeNewFile,
+  writeStateFile
+} from './safeFiles'
 import { existingLocalThumb } from './videoCover'
 import { helperTrash } from '../helper/nativeHelper'
 
@@ -145,16 +157,34 @@ function parseManifestFile(raw: string, destRoot: string): HistoryManifest {
   return emptyManifest()
 }
 
+/** A manifest that could not be read. Kept aside before the next save replaces it. */
+let damagedManifest: string | null = null
+
+function isJson(raw: string): boolean {
+  try {
+    JSON.parse(raw)
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function loadManifest(): HistoryManifest {
   const destRoot = resolveDestination()
   const p = workspaceFile('manifest.json')
   if (!fs.existsSync(p)) return emptyManifest()
-  const parsed = parseManifestFile(fs.readFileSync(p, 'utf8'), destRoot)
-  return parsed
+  const raw = fs.readFileSync(p, 'utf8')
+  if (!isJson(raw)) damagedManifest = p
+  return parseManifestFile(raw, destRoot)
 }
 
 function saveManifest(manifest: HistoryManifest): void {
-  fs.writeFileSync(workspaceFile('manifest.json'), JSON.stringify(manifest, null, 2), 'utf8')
+  const p = workspaceFile('manifest.json')
+  if (damagedManifest === p) {
+    copyToNewFile(p, uniquePathInDir(path.dirname(p), 'manifest.damaged.json'))
+    damagedManifest = null
+  }
+  writeStateFile(p, JSON.stringify(manifest, null, 2))
   invalidateCaptureListCache()
 }
 
@@ -318,29 +348,12 @@ function trashDirSnapshot(originalPath: string): Set<string> | null {
   return any ? names : null
 }
 
-/** Finder conflict names use a regular space after the stem, then often U+202F before AM/PM. */
-function trashNameMatches(originalPath: string, name: string): boolean {
-  const base = path.basename(originalPath)
-  const stem = path.parse(base).name
-  if (name === base || name === stem) return true
-  if (name.startsWith(`${stem} `) || name.startsWith(`${stem}.`) || name.startsWith(`${stem}\u202F`)) {
-    return true
-  }
-  // Normalize narrow no-break spaces so "name 6.40 PM.ext" still matches.
-  const normalized = name.replace(/\u202F/g, ' ')
-  return (
-    normalized === base ||
-    normalized.startsWith(`${stem} `) ||
-    normalized.startsWith(`${stem}.`)
-  )
-}
-
 function resolveTrashedPath(
   originalPath: string,
   before: Set<string> | null
 ): string | undefined {
   const base = path.basename(originalPath)
-  const matchesName = (name: string) => trashNameMatches(originalPath, name)
+  const matchesName = (name: string) => isTrashNameFor(originalPath, name)
 
   const dirs = trashDirsFor(originalPath)
 
@@ -430,42 +443,14 @@ async function findTrashedPathViaFinder(originalPath: string): Promise<string | 
   return undefined
 }
 
-/** Resolve Trash path for undo — newest same-stem match wins over stale leftovers. */
+/** Where a trashed file is now. The path noted when it was trashed wins over a search by name. */
 async function resolveTrashPathForRestore(
   originalPath: string,
   hintedPath?: string
 ): Promise<string | undefined> {
-  const newest = resolveTrashedPath(originalPath, null)
-  if (hintedPath && fs.existsSync(hintedPath)) {
-    if (!newest || newest === hintedPath) return hintedPath
-    // Prior copy-restore can leave an older Trash twin; prefer the just-trashed file.
-    try {
-      const hintM = fs.statSync(hintedPath).mtimeMs
-      const newM = fs.statSync(newest).mtimeMs
-      return newM >= hintM ? newest : hintedPath
-    } catch {
-      return hintedPath
-    }
-  }
+  if (hintedPath && fs.existsSync(hintedPath)) return hintedPath
   // Last resort: scripting Finder makes macOS ask for Automation access.
-  return newest ?? (await findTrashedPathViaFinder(originalPath))
-}
-
-/** Permanently remove a Trash item (delete of something already in Trash). */
-async function permanentlyDeleteTrashItem(trashPath: string): Promise<void> {
-  if (!trashPath || !fs.existsSync(trashPath)) return
-  try {
-    await execFileAsync('osascript', [
-      '-e',
-      `tell application "Finder" to delete (POSIX file ${JSON.stringify(trashPath)} as alias)`
-    ])
-  } catch {
-    try {
-      fs.unlinkSync(trashPath)
-    } catch {
-      /* leftover can remain */
-    }
-  }
+  return resolveTrashedPath(originalPath, null) ?? (await findTrashedPathViaFinder(originalPath))
 }
 
 /** Move a Trash item back to dest via Finder (avoids TCC rename failures). */
@@ -487,16 +472,10 @@ async function restoreViaFinder(trashPath: string, dest: string): Promise<boolea
   if (fs.existsSync(dest)) return true
   if (landed !== dest && fs.existsSync(landed)) {
     try {
-      fs.renameSync(landed, dest)
+      moveFile(landed, dest)
       return true
     } catch {
-      try {
-        fs.copyFileSync(landed, dest)
-        fs.unlinkSync(landed)
-        return fs.existsSync(dest)
-      } catch {
-        return false
-      }
+      return false
     }
   }
   return false
@@ -523,6 +502,7 @@ async function resolveAfterTrash(
  */
 async function moveToTrash(filePath: string): Promise<string | undefined> {
   const resolved = path.resolve(filePath)
+  assertMayTrash(resolved, resolveDestination(), thumbsDir())
   if (!fs.existsSync(resolved)) return undefined
 
   // Snapshot before any trash attempt so conflict-renamed items are discoverable
@@ -560,7 +540,7 @@ export async function deleteCapture(id: string): Promise<DeleteCaptureResult> {
   let thumbnailTrashPath: string | undefined
   try {
     trashPath = await moveToTrash(item.path)
-    if (item.thumbnailPath) {
+    if (item.thumbnailPath && isInsideFolder(thumbsDir(), item.thumbnailPath)) {
       try {
         thumbnailTrashPath = await moveToTrash(item.thumbnailPath)
       } catch {
@@ -594,17 +574,33 @@ function commitRestoredCapture(record: CaptureRecord, thumbnailPath?: string): C
   return restored
 }
 
+function sameSizeAndTime(a: string, b: string): boolean {
+  try {
+    const x = fs.statSync(a)
+    const y = fs.statSync(b)
+    return x.size === y.size && Math.abs(x.mtimeMs - y.mtimeMs) < 1000
+  } catch {
+    return false
+  }
+}
+
 /** Put a trashed capture back at its original path and re-add to the manifest. */
 export async function restoreCapture(req: RestoreCaptureRequest): Promise<CaptureRecord | null> {
-  const { record, thumbnailTrashPath } = req
-  const dest = path.resolve(record.path)
+  const { thumbnailTrashPath } = req
+  let record = req.record
+  let dest = path.resolve(record.path)
   fs.mkdirSync(path.dirname(dest), { recursive: true })
 
   const trashPath = await resolveTrashPathForRestore(record.path, req.trashPath)
 
   // Already back on disk (iCloud race, prior copy-restore, or Put Back) — treat as
   // success so Undo isn't a silent no-op. Leave any Trash twin alone.
-  if (fs.existsSync(dest)) {
+  const isExactTrashItem = trashPath !== undefined && trashPath === req.trashPath
+  if (isTaken(dest) && isExactTrashItem && !sameSizeAndTime(trashPath, dest)) {
+    // Another file took the name meanwhile. Keep both.
+    dest = uniquePathInDir(path.dirname(dest), path.basename(dest))
+    record = { ...record, path: dest, displayName: path.parse(dest).name }
+  } else if (isTaken(dest)) {
     let thumbnailPath = record.thumbnailPath
     if (thumbnailPath && !fs.existsSync(thumbnailPath)) thumbnailPath = undefined
     return commitRestoredCapture(record, thumbnailPath)
@@ -614,16 +610,16 @@ export async function restoreCapture(req: RestoreCaptureRequest): Promise<Captur
 
   let restoredOk = false
   try {
-    fs.renameSync(trashPath, dest)
+    moveFile(trashPath, dest)
     restoredOk = fs.existsSync(dest)
   } catch {
-    // Trash often blocks rename/unlink (TCC). Prefer Finder move; else copy + permanent delete.
+    // macOS often blocks moves out of the Trash. Ask Finder, else copy and leave the
+    // Trash item where it is.
     restoredOk = await restoreViaFinder(trashPath, dest)
     if (!restoredOk) {
       try {
-        fs.copyFileSync(trashPath, dest)
-        restoredOk = fs.existsSync(dest)
-        if (restoredOk) await permanentlyDeleteTrashItem(trashPath)
+        copyToNewFile(trashPath, dest)
+        restoredOk = true
       } catch {
         restoredOk = false
       }
@@ -640,15 +636,14 @@ export async function restoreCapture(req: RestoreCaptureRequest): Promise<Captur
         // Finder only when a plain move is refused, as for the capture itself.
         let thumbOk = false
         try {
-          fs.renameSync(thumbnailTrashPath, record.thumbnailPath)
+          moveFile(thumbnailTrashPath, record.thumbnailPath)
           thumbOk = true
         } catch {
           thumbOk = await restoreViaFinder(thumbnailTrashPath, record.thumbnailPath)
           if (!thumbOk) {
             try {
-              fs.copyFileSync(thumbnailTrashPath, record.thumbnailPath)
-              void permanentlyDeleteTrashItem(thumbnailTrashPath)
-              thumbOk = fs.existsSync(record.thumbnailPath)
+              copyCover(thumbnailTrashPath, record.thumbnailPath, thumbsDir())
+              thumbOk = true
             } catch {
               /* thumbnail is disposable cache */
             }
@@ -668,6 +663,28 @@ export async function restoreCapture(req: RestoreCaptureRequest): Promise<Captur
 
 export { resolveDestination }
 
+/** Thrown when a new capture can't be put in the library. The file is safe at `keptAt`. */
+export class CaptureNotSavedError extends Error {
+  constructor(
+    readonly keptAt: string,
+    cause: unknown
+  ) {
+    super(`Could not save the capture. It is kept at ${keptAt}`, { cause })
+  }
+}
+
+/** macOS clears temp files after a few days, so move the capture somewhere it stays. */
+function keepUnsaved(sourcePath: string, filename: string): string {
+  try {
+    const kept = uniquePathInDir(unsavedDir(), filename)
+    moveFile(sourcePath, kept)
+    return kept
+  } catch {
+    return sourcePath
+  }
+}
+
+/** Copy a new capture into the library. The caller can discard its temp file afterwards. */
 export function addCaptureFile(opts: {
   kind: CaptureKind
   sourcePath: string
@@ -679,17 +696,22 @@ export function addCaptureFile(opts: {
 }): CaptureRecord {
   const destRoot = resolveDestination()
   const projectDir = opts.projectTag ? path.join(destRoot, opts.projectTag) : destRoot
-  fs.mkdirSync(projectDir, { recursive: true })
-
   const filename = opts.displayName ?? formatCaptureFilename(opts.kind)
-  const destPath = path.join(projectDir, filename)
-  fs.copyFileSync(opts.sourcePath, destPath)
+  let destPath: string
+  try {
+    fs.mkdirSync(projectDir, { recursive: true })
+    // Names only go down to the second, so two quick captures can ask for the same one.
+    destPath = uniquePathInDir(projectDir, filename)
+    copyToNewFile(opts.sourcePath, destPath)
+  } catch (err) {
+    throw new CaptureNotSavedError(keepUnsaved(opts.sourcePath, filename), err)
+  }
 
   let thumbnailPath: string | undefined
   if (opts.kind === 'screenshot') {
     thumbnailPath = coverPathFor(destPath)
     try {
-      fs.copyFileSync(destPath, thumbnailPath)
+      copyCover(destPath, thumbnailPath, thumbsDir())
     } catch {
       thumbnailPath = undefined
     }
@@ -700,7 +722,7 @@ export function addCaptureFile(opts: {
   ) {
     thumbnailPath = coverPathFor(destPath)
     try {
-      fs.copyFileSync(opts.thumbnailSourcePath, thumbnailPath)
+      copyCover(opts.thumbnailSourcePath, thumbnailPath, thumbsDir())
     } catch {
       thumbnailPath = undefined
     }
@@ -715,7 +737,7 @@ export function addCaptureFile(opts: {
     projectTag: opts.projectTag,
     customTags: [],
     windowSignature: opts.windowSignature,
-    displayName: path.parse(filename).name
+    displayName: path.parse(destPath).name
   }
 
   const manifest = loadManifest()
@@ -725,19 +747,6 @@ export function addCaptureFile(opts: {
   ].slice(0, MAX_ITEMS)
   saveManifest(manifest)
   return record
-}
-
-/** Prefer an unused path in `dir` when `basename` already exists. */
-function uniquePathInDir(dir: string, basename: string): string {
-  const candidate = path.join(dir, basename)
-  if (!fs.existsSync(candidate)) return candidate
-  const parsed = path.parse(basename)
-  let i = 2
-  while (true) {
-    const next = path.join(dir, `${parsed.name} ${i}${parsed.ext}`)
-    if (!fs.existsSync(next)) return next
-    i += 1
-  }
 }
 
 const MIME_TO_EXT: Record<string, string> = {
@@ -807,14 +816,14 @@ export function importImageFiles(items: ImportImageInput[]): CaptureRecord[] {
         if (!IMAGE_EXTS.has(ext)) continue
         const filename = path.basename(resolved)
         destPath = uniquePathInDir(destRoot, filename)
-        fs.copyFileSync(resolved, destPath)
+        copyToNewFile(resolved, destPath)
       } else if ('bytes' in item && ArrayBuffer.isView(item.bytes)) {
         const buf = Buffer.from(item.bytes.buffer, item.bytes.byteOffset, item.bytes.byteLength)
         if (buf.length === 0) continue
         const filename = sanitizeImportFilename(item.name, item.mimeType)
         if (!filename) continue
         destPath = uniquePathInDir(destRoot, filename)
-        fs.writeFileSync(destPath, buf)
+        writeNewFile(destPath, buf)
       }
 
       if (!destPath) continue
@@ -855,9 +864,14 @@ export function importImageFiles(items: ImportImageInput[]): CaptureRecord[] {
   return imported
 }
 
-export function moveCaptureToProject(id: string, projectTag: string | undefined): CaptureRecord | undefined {
+export function moveCaptureToProject(id: string, project: string | undefined): CaptureRecord | undefined {
   const item = getCapture(id)
   if (!item) return undefined
+  const projectTag = project
+    ? (findProjectFolder(project) ?? sanitizeProjectFolderName(project))
+    : undefined
+  // Not a name a folder in the library can have.
+  if (projectTag === null) return undefined
   const destRoot = resolveDestination()
   const projectDir = projectTag ? path.join(destRoot, projectTag) : destRoot
   fs.mkdirSync(projectDir, { recursive: true })
@@ -868,7 +882,7 @@ export function moveCaptureToProject(id: string, projectTag: string | undefined)
       ? path.join(projectDir, basename)
       : uniquePathInDir(projectDir, basename)
   if (item.path !== newPath) {
-    fs.renameSync(item.path, newPath)
+    moveFile(item.path, newPath)
     if (!projectTag && item.projectTag) {
       const movedAt = new Date()
       try {
@@ -887,15 +901,15 @@ export function renameCaptureFile(id: string, newBaseName: string): CaptureRecor
   const item = getCapture(id)
   if (!item) return undefined
   const ext = path.extname(item.path)
-  const safe = newBaseName.replace(/[\\/?:*|"<>]/g, '-').trim() || 'Grabbit'
+  // A leading dot would hide the file, from Finder and from Grabbit.
+  const safe =
+    newBaseName.replace(/[\\/?:*|"<>]/g, '-').trim().replace(/^[.\s]+/, '') || 'Grabbit'
   const dir = path.dirname(item.path)
   let newPath = path.join(dir, `${safe}${ext}`)
   if (item.path !== newPath) {
-    // renameSync replaces an existing file, so pick a free name instead. A change
-    // of letter case alone points at this same file and is fine.
-    const caseOnly = item.path.toLowerCase() === newPath.toLowerCase()
-    if (!caseOnly) newPath = uniquePathInDir(dir, `${safe}${ext}`)
-    fs.renameSync(item.path, newPath)
+    // A change of letter case alone points at this same file and is fine.
+    if (!isCaseChange(item.path, newPath)) newPath = uniquePathInDir(dir, `${safe}${ext}`)
+    moveFile(item.path, newPath)
   }
   return writeCaptureRecord(item, { path: newPath, displayName: path.basename(newPath, ext) })
 }
@@ -908,6 +922,22 @@ export function sanitizeProjectFolderName(raw: string): string | null {
 
 function sameFolderName(a: string, b: string): boolean {
   return a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0
+}
+
+/**
+ * The project folder called `name`, spelled as it is on disk. Look folders up with this
+ * and not by a cleaned-up name: that can be a different folder.
+ */
+function findProjectFolder(name: string): string | null {
+  const folders = listProjectFolders()
+  return folders.find((f) => f === name) ?? folders.find((f) => sameFolderName(f, name)) ?? null
+}
+
+/** True when both are one folder, or one is inside the other, also through links. */
+function foldersOverlap(a: string, b: string): boolean {
+  const x = fs.realpathSync(a)
+  const y = fs.realpathSync(b)
+  return x === y || isInsideFolder(x, y) || isInsideFolder(y, x)
 }
 
 function collectMediaPaths(dir: string, depth = 0): string[] {
@@ -965,16 +995,16 @@ function hasLeftoverFiles(dir: string): boolean {
 }
 
 /**
- * Merge project folder `from` into `to`: move captures into the target folder,
- * rewrite tags/paths, then remove the source folder. Files that were not moved, such as
- * hidden ones, go to the Trash with it.
+ * Merge project folder `from` into `to`: move everything in it into the target folder,
+ * rewrite tags/paths, then move the emptied source folder to the Trash.
  */
 export async function mergeProjects(
   fromName: string,
   toName: string
 ): Promise<MergeProjectResult> {
-  const from = sanitizeProjectFolderName(fromName)
-  const to = sanitizeProjectFolderName(toName)
+  const fromFolder = findProjectFolder(fromName)
+  const from = fromFolder ?? sanitizeProjectFolderName(fromName)
+  const to = findProjectFolder(toName) ?? sanitizeProjectFolderName(toName)
   if (!from || !to) return { ok: false }
   if (sameFolderName(from, to)) return { ok: false }
 
@@ -983,10 +1013,11 @@ export async function mergeProjects(
   const newDir = path.join(destRoot, to)
   const oldResolved = path.resolve(oldDir)
   const oldPrefix = oldResolved + path.sep
-  const oldExists = fs.existsSync(oldDir)
+  const oldExists = fromFolder !== null
 
   try {
     fs.mkdirSync(newDir, { recursive: true })
+    if (oldExists && foldersOverlap(oldDir, newDir)) return { ok: false }
   } catch {
     return { ok: false }
   }
@@ -1001,7 +1032,7 @@ export async function mergeProjects(
     if (!fs.existsSync(oldPath)) return null
     const destPath = uniquePathInDir(newDir, path.basename(oldPath))
     try {
-      if (resolved !== path.resolve(destPath)) fs.renameSync(oldPath, destPath)
+      if (resolved !== path.resolve(destPath)) moveFile(oldPath, destPath)
     } catch {
       return null
     }
@@ -1014,7 +1045,11 @@ export async function mergeProjects(
 
   if (oldExists) {
     for (const oldPath of collectMediaPaths(oldDir)) {
-      if (!moveFileIntoTarget(oldPath)) return { ok: false }
+      if (!moveFileIntoTarget(oldPath)) {
+        // What did move is in the target folder, so look again.
+        invalidateCaptureListCache()
+        return { ok: false }
+      }
     }
   }
 
@@ -1056,8 +1091,14 @@ export async function mergeProjects(
 
   if (oldExists) {
     try {
-      if (hasLeftoverFiles(oldDir)) await moveToTrash(oldDir)
-      else fs.rmSync(oldDir, { recursive: true, force: true })
+      // Hidden files, links and very deep folders were not moved above. Bring them too.
+      for (const entry of fs.readdirSync(oldDir, { withFileTypes: true })) {
+        if (entry.name === '.DS_Store') continue
+        const full = path.join(oldDir, entry.name)
+        if (entry.isDirectory() && !hasLeftoverFiles(full)) continue
+        moveFile(full, uniquePathInDir(newDir, entry.name))
+      }
+      if (!hasLeftoverFiles(oldDir)) await moveToTrash(oldDir)
     } catch (err) {
       // Leave the folder where it is rather than lose what is in it.
       console.warn('[grabbit] merged folder was not removed', oldDir, err)
@@ -1069,7 +1110,8 @@ export async function mergeProjects(
 
 /** Rename a project folder under the destination root and rewrite matching paths/tags. */
 export function renameProject(fromName: string, toRawName: string): RenameProjectResult {
-  const from = sanitizeProjectFolderName(fromName)
+  const fromFolder = findProjectFolder(fromName)
+  const from = fromFolder ?? sanitizeProjectFolderName(fromName)
   const to = sanitizeProjectFolderName(toRawName)
   if (!from || !to) return { ok: false }
   if (from === to) return { ok: true, from, to, remaps: [] }
@@ -1077,24 +1119,14 @@ export function renameProject(fromName: string, toRawName: string): RenameProjec
   const destRoot = resolveDestination()
   const oldDir = path.join(destRoot, from)
   const newDir = path.join(destRoot, to)
-  const caseOnly = sameFolderName(from, to)
-  const oldExists = fs.existsSync(oldDir)
-  const newExists = fs.existsSync(newDir)
 
-  if (oldExists) {
-    if (newExists && !caseOnly) return { ok: false }
+  if (fromFolder !== null) {
     try {
-      if (caseOnly) {
-        const tempDir = path.join(destRoot, `.${uuidv4()}`)
-        fs.renameSync(oldDir, tempDir)
-        fs.renameSync(tempDir, newDir)
-      } else {
-        fs.renameSync(oldDir, newDir)
-      }
+      moveFile(oldDir, newDir)
     } catch {
       return { ok: false }
     }
-  } else if (newExists && !caseOnly) {
+  } else if (isTaken(newDir)) {
     return { ok: false }
   }
 
@@ -1136,6 +1168,7 @@ export function renameProject(fromName: string, toRawName: string): RenameProjec
     changed = true
   }
   if (changed) saveManifest(manifest)
+  else invalidateCaptureListCache()
 
   return { ok: true, from, to, remaps }
 }
@@ -1146,15 +1179,12 @@ export type DeleteProjectResult =
 
 /** Move a project folder (and its captures) to Finder Trash. */
 export async function deleteProject(name: string): Promise<DeleteProjectResult> {
-  const project = sanitizeProjectFolderName(name)
-  if (!project) return { ok: false }
+  if (typeof name !== 'string' || !name) return { ok: false }
+  const project = findProjectFolder(name)
+  // Folder already gone — still drop any tag-only leftovers from the options list.
+  if (!project) return { ok: true, name, removedIds: [] }
 
-  const destRoot = resolveDestination()
-  const projectDir = path.join(destRoot, project)
-  if (!fs.existsSync(projectDir)) {
-    // Folder already gone — still drop any tag-only leftovers from the options list.
-    return { ok: true, name: project, removedIds: [] }
-  }
+  const projectDir = path.join(resolveDestination(), project)
 
   const mediaPaths = collectMediaPaths(projectDir)
   const removedIds = mediaPaths.map((p) => stableId(p))
@@ -1175,6 +1205,8 @@ export async function deleteProject(name: string): Promise<DeleteProjectResult> 
   })
   if (next.length !== manifest.items.length) {
     saveManifest({ ...manifest, items: next })
+  } else {
+    invalidateCaptureListCache()
   }
 
   return { ok: true, name: project, removedIds }

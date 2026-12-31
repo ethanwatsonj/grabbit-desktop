@@ -4,7 +4,8 @@ import os from 'os'
 import path from 'path'
 import type { CaptureMode, CaptureResult, WindowSignature } from '../../shared/types'
 import { nudgeToTidyQueue } from '../organize/toTidyQueue'
-import { addCaptureFile } from '../storage/history'
+import { discardTempFile } from '../storage/safeFiles'
+import { saveNewCapture } from './saveNewCapture'
 import { helperCaptureWindowSignature, helperScreenshot } from '../helper/nativeHelper'
 import { showToast } from '../windows/windowManager'
 
@@ -58,11 +59,7 @@ async function captureRegionWithDesktopCapturer(region: {
   const cropped = full.crop({ x: cropX, y: cropY, width: cropW, height: cropH })
   const tmp = path.join(os.tmpdir(), `grabbit-region-${Date.now()}.png`)
   fs.writeFileSync(tmp, cropped.toPNG())
-  try {
-    fs.unlinkSync(fullPath)
-  } catch {
-    /* ignore */
-  }
+  discardTempFile(fullPath)
   return tmp
 }
 
@@ -106,17 +103,13 @@ export async function takeScreenshot(
     /* ignore */
   }
 
-  const record = addCaptureFile({
+  const record = saveNewCapture({
     kind: 'screenshot',
     sourcePath,
     windowSignature: signature
   })
-
-  try {
-    if (sourcePath.startsWith(os.tmpdir())) fs.unlinkSync(sourcePath)
-  } catch {
-    /* ignore */
-  }
+  if (!record) return null
+  discardTempFile(sourcePath)
 
   nudgeToTidyQueue()
 

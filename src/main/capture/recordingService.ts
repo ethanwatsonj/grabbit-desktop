@@ -4,7 +4,8 @@ import os from 'os'
 import path from 'path'
 import type { CaptureMode, CaptureResult } from '../../shared/types'
 import { nudgeToTidyQueue } from '../organize/toTidyQueue'
-import { addCaptureFile } from '../storage/history'
+import { discardTempFile } from '../storage/safeFiles'
+import { saveNewCapture } from './saveNewCapture'
 import { helperCaptureWindowSignature } from '../helper/nativeHelper'
 import { showToast, updateTrayRecording } from '../windows/windowManager'
 
@@ -28,11 +29,7 @@ let pendingThumbnailPath: string | null = null
 
 function clearPendingThumbnail(): void {
   if (!pendingThumbnailPath) return
-  try {
-    if (fs.existsSync(pendingThumbnailPath)) fs.unlinkSync(pendingThumbnailPath)
-  } catch {
-    /* ignore */
-  }
+  discardTempFile(pendingThumbnailPath)
   pendingThumbnailPath = null
 }
 
@@ -101,28 +98,19 @@ export async function finalizeRecording(tempFilePath: string): Promise<CaptureRe
   const signature = await helperCaptureWindowSignature()
   const thumbPath = pendingThumbnailPath
   pendingThumbnailPath = null
-  const record = addCaptureFile({
+  const record = saveNewCapture({
     kind: 'recording',
     sourcePath: tempFilePath,
     windowSignature: signature,
     thumbnailSourcePath: thumbPath ?? undefined
   })
 
-  try {
-    if (tempFilePath.startsWith(os.tmpdir())) fs.unlinkSync(tempFilePath)
-  } catch {
-    /* ignore */
-  }
-  if (thumbPath) {
-    try {
-      if (fs.existsSync(thumbPath)) fs.unlinkSync(thumbPath)
-    } catch {
-      /* ignore */
-    }
-  }
+  if (record) discardTempFile(tempFilePath)
+  if (thumbPath) discardTempFile(thumbPath)
 
   state = { active: false, startedAt: null, mode: null, micEnabled: false }
   updateTrayRecording(false)
+  if (!record) return null
 
   nudgeToTidyQueue()
 

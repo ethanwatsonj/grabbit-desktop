@@ -79,7 +79,9 @@ import {
   openScreenRecordingPrefs
 } from './helper/nativeHelper'
 import { ensureLocalFile, getCloudAvailability } from './storage/cloudFile'
-import { coverPathFor } from './storage/paths'
+import { coverPathFor, originalsDir, thumbsDir } from './storage/paths'
+import { copyCover, replaceKeepingOriginal } from './storage/safeFiles'
+import { isVisualFile } from '../shared/mediaFiles'
 import {
   ensureVideoCoverImage,
   existingLocalThumb,
@@ -379,12 +381,19 @@ export function registerIpc(): void {
     IPC.annotateSave,
     async (e, captureId: string, dataUrl: string, opts?: { copy?: boolean }) => {
       const item = captureShownIn(e.sender.id, captureId)
-      if (!item) return false
-      const base64 = dataUrl.replace(/^data:image\/\w+;base64,/, '')
-      fs.writeFileSync(item.path, Buffer.from(base64, 'base64'))
+      // The annotator makes pictures. Never write one over a recording.
+      if (!item || !isVisualFile(item.path) || isVideoFilePath(item.path)) return false
+      const bytes = Buffer.from(dataUrl.replace(/^data:image\/\w+;base64,/, ''), 'base64')
+      if (nativeImage.createFromBuffer(bytes).isEmpty()) return false
+      try {
+        replaceKeepingOriginal(item.path, bytes, originalsDir())
+      } catch (err) {
+        console.error('[grabbit] could not save the edited picture', item.path, err)
+        return false
+      }
       if (item.thumbnailPath) {
         try {
-          fs.copyFileSync(item.path, item.thumbnailPath)
+          copyCover(item.path, item.thumbnailPath, thumbsDir())
         } catch {
           /* thumbnail is disposable cache */
         }

@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-export async function bundle(entries) {
+export async function bundle(entries, plugins = []) {
   const outdir = mkdtempSync(path.join(tmpdir(), 'grabbit-bundle-'))
   await build({
     entryPoints: entries,
@@ -13,7 +13,8 @@ export async function bundle(entries) {
     platform: 'node',
     format: 'esm',
     outExtension: { '.js': '.mjs' },
-    logLevel: 'warning'
+    logLevel: 'warning',
+    plugins
   })
   return outdir
 }

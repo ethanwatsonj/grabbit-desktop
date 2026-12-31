@@ -28,6 +28,21 @@ export function thumbsDir(): string {
   return dir
 }
 
+/**
+ * Pictures as they were before their first edit in the annotator. Versions in between are not
+ * kept. Never cleared.
+ */
+export function originalsDir(): string {
+  return path.join(appSupportDir(), 'Originals')
+}
+
+/** New captures that could not be written to the library. Never cleared. */
+export function unsavedDir(): string {
+  const dir = path.join(appSupportDir(), 'Unsaved Captures')
+  fs.mkdirSync(dir, { recursive: true })
+  return dir
+}
+
 /** Where the cover for the file at `filePath` is kept. See coverFileName. */
 export function coverPathFor(filePath: string): string {
   return path.join(thumbsDir(), coverFileName(filePath))
