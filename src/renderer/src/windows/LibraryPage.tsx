@@ -15,6 +15,7 @@ import type {
   AppSettings,
   CaptureLocationSnapshot,
   CaptureRecord,
+  FinderChanges,
   CreateProjectResult,
   DeleteCaptureResult,
   ImportImageInput,
@@ -23,12 +24,14 @@ import type {
   LibraryMediaKind,
   OrganizeApplyResult,
   OrganizeSuggestion,
+  ProjectContents,
   ToTidySnapshot
 } from '../../../shared/types'
 import { searchFolders } from '../../../shared/librarySearch'
 import { needsTidying } from '../../../shared/needsTidying'
 import { getLibraryView, saveLibraryView } from '../../../shared/libraryView'
 import { remapReviewIds } from '../../../shared/reviewIds'
+import { alsoMovesNote, insideLabel } from '../../../shared/projectContents'
 import { stripLeadingListMarker } from '../../../shared/projectLabel'
 import { AutoOrganizeButton } from '../design/AutoOrganizeButton'
 import {
@@ -80,6 +83,7 @@ import {
   LibrarySearchNote,
   useLibrarySearch
 } from './LibrarySearch'
+import { ProjectMenu, TrashProjectDialog } from './ProjectContents'
 import { VideoTrimmer } from './VideoTrimmer'
 
 /* ───────────────────────── constants / small helpers ───────────────────────── */
@@ -591,6 +595,7 @@ export function LibraryPage() {
   const [entries, setEntries] = useState<CaptureRecord[]>([])
   const [loaded, setLoaded] = useState(false)
   const [projects, setProjects] = useState<string[]>([])
+  const [projectContents, setProjectContents] = useState<Record<string, ProjectContents>>({})
   const [groupBy, setGroupByState] = useState<LibraryGroupBy>('none')
   const [mediaFilters, setMediaFiltersState] = useState<LibraryMediaKind[]>([])
   const [sidebarWidth, setSidebarWidth] = useState(getCachedSidebarWidth)
@@ -621,6 +626,7 @@ export function LibraryPage() {
     to: string
     as?: string
   } | null>(null)
+  const [trashProject, setTrashProject] = useState<{ name: string; note: string } | null>(null)
   const [chatOpen, setChatOpen] = useState(restoredView?.chatOpen ?? false)
   const [chatMergeNotice, setChatMergeNotice] = useState<LibraryChatMergeNotice | null>(null)
   const [chatThreads, setChatThreads] = useState<LibraryChatThreadSummary[]>([])
@@ -811,9 +817,10 @@ export function LibraryPage() {
 
   const reload = useCallback(async () => {
     const seq = ++reloadSeq.current
-    const [list, projectList] = await Promise.all([
+    const [list, projectList, contents] = await Promise.all([
       window.grabbit.historyList() as Promise<CaptureRecord[]>,
-      window.grabbit.libraryListProjects() as Promise<string[]>
+      window.grabbit.libraryListProjects() as Promise<string[]>,
+      window.grabbit.libraryProjectContents()
     ])
     if (seq !== reloadSeq.current) return
     const live = (list || []).filter((c) => c.kind === 'screenshot' || c.kind === 'recording')
@@ -872,6 +879,7 @@ export function LibraryPage() {
     }
     setEntries(merged)
     setProjects(Array.isArray(projectList) ? projectList : [])
+    setProjectContents(contents)
     setLoaded(true)
   }, [])
 
@@ -901,6 +909,8 @@ export function LibraryPage() {
 
   useEffect(() => {
     if (!mergeConfirm) return
+    // Count again, so the dialog is right about what else will move.
+    void window.grabbit.libraryProjectContents().then(setProjectContents)
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setMergeConfirm(null)
     }
@@ -944,13 +954,19 @@ export function LibraryPage() {
     )
   }, [projects, entries])
 
-  /** Group by Project — sections A→Z (unfiled captures live in To Tidy; existing folders seed empty projects). */
+  const contentsOf = (name: string): ProjectContents | undefined =>
+    Object.entries(projectContents).find(([project]) => sameCI(project, name))?.[1]
+
+  /**
+   * Group by Project — sections A→Z (unfiled captures live in To Tidy; existing folders seed
+   * empty projects). Captures in a project's subfolders are only counted: see ProjectMenu.
+   */
   const projectGroups = useMemo(() => {
     const grouped = new Map<string, CaptureRecord[]>()
     for (const name of projects) grouped.set(name, [])
     for (const e of filteredEntries) {
       const name = projectOf(e)
-      if (!name) continue
+      if (!name || e.inSubfolder) continue
       const bucket = grouped.get(name)
       if (bucket) bucket.push(e)
       else grouped.set(name, [e])
@@ -2297,6 +2313,39 @@ export function LibraryPage() {
     }
   }
 
+  /** Keep a renamed project open and selected, and suggestions pointing at it. */
+  const followProjectRename = (from: string, to: string) => {
+    setExpandedGroups((prev) => {
+      if (!prev.has(from)) return prev
+      const next = new Set(prev)
+      next.delete(from)
+      next.add(to)
+      return next
+    })
+    if (navFocusGroupRef.current && sameCI(navFocusGroupRef.current, from)) {
+      navFocusGroupRef.current = to
+      setNavFocusGroup(to)
+    }
+    rewriteSuggestionProjects(from, to)
+  }
+
+  /** Moved or renamed in Finder: keep what is open, selected or suggested on the same files. */
+  const followFinderRef = useRef((_changes: FinderChanges) => {})
+  followFinderRef.current = ({ captures, projects: renamed }) => {
+    for (const { from, to } of renamed) {
+      followProjectRename(from, to)
+      setProjects((prev) => prev.map((p) => (p === from ? to : p)))
+    }
+    for (const { fromId, toId, path, displayName, projectTag } of captures) {
+      remapId(fromId, toId, { path, displayName, projectTag })
+    }
+    scheduleReload()
+  }
+  useEffect(
+    () => window.grabbit.onHistoryFollowed((changes) => followFinderRef.current(changes)),
+    []
+  )
+
   const commitProjectRename = async () => {
     const oldName = projectRenameTarget
     setProjectRenameTarget(null)
@@ -2315,18 +2364,7 @@ export function LibraryPage() {
     }
     if (!result?.ok || !result.to) return
 
-    setExpandedGroups((prev) => {
-      if (!prev.has(oldName)) return prev
-      const next = new Set(prev)
-      next.delete(oldName)
-      next.add(result.to!)
-      return next
-    })
-    if (navFocusGroupRef.current && sameCI(navFocusGroupRef.current, oldName)) {
-      navFocusGroupRef.current = result.to
-      setNavFocusGroup(result.to)
-    }
-    rewriteSuggestionProjects(oldName, result.to)
+    followProjectRename(oldName, result.to)
     for (const remap of result.remaps ?? []) {
       remapId(remap.fromId, remap.toId)
     }
@@ -2397,6 +2435,15 @@ export function LibraryPage() {
       token: Date.now()
     })
     scheduleReload()
+  }
+
+  /** Asks first when more would go than the project shows. */
+  const requestTrashProject = async (name: string) => {
+    const contents = await window.grabbit.libraryProjectContents()
+    setProjectContents(contents)
+    const note = alsoMovesNote(contents[name])
+    if (note) setTrashProject({ name, note })
+    else await deleteProjectFolder(name)
   }
 
   const deleteProjectFolder = async (name: string) => {
@@ -2842,6 +2889,15 @@ export function LibraryPage() {
   const contextEntry =
     contextMenu?.kind === 'capture' ? entries.find((e) => e.id === contextMenu.id) : null
   const contextProject = contextMenu?.kind === 'project' ? contextMenu.name : null
+  /** Merging under a new name moves both projects. */
+  const mergeNote = mergeConfirm
+    ? alsoMovesNote(
+        contentsOf(mergeConfirm.from),
+        mergeConfirm.as && !sameCI(mergeConfirm.as, mergeConfirm.to)
+          ? contentsOf(mergeConfirm.to)
+          : undefined
+      )
+    : null
 
   return (
     <div
@@ -3126,6 +3182,7 @@ export function LibraryPage() {
               </div>
               {groupBy === 'project'
                 ? projectGroups.map((group) => {
+                    const groupContents = contentsOf(group.name)
                     const isExpanded = expandedGroups.has(group.name)
                     const isRenaming = projectRenameTarget === group.name
                     const canEditProject = group.name !== NONE_GROUP
@@ -3323,9 +3380,11 @@ export function LibraryPage() {
                           {group.entries.length === 0 ? (
                             <div
                               className="library-group__empty"
-                              aria-label={filterEmptyLabel ?? 'Empty project'}
                             >
-                              {filterEmptyLabel ?? 'Empty'}
+                              {filterEmptyLabel ??
+                                (groupContents && insideLabel(groupContents)
+                                  ? 'No captures here'
+                                  : 'Empty')}
                             </div>
                           ) : (
                             <LazyBlocks items={group.entries} rowHeight={28} pinnedId={anchorRef.current}>
@@ -3491,6 +3550,7 @@ export function LibraryPage() {
           <ProjectPane
             name={focusedProjectGroup.name}
             entries={focusedProjectGroup.entries.filter((e) => !rows[e.id]?.trashed)}
+            contents={contentsOf(focusedProjectGroup.name)}
             mediaFilters={mediaFilters}
             onOpen={(entry) => {
               clearReviewSession()
@@ -3587,7 +3647,7 @@ export function LibraryPage() {
             />
             <SoftDropdownRow
               title="Move to Trash"
-              onSelect={() => void deleteProjectFolder(contextProject)}
+              onSelect={() => void requestTrashProject(contextProject)}
               onRequestClose={() => setContextMenu(null)}
             />
           </div>
@@ -3635,6 +3695,18 @@ export function LibraryPage() {
         </div>
       ) : null}
 
+      {trashProject ? (
+        <TrashProjectDialog
+          name={trashProject.name}
+          note={trashProject.note}
+          onCancel={() => setTrashProject(null)}
+          onConfirm={() => {
+            setTrashProject(null)
+            void deleteProjectFolder(trashProject.name)
+          }}
+        />
+      ) : null}
+
       {mergeConfirm ? (
         <div
           className="modal-backdrop"
@@ -3661,6 +3733,7 @@ export function LibraryPage() {
                   {mergeConfirm.to}”, and “{mergeConfirm.from}” is removed.
                 </>
               )}
+              {mergeNote ? ` ${mergeNote}` : null}
             </p>
             <div className="modal-actions">
               <button type="button" className="btn" onClick={() => setMergeConfirm(null)}>
@@ -3884,15 +3957,18 @@ function SidebarRow({
 function ProjectPane({
   name,
   entries,
+  contents,
   mediaFilters,
   onOpen
 }: {
   name: string
   entries: CaptureRecord[]
+  contents: ProjectContents | undefined
   mediaFilters: LibraryMediaKind[]
   onOpen: (entry: CaptureRecord) => void
 }) {
   const filterEmpty = mediaFilterEmptyLabel(mediaFilters)
+  const inside = contents && insideLabel(contents)
   const countLabel =
     entries.length === 0
       ? (filterEmpty ?? 'No captures')
@@ -3903,12 +3979,19 @@ function ProjectPane({
   return (
     <div className="library-project">
       <div className="library-project__header">
-        <h1 className="library-project__title">{name}</h1>
-        <p className="library-project__count">{countLabel}</p>
+        <div className="library-project__heading">
+          <h1 className="library-project__title">{name}</h1>
+          <p className="library-project__count">{countLabel}</p>
+        </div>
+        <ProjectMenu contents={contents} />
       </div>
       {entries.length === 0 ? (
         <div className="library-project__empty">
-          <p>{filterEmpty ?? 'This project is empty.'}</p>
+          <p>
+            {filterEmpty ??
+              (inside ? 'No captures here' : 'This project is empty.')}
+          </p>
+          {inside ? <p>{inside}</p> : null}
         </div>
       ) : (
         <div className="library-project__grid">

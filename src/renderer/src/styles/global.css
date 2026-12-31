@@ -3736,9 +3736,17 @@ button {
 
 .library-project__header {
   display: flex;
+  align-items: flex-start;
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-md) var(--space-sm);
+}
+
+.library-project__heading {
+  display: flex;
+  flex: 1;
   flex-direction: column;
   gap: var(--space-xxs);
-  padding: var(--space-md) var(--space-md) var(--space-sm);
+  min-width: 0;
 }
 
 .library-project__title {
@@ -3761,7 +3769,9 @@ button {
 .library-project__empty {
   flex: 1;
   display: grid;
-  place-items: center;
+  place-content: center;
+  justify-items: center;
+  gap: var(--space-xs);
   padding: var(--space-lg);
   color: var(--text-secondary);
   font-size: var(--type-body);
@@ -3769,6 +3779,14 @@ button {
 
 .library-project__empty p {
   margin: 0;
+}
+
+.library-project__inside {
+  margin: 0;
+  padding: var(--space-xxs) var(--space-sm-plus) var(--space-xs-plus);
+  color: var(--text-secondary);
+  font-size: var(--type-small);
+  white-space: nowrap;
 }
 
 .library-project__grid {

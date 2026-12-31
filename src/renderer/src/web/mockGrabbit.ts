@@ -21,6 +21,7 @@ import {
   type OrganizeApplyResult,
   type OrganizeProvider,
   type OrganizeSuggestion,
+  type ProjectContents,
   type ReadFileDataUrlResult,
   type RendererRoute,
   type RestoreCaptureRequest,
@@ -464,7 +465,7 @@ function createInitialState(): MockState {
     openAICompatKeyHint: null,
     appleFMAvailable: true,
     captures,
-    projects: ['Brand', 'Grabbit', 'Grabbit Mobile', 'Marketing'],
+    projects: ['Brand', 'Contracts', 'Grabbit', 'Grabbit Mobile', 'Marketing'],
     fileUrls,
     drafts,
     dismissedDraftIds: new Set(),
@@ -519,6 +520,36 @@ function switchMockWorkspace(path: string): void {
   emitHistory()
   emitToTidy()
 }
+/** Sample files that Grabbit does not show, by project. */
+const mockContentsByProject: Record<string, ProjectContents> = {
+  Brand: {
+    otherFiles: 4,
+    otherFilePath: `${MOCK_ROOT}/Brand/Guidelines.pdf`,
+    subfolders: 2,
+    subfolderCaptures: 12,
+    subfolderPath: `${MOCK_ROOT}/Brand/Archive`
+  },
+  Contracts: {
+    otherFiles: 3,
+    otherFilePath: `${MOCK_ROOT}/Contracts/NDA.pdf`,
+    subfolders: 0,
+    subfolderCaptures: 0
+  }
+}
+
+function moveMockContents(from: string, to?: string): void {
+  const moved = mockContentsByProject[from]
+  delete mockContentsByProject[from]
+  if (!moved || !to) return
+  const there = mockContentsByProject[to]
+  mockContentsByProject[to] = {
+    ...moved,
+    otherFiles: moved.otherFiles + (there?.otherFiles ?? 0),
+    subfolders: moved.subfolders + (there?.subfolders ?? 0),
+    subfolderCaptures: moved.subfolderCaptures + (there?.subfolderCaptures ?? 0)
+  }
+}
+
 /** Reads the words out of the sample pictures, as the Mac app does with real ones. */
 function mockContents(capture: CaptureRecord): ImageContents | undefined {
   const url = state.fileUrls.get(capture.path)
@@ -665,6 +696,7 @@ function createMockApi(): Window['grabbit'] {
         historyListeners.delete(cb)
       }
     },
+    onHistoryFollowed: () => () => {},
     libraryBrowse: async (relativePath, view): Promise<LibraryBrowseResult> => {
       const normalized = (relativePath || '').replace(/^\/+|\/+$/g, '')
       const primary = (view || 'all') as LibraryPrimaryView
@@ -702,6 +734,7 @@ function createMockApi(): Window['grabbit'] {
       unread: 0
     }),
     libraryListProjects: async () => [...state.projects],
+    libraryProjectContents: async () => ({ ...mockContentsByProject }),
     libraryCreateProject: async (name) => {
       const trimmed = name.trim()
       if (!trimmed || sameCI(trimmed, 'None')) return { ok: false, reason: 'invalid' }
@@ -712,6 +745,7 @@ function createMockApi(): Window['grabbit'] {
     libraryRenameProject: async (from, to) => {
       const nextName = to.trim()
       if (!nextName || !state.projects.some((p) => sameCI(p, from))) return { ok: false }
+      moveMockContents(from, nextName)
       state.projects = state.projects
         .filter((p) => !sameCI(p, from))
         .concat(nextName)
@@ -731,6 +765,7 @@ function createMockApi(): Window['grabbit'] {
       const target = to.trim()
       if (!target) return { ok: false }
       ensureProject(target)
+      moveMockContents(from, target)
       state.projects = state.projects.filter((p) => !sameCI(p, from))
       state.captures = state.captures.map((c) => {
         if (!c.projectTag || !sameCI(c.projectTag, from)) return c
@@ -744,6 +779,7 @@ function createMockApi(): Window['grabbit'] {
       return { ok: true, from, to: target, remaps: [] }
     },
     libraryDeleteProject: async (name) => {
+      moveMockContents(name)
       const removedIds = state.captures
         .filter((c) => c.projectTag && sameCI(c.projectTag, name))
         .map((c) => c.id)

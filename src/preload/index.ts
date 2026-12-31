@@ -1,7 +1,14 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC } from '../shared/ipc'
 import { videoUrl } from '../shared/mediaFiles'
-import type { AiStatus, LibrarySearchResult, TrimVideoResult, Workspace } from '../shared/types'
+import type {
+  AiStatus,
+  FinderChanges,
+  LibrarySearchResult,
+  ProjectContents,
+  TrimVideoResult,
+  Workspace
+} from '../shared/types'
 
 const api = {
   settingsGet: () => ipcRenderer.invoke(IPC.settingsGet),
@@ -21,11 +28,20 @@ const api = {
       ipcRenderer.removeListener(IPC.historyChanged, listener)
     }
   },
+  onHistoryFollowed: (cb: (changes: FinderChanges) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, changes: FinderChanges) => cb(changes)
+    ipcRenderer.on(IPC.historyFollowed, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC.historyFollowed, listener)
+    }
+  },
   libraryBrowse: (relativePath: string, view: string) =>
     ipcRenderer.invoke(IPC.libraryBrowse, relativePath, view),
   librarySearch: (query: string): Promise<LibrarySearchResult> =>
     ipcRenderer.invoke(IPC.librarySearch, query),
   libraryListProjects: () => ipcRenderer.invoke(IPC.libraryListProjects),
+  libraryProjectContents: (): Promise<Record<string, ProjectContents>> =>
+    ipcRenderer.invoke(IPC.libraryProjectContents),
   libraryCreateProject: (name: string) => ipcRenderer.invoke(IPC.libraryCreateProject, name),
   libraryRenameProject: (from: string, to: string) =>
     ipcRenderer.invoke(IPC.libraryRenameProject, from, to),

@@ -57,6 +57,7 @@ import {
   updateCapture
 } from './storage/history'
 import { browseLibraryFolder, listProjectFolders, stableId } from './storage/libraryBrowser'
+import { listProjectContents } from './storage/projectContents'
 import { resolveDestination } from './storage/destination'
 import { knownContents } from './storage/imageContents'
 import { restartLibraryWatch } from './storage/libraryWatch'
@@ -179,6 +180,7 @@ export function registerIpc(): void {
     return { matches: searchCaptures(String(query ?? ''), searchable), unread }
   })
   ipcMain.handle(IPC.libraryListProjects, () => listProjectFolders())
+  ipcMain.handle(IPC.libraryProjectContents, () => listProjectContents())
   ipcMain.handle(IPC.libraryCreateProject, (_e, name: string) => {
     const result = createProject(name)
     if (result.ok) refreshTrayMenu()
