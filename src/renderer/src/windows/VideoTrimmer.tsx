@@ -1,29 +1,31 @@
 import {
   useEffect,
+  useImperativeHandle,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
-  type PointerEvent as ReactPointerEvent
+  type PointerEvent as ReactPointerEvent,
+  type Ref
 } from 'react'
-import { canTrimVideo } from '../../../shared/mediaFiles'
 import {
   formatTrimTime,
   isWholeVideo,
   moveTrimEnd,
   type TrimRange
 } from '../../../shared/trimRange'
-import { PauseIcon, PlayIcon, ScissorsIcon } from '../design/Icons'
+import { PauseIcon, PlayIcon } from '../design/Icons'
+import type { MediaToolHandle } from './ImageCropper'
 
 /** The open video, with a trim tool. Trimming saves over the video; main keeps the original. */
 export function VideoTrimmer({
+  ref,
   captureId,
-  path,
   videoUrl,
   posterUrl,
   onSaved
 }: {
+  ref?: Ref<MediaToolHandle>
   captureId: string
-  path: string
   videoUrl: string
   posterUrl: string | null
   onSaved: () => void
@@ -46,7 +48,7 @@ export function VideoTrimmer({
   }
 
   const begin = () => {
-    if (!duration) return
+    if (!duration || range) return
     videoRef.current?.pause()
     setError(false)
     setRange({ start: 0, end: duration })
@@ -107,8 +109,9 @@ export function VideoTrimmer({
     return () => cancelAnimationFrame(frame)
   }, [isTrimming, playing, end])
 
-  const actionsRef = useRef({ cancel, save, togglePlay })
-  actionsRef.current = { cancel, save, togglePlay }
+  const actionsRef = useRef({ begin, cancel, save, togglePlay })
+  actionsRef.current = { begin, cancel, save, togglePlay }
+  useImperativeHandle(ref, () => ({ begin: () => actionsRef.current.begin() }), [])
 
   useEffect(() => {
     if (!isTrimming) return
@@ -197,65 +200,58 @@ export function VideoTrimmer({
         />
       </div>
 
-      <div className="media-tool__bar">
-        {error ? (
-          <span className="media-tool__error" role="alert">
-            Couldn’t trim this video. It hasn’t changed.
-          </span>
-        ) : null}
-        {range ? (
-          <>
-            <button
-              type="button"
-              className="btn-icon"
-              aria-label={playing ? 'Pause' : 'Play'}
-              disabled={saving}
-              onClick={togglePlay}
-            >
-              {playing ? <PauseIcon /> : <PlayIcon />}
-            </button>
-            <div
-              className="trim-track"
-              ref={trackRef}
-              onPointerDown={(e) => {
-                if (e.button !== 0) return
-                e.currentTarget.setPointerCapture(e.pointerId)
-                seek(timeAt(e.clientX))
-              }}
-              onPointerMove={(e) => {
-                if (isHeld(e)) seek(timeAt(e.clientX))
-              }}
-            >
-              <div
-                className="trim-kept"
-                style={{ left: percent(range.start), right: percent(duration - range.end) }}
-              />
-              <div className="trim-playhead" style={{ left: percent(time) }} />
-              {handle('start', 'Start')}
-              {handle('end', 'End')}
-            </div>
-            <span className="trim-time">
-              {formatTrimTime(range.start)} – {formatTrimTime(range.end)}
+      {range ? (
+        <div className="media-tool__bar">
+          {error ? (
+            <span className="media-tool__error" role="alert">
+              Couldn’t trim this video. It hasn’t changed.
             </span>
-            <button type="button" className="btn compact" disabled={saving} onClick={cancel}>
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="btn compact primary"
-              disabled={!canSave}
-              onClick={() => void save()}
-            >
-              {saving ? 'Saving…' : 'Save'}
-            </button>
-          </>
-        ) : canTrimVideo(path) ? (
-          <button type="button" className="btn compact" disabled={!duration} onClick={begin}>
-            <ScissorsIcon />
-            Trim
+          ) : null}
+          <button
+            type="button"
+            className="btn-icon"
+            aria-label={playing ? 'Pause' : 'Play'}
+            disabled={saving}
+            onClick={togglePlay}
+          >
+            {playing ? <PauseIcon /> : <PlayIcon />}
           </button>
-        ) : null}
-      </div>
+          <div
+            className="trim-track"
+            ref={trackRef}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return
+              e.currentTarget.setPointerCapture(e.pointerId)
+              seek(timeAt(e.clientX))
+            }}
+            onPointerMove={(e) => {
+              if (isHeld(e)) seek(timeAt(e.clientX))
+            }}
+          >
+            <div
+              className="trim-kept"
+              style={{ left: percent(range.start), right: percent(duration - range.end) }}
+            />
+            <div className="trim-playhead" style={{ left: percent(time) }} />
+            {handle('start', 'Start')}
+            {handle('end', 'End')}
+          </div>
+          <span className="trim-time">
+            {formatTrimTime(range.start)} – {formatTrimTime(range.end)}
+          </span>
+          <button type="button" className="btn compact" disabled={saving} onClick={cancel}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn compact primary"
+            disabled={!canSave}
+            onClick={() => void save()}
+          >
+            {saving ? 'Saving…' : 'Save'}
+          </button>
+        </div>
+      ) : null}
     </div>
   )
 }

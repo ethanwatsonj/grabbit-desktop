@@ -71,7 +71,8 @@ import {
   type LibraryChatMergeNotice,
   type LibraryChatRequest
 } from './LibraryChatPanel'
-import { ImageCropper } from './ImageCropper'
+import { canTrimVideo } from '../../../shared/mediaFiles'
+import { ImageCropper, type MediaToolHandle } from './ImageCropper'
 import { VideoTrimmer } from './VideoTrimmer'
 
 /* ───────────────────────── constants / small helpers ───────────────────────── */
@@ -3994,6 +3995,7 @@ function PreviewPane({
     allowDownload: true,
     fullResolution: true
   })
+  const mediaToolRef = useRef<MediaToolHandle>(null)
   const video = usePlayableVideo(isVideo ? entry : null)
   const { url: mediaUrl, unavailable: mediaUnavailable } = isVideo ? video : image
   const { url: posterUrl } = useFileDataUrl(
@@ -4149,6 +4151,13 @@ function PreviewPane({
             >
               {({ close }) => (
                 <>
+                  {mediaUrl && (!isVideo || canTrimVideo(entry.path)) ? (
+                    <SoftDropdownRow
+                      title={isVideo ? 'Trim' : 'Crop'}
+                      onSelect={() => mediaToolRef.current?.begin()}
+                      onRequestClose={close}
+                    />
+                  ) : null}
                   <SoftDropdownRow
                     title="Tidy manually"
                     onSelect={onTidy}
@@ -4203,8 +4212,8 @@ function PreviewPane({
         {isVideo ? (
           mediaUrl ? (
             <VideoTrimmer
+              ref={mediaToolRef}
               captureId={entry.id}
-              path={entry.path}
               videoUrl={mediaUrl}
               posterUrl={posterUrl}
               onSaved={onEdited}
@@ -4215,7 +4224,12 @@ function PreviewPane({
             previewLoading
           )
         ) : mediaUrl ? (
-          <ImageCropper captureId={entry.id} imageUrl={mediaUrl} onSaved={onEdited} />
+          <ImageCropper
+            ref={mediaToolRef}
+            captureId={entry.id}
+            imageUrl={mediaUrl}
+            onSaved={onEdited}
+          />
         ) : (
           previewLoading
         )}

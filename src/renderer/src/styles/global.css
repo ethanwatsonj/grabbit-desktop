@@ -2157,6 +2157,8 @@ button {
 .crop-box {
   position: absolute;
   outline: 1.5px solid var(--blue-700);
+  /* Inside the box, so it shows when the box is the whole picture. */
+  outline-offset: -1.5px;
   /* Dims everything outside the crop. */
   box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.45);
   cursor: move;
@@ -2219,23 +2221,23 @@ button {
 }
 
 .crop-handle.is-nw {
-  border-top: 3px solid #fff;
-  border-left: 3px solid #fff;
+  border-top: 3px solid var(--blue-700);
+  border-left: 3px solid var(--blue-700);
 }
 
 .crop-handle.is-ne {
-  border-top: 3px solid #fff;
-  border-right: 3px solid #fff;
+  border-top: 3px solid var(--blue-700);
+  border-right: 3px solid var(--blue-700);
 }
 
 .crop-handle.is-sw {
-  border-bottom: 3px solid #fff;
-  border-left: 3px solid #fff;
+  border-bottom: 3px solid var(--blue-700);
+  border-left: 3px solid var(--blue-700);
 }
 
 .crop-handle.is-se {
-  border-right: 3px solid #fff;
-  border-bottom: 3px solid #fff;
+  border-right: 3px solid var(--blue-700);
+  border-bottom: 3px solid var(--blue-700);
 }
 
 .trim-track {

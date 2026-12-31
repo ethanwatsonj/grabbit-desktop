@@ -1,9 +1,11 @@
 import {
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
-  type PointerEvent as ReactPointerEvent
+  type PointerEvent as ReactPointerEvent,
+  type Ref
 } from 'react'
 import {
   CROP_HANDLES,
@@ -15,17 +17,23 @@ import {
   type Rect,
   type Size
 } from '../../../shared/cropRect'
-import { CropIcon } from '../design/Icons'
+
+/** Starts crop or trim on the open file, from the preview's menu. */
+export interface MediaToolHandle {
+  begin: () => void
+}
 
 /** Smallest crop, in points on screen. */
 const MIN_CROP = 20
 
 /** The open picture, with a crop tool. Cropping saves over the picture; main keeps the original. */
 export function ImageCropper({
+  ref,
   captureId,
   imageUrl,
   onSaved
 }: {
+  ref?: Ref<MediaToolHandle>
   captureId: string
   imageUrl: string
   onSaved: () => void
@@ -57,7 +65,7 @@ export function ImageCropper({
   const canSave = Boolean(crop && picture && !isWholePicture(crop, picture)) && !saving
 
   const begin = () => {
-    if (!picture) return
+    if (!picture || crop) return
     setError(false)
     setCrop({ x: 0, y: 0, ...picture })
   }
@@ -93,6 +101,7 @@ export function ImageCropper({
   const actionsRef = useRef({ begin, cancel, save })
   actionsRef.current = { begin, cancel, save }
   const isCropping = crop !== null
+  useImperativeHandle(ref, () => ({ begin: () => actionsRef.current.begin() }), [])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -183,29 +192,26 @@ export function ImageCropper({
         </div>
       </div>
 
-      <div className="media-tool__bar">
-        {error ? <span className="media-tool__error" role="alert">Couldn’t save the crop.</span> : null}
-        {crop ? (
-          <>
-            <button type="button" className="btn compact" disabled={saving} onClick={cancel}>
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="btn compact primary"
-              disabled={!canSave}
-              onClick={() => void save()}
-            >
-              {saving ? 'Saving…' : 'Save'}
-            </button>
-          </>
-        ) : (
-          <button type="button" className="btn compact" disabled={!picture} onClick={begin}>
-            <CropIcon />
-            Crop
+      {crop ? (
+        <div className="media-tool__bar">
+          {error ? (
+            <span className="media-tool__error" role="alert">
+              Couldn’t save the crop.
+            </span>
+          ) : null}
+          <button type="button" className="btn compact" disabled={saving} onClick={cancel}>
+            Cancel
           </button>
-        )}
-      </div>
+          <button
+            type="button"
+            className="btn compact primary"
+            disabled={!canSave}
+            onClick={() => void save()}
+          >
+            {saving ? 'Saving…' : 'Save'}
+          </button>
+        </div>
+      ) : null}
     </div>
   )
 }

@@ -12,7 +12,6 @@ import {
   ChatBubbleIcon as RadixChatBubbleIcon,
   ChevronUpIcon as RadixChevronUpIcon,
   CircleBackslashIcon as RadixCircleBackslashIcon,
-  CropIcon as RadixCropIcon,
   Cross2Icon as RadixCross2Icon,
   CursorTextIcon as RadixCursorTextIcon,
   DotsHorizontalIcon as RadixDotsHorizontalIcon,
@@ -27,7 +26,6 @@ import {
   PlayIcon as RadixPlayIcon,
   PlusIcon as RadixPlusIcon,
   ResetIcon as RadixResetIcon,
-  ScissorsIcon as RadixScissorsIcon,
   TrashIcon as RadixTrashIcon,
   VideoIcon as RadixVideoIcon,
   ViewGridIcon as RadixViewGridIcon,
@@ -134,8 +132,6 @@ export const PauseIcon = createIcon(RadixPauseIcon, 'PauseIcon')
 export const CursorTextIcon = createIcon(RadixCursorTextIcon, 'CursorTextIcon')
 export const LayersIcon = createIcon(RadixLayersIcon, 'LayersIcon')
 export const Pencil2Icon = createIcon(RadixPencil2Icon, 'Pencil2Icon')
-export const CropIcon = createIcon(RadixCropIcon, 'CropIcon')
-export const ScissorsIcon = createIcon(RadixScissorsIcon, 'ScissorsIcon')
 export const TrashIcon = createIcon(RadixTrashIcon, 'TrashIcon')
 export const ExclamationTriangleIcon = createIcon(
   RadixExclamationTriangleIcon,
