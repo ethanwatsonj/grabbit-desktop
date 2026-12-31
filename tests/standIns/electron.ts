@@ -22,6 +22,10 @@ export const shell = {
   showItemInFolder(): void {}
 }
 
+/** No windows are open, and nothing is encrypted. */
+export const BrowserWindow = { getAllWindows: (): never[] => [] }
+export const safeStorage = { isEncryptionAvailable: (): boolean => false }
+
 const noImage = { isEmpty: () => true }
 export const nativeImage = {
   createFromPath: () => noImage,

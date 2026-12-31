@@ -153,6 +153,8 @@ export interface OrganizeSuggestion {
   rationale?: string
   /** Set when vision flags the capture as accidental, blurry, blank, or poorly framed. */
   recommendDiscard?: { reason: string }
+  /** Host of the page in the capture, so Tidy can learn where its captures go. */
+  site?: string
   provider: OrganizeProvider | 'heuristic'
 }
 

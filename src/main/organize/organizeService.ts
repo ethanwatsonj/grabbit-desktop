@@ -31,7 +31,9 @@ import {
   sanitized,
   type VisionOrganizeResult
 } from './shared'
+import { siteInText } from './screenText'
 import { learnedContextFor } from './tidyFeedback'
+import { hostOf } from './tidyLearning'
 import { listProjectFolders, stableId } from '../storage/libraryBrowser'
 import { isVisualFile } from '../../shared/mediaFiles'
 import fs from 'fs'
@@ -152,10 +154,13 @@ export async function suggestOrganize(
   }
 
   const ocr =
-    capture.kind === 'screenshot' && imagePath && pathExists(imagePath) && (!cloudOnly || allowDownload)
+    // A recording's cover is a picture too.
+    imagePath && !isVideoFilePath(imagePath) && pathExists(imagePath) && (!cloudOnly || allowDownload)
       ? await helperOcr(imagePath)
       : ''
-  const sig = capture.windowSignature
+  // macOS screenshots don't say which page they show, but the address bar may be in the picture.
+  const url = capture.windowSignature?.url ?? siteInText(ocr)
+  const sig = url ? { ...capture.windowSignature, url } : capture.windowSignature
   const preferred = settings.organizeProvider
   const preferCloud =
     (preferred === 'gemini' || preferred === 'openAICompat') && cloudKeyReady(preferred)
@@ -169,15 +174,24 @@ export async function suggestOrganize(
     existingProjects
   }
 
-  const learned = learnedContextFor(capture, existingProjects)
+  const learned = learnedContextFor({ ...capture, windowSignature: sig }, existingProjects)
   const organizingStyle = settings.organizingStyle
 
   const finalize = (
     raw: VisionOrganizeResult,
     provider: OrganizeSuggestion['provider'],
     requireGroundedProject = false
-  ): OrganizeSuggestion | null =>
-    finalizeSuggestion({ captureId, raw, provider, signals, requireGroundedProject, learned })
+  ): OrganizeSuggestion | null => {
+    const suggestion = finalizeSuggestion({
+      captureId,
+      raw,
+      provider,
+      signals,
+      requireGroundedProject,
+      learned
+    })
+    return suggestion && { ...suggestion, site: hostOf(url) }
+  }
 
   const fromGemini = async (): Promise<OrganizeSuggestion | null> => {
     const key = resolveCloudKey('gemini')

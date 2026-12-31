@@ -4,12 +4,13 @@ import type { CaptureRecord } from './types'
  * Auto-generated capture basenames that still need a real name.
  * - Grabbit / legacy Screenshot: `Name YYYY-MM-DD HH-MM-SS` (+ optional uniqueness suffix)
  * - macOS Screenshot / Screen Recording: `… YYYY-MM-DD at H.MM.SS AM|PM`
- *   (narrow no-break space before AM/PM is common on recent macOS)
+ *   (narrow no-break space before AM/PM is common on recent macOS; no AM/PM with a
+ *   24-hour clock; ` (2)` for a second display, ` 2` for a copy)
  */
 const DEFAULT_CAPTURE_NAME =
   /^(Grabbit|Screenshot|Snipsnap) \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}( \d+)?$/i
 const MACOS_CAPTURE_NAME =
-  /^(Screenshot|Screen Recording) \d{4}-\d{2}-\d{2} at \d{1,2}\.\d{2}\.\d{2}[\s\u00a0\u202f]*(AM|PM)$/i
+  /^(Screenshot|Screen ?Shot|Screen Recording) \d{4}-\d{2}-\d{2} at \d{1,2}\.\d{2}\.\d{2}([\s\u00a0\u202f]*(AM|PM))?( \(\d+\)| \d+| copy( \d+)?)?$/i
 
 /** UUID (bare or prefixed, e.g. Import-943DAC65-…). */
 const UUID_IN_NAME =

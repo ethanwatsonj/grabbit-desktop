@@ -65,7 +65,7 @@ export function recordTidyOutcome(
     finalName: record.displayName || undefined,
     finalProject: record.projectTag || undefined,
     appName: record.windowSignature?.appName ?? earlier?.appName,
-    host: hostOf(record.windowSignature?.url) ?? earlier?.host
+    host: hostOf(record.windowSignature?.url) ?? original?.site ?? earlier?.host
   }
   store(upsertFeedback(entries.filter((e) => e.captureId !== previousId), entry))
 }
