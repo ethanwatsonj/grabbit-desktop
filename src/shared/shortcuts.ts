@@ -1,48 +1,36 @@
 /** Actions that can be bound to a global Electron accelerator. */
-export const SHORTCUT_ACTIONS = [
-  'grabScreen',
-  'grabRegion',
-  'captureBar',
-  'showLibrary'
-] as const
+export const SHORTCUT_ACTIONS = ['showLibrary'] as const
 
 export type ShortcutAction = (typeof SHORTCUT_ACTIONS)[number]
 
 export type ShortcutMap = Record<ShortcutAction, string | null>
 
-/** Defaults mirror macOS screenshot chords so Grabbit can replace them. */
 export const DEFAULT_SHORTCUTS: ShortcutMap = {
-  grabScreen: 'Command+Shift+3',
-  grabRegion: 'Command+Shift+4',
-  captureBar: 'Command+Shift+5',
   showLibrary: 'Command+7'
 }
 
-export const SHORTCUT_META: Record<
-  ShortcutAction,
-  { label: string; replacesSystem?: boolean }
-> = {
-  grabScreen: { label: 'Grab Screen', replacesSystem: true },
-  grabRegion: { label: 'Grab Region', replacesSystem: true },
-  captureBar: { label: 'Capture Bar', replacesSystem: true },
+export const SHORTCUT_META: Record<ShortcutAction, { label: string }> = {
   showLibrary: { label: 'Show All' }
 }
 
-/** macOS screenshot chords — registering these steals the system shortcuts. */
+/** macOS screenshot chords. Registering one of these takes it away from macOS. */
 export const SYSTEM_SCREENSHOT_ACCELS = new Set([
   'Command+Shift+3',
   'Command+Shift+4',
   'Command+Shift+5'
 ])
 
+/** Settings saved by older versions also hold capture shortcuts, which are ignored. */
 export function mergeShortcuts(partial?: Partial<ShortcutMap> | null): ShortcutMap {
-  return {
-    ...DEFAULT_SHORTCUTS,
-    ...(partial ?? {})
+  const merged = { ...DEFAULT_SHORTCUTS }
+  for (const action of SHORTCUT_ACTIONS) {
+    const saved = partial?.[action]
+    if (saved !== undefined) merged[action] = saved
   }
+  return merged
 }
 
-/** Display tokens for a badge row, e.g. Command+Shift+3 → ['⌘','⇧','3']. */
+/** Display tokens for a badge row, e.g. Command+Shift+7 → ['⌘','⇧','7']. */
 export function acceleratorTokens(accel: string | null | undefined): string[] {
   if (!accel) return []
   const map: Record<string, string> = {

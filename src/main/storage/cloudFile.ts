@@ -51,7 +51,7 @@ export async function getCloudAvailability(filePath: string): Promise<CloudAvail
 
 /**
  * Ensure file contents are on disk. No-op when already local or helper unavailable.
- * Used for explicit open / annotate / copy / organize — never for browse covers.
+ * Used for explicit open / crop / trim / copy / organize — never for browse covers.
  */
 export async function ensureLocalFile(
   filePath: string,

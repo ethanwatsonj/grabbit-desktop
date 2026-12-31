@@ -17,13 +17,8 @@ interface RouteSpec {
 const ROUTES: RouteSpec[] = [
   { id: 'library', label: 'Library', background: 'var(--bg)' },
   { id: 'settings', label: 'Settings', background: 'var(--bg)' },
-  { id: 'annotate', label: 'Annotate', background: '#0b0b0c' },
-  { id: 'video-annotate', label: 'Video Annotate', background: '#0b0b0c' },
   { id: 'onboarding', label: 'Onboarding', width: 480, height: 560, background: '#121214', backdrop: true },
-  { id: 'capture-bar', label: 'Capture Bar', width: 533, height: 168, background: 'transparent', backdrop: true },
   { id: 'toast', label: 'Toast', width: 280, height: 160, background: 'transparent', backdrop: true },
-  { id: 'window-pick', label: 'Window Picker', width: 640, height: 480, background: 'transparent', backdrop: true },
-  { id: 'region', label: 'Region Overlay', background: 'transparent', backdrop: true },
   { id: 'kitchen-sink', label: 'Kitchen Sink', background: 'var(--bg)' }
 ]
 

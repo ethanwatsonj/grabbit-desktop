@@ -5,8 +5,6 @@ import os from 'node:os'
 import path from 'node:path'
 import { after, beforeEach, test } from 'node:test'
 import {
-  addCaptureFile,
-  CaptureNotSavedError,
   deleteCapture,
   deleteProject,
   importImageFiles,
@@ -163,25 +161,6 @@ test('undo keeps a new file that took the name', async () => {
   assert.deepEqual(contents(library), ['first', 'the second one'])
 })
 
-test('captures taken in the same second are both kept', () => {
-  const source = path.join(sandbox, 'shot.png')
-  for (const content of ['first', 'second']) {
-    fs.writeFileSync(source, content)
-    addCaptureFile({ kind: 'screenshot', sourcePath: source, displayName: 'Shot.png' })
-  }
-  assert.deepEqual(contents(library), ['first', 'second'])
-})
-
-test('a capture that can not be saved is kept somewhere else', () => {
-  put('Blocked', 'a file where the folder should be')
-  const source = path.join(sandbox, 'shot.png')
-  fs.writeFileSync(source, 'shot')
-  assert.throws(
-    () => addCaptureFile({ kind: 'screenshot', sourcePath: source, projectTag: 'Blocked' }),
-    (err) => err instanceof CaptureNotSavedError && fs.readFileSync(err.keptAt, 'utf8') === 'shot'
-  )
-})
-
 test('importing never replaces a file', () => {
   put('a.png', 'mine')
   const outside = path.join(sandbox, 'a.png')
@@ -191,7 +170,7 @@ test('importing never replaces a file', () => {
   assert.equal(fs.readFileSync(outside, 'utf8'), 'theirs')
 })
 
-/** Save an edit the way the annotator does. */
+/** Save an edit the way crop does. */
 const edit = (file: string, content: string): string =>
   replaceKeepingOriginal(file, Buffer.from(content), originalsDir())
 
@@ -305,6 +284,23 @@ test('a failed save leaves the current version and the original', (t) => {
   assert.deepEqual(keptVersions(), ['edit 1', 'edit 1', 'original'])
 })
 
+test('a trimmed video keeps only its original and the current version', () => {
+  const file = put('clip.mov', 'original')
+  const trimmed = path.join(sandbox, 'trimmed.mov')
+  // More than one part, to check that parts are put back together in order.
+  const big = Buffer.alloc(9 * 1024 * 1024, 'long video ')
+  for (const content of [big, Buffer.from('shorter')]) {
+    fs.writeFileSync(trimmed, content)
+    replaceKeepingOriginal(file, { file: trimmed }, originalsDir())
+    assert.ok(fs.readFileSync(file).equals(content))
+    assert.deepEqual(keptVersions(), ['original'])
+  }
+  fs.writeFileSync(trimmed, '')
+  assert.throws(() => replaceKeepingOriginal(file, { file: trimmed }, originalsDir()))
+  assert.throws(() => replaceKeepingOriginal(file, { file: '/nowhere' }, originalsDir()))
+  assert.equal(read('clip.mov'), 'shorter')
+})
+
 test('a picture is never emptied', () => {
   const file = put('a.png', 'original')
   assert.throws(() => edit(file, ''))
@@ -391,7 +387,7 @@ test('no file is lost in thousands of random actions', async () => {
       const captures = listCaptures()
       const id = captures.length ? pick(captures).id : 'none'
       const action = pick([
-        'rename', 'move', 'merge', 'renameProject', 'trash', 'undo', 'add', 'import', 'trashProject'
+        'rename', 'move', 'merge', 'renameProject', 'trash', 'undo', 'import', 'trashProject'
       ] as const)
       const label = `seed ${seed}, step ${step}: ${action}`
       if (action === 'rename') renameCaptureFile(id, pick(names))
@@ -404,12 +400,11 @@ test('no file is lost in thousands of random actions', async () => {
       }
       if (action === 'undo' && undo.length) await restoreCapture(undo.pop()!)
       if (action === 'trashProject' && random(4) === 0) await deleteProject(pick(projects))
-      if (action === 'add' || action === 'import') {
+      if (action === 'import') {
         const source = path.join(sandbox, 'a.png')
         fs.writeFileSync(source, label)
         known.push(label)
-        if (action === 'import') importImageFiles([{ path: source }])
-        else addCaptureFile({ kind: 'screenshot', sourcePath: source, displayName: 'a.png' })
+        importImageFiles([{ path: source }])
       }
 
       const trashed = contents(trash)
@@ -430,9 +425,7 @@ test('no file is lost in thousands of random actions', async () => {
 test('nothing else in the app deletes, moves or overwrites files', () => {
   /** Calls outside safeFiles.ts. Each only touches Grabbit's own files, never a capture. */
   const allowed: Record<string, string[]> = {
-    'src/main/capture/captureService.ts': ['writeFileSync', 'writeFileSync', 'writeFileSync'], // temp files
-    'src/main/capture/recordingService.ts': ['writeFileSync'], // temp cover
-    'src/main/ipc.ts': ['writeFileSync', 'writeFileSync'], // temp recording, cover
+    'src/main/ipc.ts': ['writeFileSync'], // cover
     'src/main/organize/tidyFeedback.ts': ['writeFileSync'],
     'src/main/organize/toTidyQueue.ts': ['writeFileSync'],
     'src/main/storage/history.ts': ['trashItem', 'writeFileSync'], // moveToTrash, behind assertMayTrash; cover
@@ -460,7 +453,7 @@ test('nothing else in the app deletes, moves or overwrites files', () => {
   scan('src')
   assert.deepEqual(found, allowed, 'Use src/main/storage/safeFiles.ts to change files')
 
-  // The Mac helper may trash, and write the screenshot it was asked for. Never delete.
+  // The Mac helper may trash, and write a trimmed copy to a new file. Never delete.
   const swift = fs.readdirSync('native/helper/Sources').filter((f) => f.endsWith('.swift'))
   for (const file of swift) {
     const source = fs.readFileSync(path.join('native/helper/Sources', file), 'utf8')

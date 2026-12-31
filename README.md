@@ -1,8 +1,8 @@
 # grabbit-desktop (Electron)
 
-A free, native-feel macOS capture tool — screenshots, screen recording, annotations, Capture Library, and Tidy.
+A free, native-feel macOS organizer for screenshots, recordings and images: a Library, and Tidy to name and file what lands in it. macOS takes the captures; Grabbit crops, trims and organizes them.
 
-This repo’s **product on `main` is Electron** (Vite + React + TypeScript), with a **Swift/macOS helper** for ScreenCaptureKit, Vision OCR, and frontmost-window metadata.
+This repo’s **product on `main` is Electron** (Vite + React + TypeScript), with a **Swift/macOS helper** for Vision OCR and lossless video trimming.
 
 ## SwiftUI archive
 
@@ -22,7 +22,7 @@ git checkout archive/swiftui
 
 ## Requirements
 
-- macOS 13+ (helper uses ScreenCaptureKit; Apple FM parity targets newer macOS)
+- macOS 13+ (Apple FM parity targets newer macOS)
 - Node.js 20+
 - Xcode / Swift toolchain (for `native/helper`)
 
@@ -50,9 +50,8 @@ The app is menu-bar only (`LSUIElement`) — look for the rabbit / tray icon.
 
 On first launch, onboarding walks through:
 
-1. **Screen Recording** — screenshots and recordings
-2. **Accessibility** — global keyboard shortcuts (grant **Grabbit**, not node / Electron / the helper)
-3. **Save folder** — where captures are written. Connect more folders and switch between them in Settings → General; Grabbit works in one at a time.
+1. **Accessibility** — global keyboard shortcuts (grant **Grabbit**, not node / Electron / the helper)
+2. **Save folder** — the folder Grabbit organizes. Connect more folders and switch between them in Settings → General; Grabbit works in one at a time.
 
 In local/dev, `npm run dev` / `make dev` rebrands Electron as `Grabbit.app` (bundle id `ewew.design.grabbit-desktop`) so System Settings lists **Grabbit**. Prefer that over a VS Code Node launch when granting Accessibility. If an old **node** or **Electron** toggle is still enabled, remove it, open Accessibility prefs from the app, and enable **Grabbit**.
 
@@ -60,18 +59,20 @@ In local/dev, `npm run dev` / `make dev` rebrands Electron as `Grabbit.app` (bun
 
 | Shortcut | Action |
 |----------|--------|
-| ⌘⇧3 | Grab full screen |
-| ⌘⇧4 | Grab region |
-| ⌘⇧5 | Capture Bar |
 | ⌘7 | Show All (Capture Library) |
 | ⌘, | Settings |
-| Esc | Stop recording |
+
+## Taking captures
+
+Grabbit has no capture tools of its own. To send macOS screenshots and recordings to it, press ⌘⇧5, choose Options → Other Location, and pick your Grabbit folder. The built-in capture, recording and annotation code is at the tag `snapshot-2026-12-31`.
+
+Crop and trim keep the first original in `~/Library/Application Support/Grabbit/Originals`. Trim works on .mov, .mp4 and .m4v.
 
 ## Architecture
 
 - **Electron main** — tray, shortcuts, IPC, history, settings, Gemini + OpenAI-compatible BYOK (`safeStorage`)
-- **React renderers** — library, settings, annotate, video annotate, capture bar, region/window overlays, toast, onboarding
-- **`grabbit-helper`** — ScreenCaptureKit screenshots, Vision OCR, frontmost window signature; Apple FM hook point
+- **React renderers** — library (with crop and trim), settings, toast, onboarding
+- **`grabbit-helper`** — Vision OCR, lossless video trim; Apple FM hook point
 
 History continues to use `~/Library/Application Support/Grabbit/` so existing manifests and destination mirrors migrate from the Swift app.
 

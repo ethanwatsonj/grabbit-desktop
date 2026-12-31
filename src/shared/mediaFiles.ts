@@ -42,6 +42,28 @@ export function isVisualFile(filePath: string): boolean {
   return IMAGE_EXTS.has(ext) || VIDEO_EXTS.has(ext)
 }
 
+/** Containers the Mac helper can trim. */
+export function canTrimVideo(filePath: string): boolean {
+  return ['.mov', '.mp4', '.m4v'].includes(extOf(filePath))
+}
+
+export function videoMimeType(filePath: string): string {
+  const types: Record<string, string> = {
+    '.webm': 'video/webm',
+    '.mov': 'video/quicktime',
+    '.avi': 'video/x-msvideo',
+    '.mkv': 'video/x-matroska'
+  }
+  return types[extOf(filePath)] ?? 'video/mp4'
+}
+
+export const VIDEO_SCHEME = 'grabbit-video'
+
+/** Address a window can play a capture from. Change `version` to load the file again. */
+export function videoUrl(captureId: string, version: number): string {
+  return `${VIDEO_SCHEME}://capture/${encodeURIComponent(captureId)}?v=${version}`
+}
+
 export function isMediaFile(filePath: string): boolean {
   return isVisualFile(filePath) || AUDIO_EXTS.has(extOf(filePath))
 }

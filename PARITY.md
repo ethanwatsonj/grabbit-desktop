@@ -1,5 +1,7 @@
 # Parity checklist (Swift archive → Electron)
 
+> **2026-12-31:** capture, recording and annotation were removed on purpose (code at tag `snapshot-2026-12-31`). Items about them below no longer apply.
+
 Reference: `archive/swiftui/` · branch `archive/swiftui` · tag `swiftui-archive`
 
 ## Design system

@@ -4,7 +4,6 @@ import { needsTidying } from '../../../shared/needsTidying'
 import { DEFAULT_SHORTCUTS, mergeShortcuts } from '../../../shared/shortcuts'
 import {
   OPENAI_COMPAT_DEFAULTS,
-  type AnnotatePayload,
   type AppSettings,
   type CaptureLocationSnapshot,
   type CaptureRecord,
@@ -219,7 +218,7 @@ function createInitialState(): MockState {
   const imgMobile = makePosterSvg('#0ea5e9', '#6366f1', 'iOS Capture Sheet', 'Quick tag and share flow')
   const imgWire = makeWireframeSvg('Onboarding Split Layout')
   const imgRevenue = makeDashboardSvg('#16a34a', 'Workspace Usage', 'Weekly active teams')
-  const imgToast = makePosterSvg('#14b8a6', '#0f766e', 'Saved to Grabbit', 'Click to annotate')
+  const imgToast = makePosterSvg('#14b8a6', '#0f766e', 'Saved to Grabbit', 'Nice work')
   const imgDockCrop = svgDataUrl(`
 <svg xmlns="http://www.w3.org/2000/svg" width="320" height="168" viewBox="0 0 320 168">
   <rect width="320" height="168" fill="#c7c9cc"/>
@@ -448,8 +447,6 @@ function createInitialState(): MockState {
       openAICompatModel: OPENAI_COMPAT_DEFAULTS.model,
       libraryWidth: 1100,
       libraryHeight: 740,
-      recordingBackground: 'warm',
-      micEnabledDefault: false,
       libraryGroupBy: 'project',
       libraryMediaFilter: [],
       librarySidebarWidth: 268,
@@ -524,7 +521,6 @@ const historyListeners = new Set<() => void>()
 const toTidyListeners = new Set<(snapshot: ToTidySnapshot) => void>()
 const libraryChatListeners = new Set<(threads: LibraryChatThreadSummary[]) => void>()
 const routeListeners = new Set<(route: string) => void>()
-const recordStopListeners = new Set<() => void>()
 const noticeListeners = new Set<(message: string) => void>()
 
 function emitNotice(message: string): void {
@@ -837,56 +833,33 @@ function createMockApi(): Window['grabbit'] {
       return imported
     },
     getPathForFile: () => '',
-    captureFullscreen: async () => {
-      emitNotice('Fullscreen capture is mocked in browser preview')
-      return null
-    },
-    captureRegion: async () => {
-      navigateTo('region')
-      return null
-    },
-    captureWindow: async () => {
-      navigateTo('window-pick')
-      return null
-    },
-    captureBarShow: async () => navigateTo('capture-bar'),
-    listWindows: async () => [
-      { id: 'win-1', name: 'Cursor — grabbit-desktop' },
-      { id: 'win-2', name: 'Figma — Grabbit Design System' },
-      { id: 'win-3', name: 'Safari — Pricing Reference' },
-      { id: 'win-4', name: 'Terminal — zsh' }
-    ],
-    recordStart: async () => {
-      emitNotice('Screen recording is mocked in browser preview')
-      return { ok: false }
-    },
-    recordStop: async () => null,
-    recordStatus: async () => ({ active: false }),
-    recordTempPath: async () => '/tmp/grabbit-preview.webm',
-    recordWriteAndFinalize: async () => null,
-    annotateOpen: async (id) => {
-      const item = state.captures.find((c) => c.id === id)
-      if (!item) return false
-      const payload: AnnotatePayload = { captureId: item.id, path: item.path, kind: item.kind }
-      navigateTo(item.kind === 'recording' ? 'video-annotate' : 'annotate', payload)
-      return true
-    },
-    annotateSave: async (id, dataUrl) => {
+    imageSaveCrop: async (id, dataUrl) => {
       const item = state.captures.find((c) => c.id === id)
       if (!item) return false
       state.fileUrls.set(item.path, dataUrl)
+      if (item.thumbnailPath) state.fileUrls.set(item.thumbnailPath, dataUrl)
       emitHistory()
-      emitNotice('Saved annotation in preview memory')
       return true
     },
+    videoTrim: async () => {
+      emitNotice('Trimming needs the Mac app')
+      return { ok: false, reason: 'failed' }
+    },
+    videoUrl: (id) => {
+      const item = state.captures.find((c) => c.id === id)
+      return (item && state.fileUrls.get(item.path)) ?? ''
+    },
+    systemScreenshotOpen: async () => {
+      emitNotice('Opens the macOS screenshot bar in the Mac app')
+      return true
+    },
+    onLibraryOpenRequested: () => () => undefined,
+    libraryTakeOpenRequest: async () => null,
     libraryShow: async () => navigateTo('library'),
     settingsShow: async () => navigateTo('settings'),
     kitchenSinkShow: async () => navigateTo('kitchen-sink'),
     kitchenSinkToast: async (message, withAction) => {
       const payload: ToastPayload = {
-        captureId: '',
-        path: '',
-        kind: 'screenshot',
         message,
         actionTitle: withAction ? 'Open' : undefined
       }
@@ -898,9 +871,7 @@ function createMockApi(): Window['grabbit'] {
       navigateTo('library')
       return { ...state.settings }
     },
-    permissionsScreen: async () => true,
     permissionsAccessibility: async () => true,
-    permissionsOpenScreen: async () => emitNotice('System Settings is mocked in browser preview'),
     permissionsOpenAccessibility: async () =>
       emitNotice('System Settings is mocked in browser preview'),
     aiStatus: async () => ({
@@ -910,7 +881,7 @@ function createMockApi(): Window['grabbit'] {
       openAICompatKeyHint: state.openAICompatKeyHint,
       appleFMAvailable: state.appleFMAvailable,
       provider: state.settings.organizeProvider,
-      helper: { available: true, screenTrusted: true, accessibilityTrusted: true }
+      helper: { available: true, accessibilityTrusted: true }
     }),
     aiConnectGemini: async (key) => {
       state.geminiConnected = Boolean(key?.trim())
@@ -1188,53 +1159,20 @@ function createMockApi(): Window['grabbit'] {
         toTidyListeners.delete(cb as (snapshot: ToTidySnapshot) => void)
       }
     },
-    toastOpenAnnotate: async (id) => {
-      const target = state.captures.find((c) => c.id === id) ?? state.captures[0]
-      if (!target) return
-      navigateTo('annotate', {
-        captureId: target.id,
-        path: target.path,
-        kind: target.kind
-      } satisfies AnnotatePayload)
-    },
     toastDismiss: async () => {
       // Keep the standalone #/toast route visible after its 6s auto-dismiss timer.
       if (currentHashRoute() === 'toast') return
       emitNotice('Toast dismissed')
     },
-    regionSelected: (region) => emitNotice(`Region selected: ${JSON.stringify(region)}`),
-    regionCancel: () => emitNotice('Region selection cancelled'),
-    windowSelected: async (sourceId) => {
-      emitNotice(`Window selected: ${sourceId}`)
-      return null
-    },
-    windowCancel: () => emitNotice('Window picker cancelled'),
     helperStatus: async () => ({
       available: true,
-      screenTrusted: true,
       accessibilityTrusted: true,
       appleFMAvailable: state.appleFMAvailable
     }),
     getRoutePayload: async () => {
       const route = currentHashRoute()
       if (state.routePayloads[route] !== undefined) return state.routePayloads[route]
-      const sample = state.captures[3] ?? state.captures[0]
-      if (!sample) return null
-      if (route === 'annotate' || route === 'video-annotate') {
-        return {
-          captureId: sample.id,
-          path: sample.path,
-          kind: route === 'video-annotate' ? 'recording' : 'screenshot'
-        } satisfies AnnotatePayload
-      }
-      if (route === 'toast') {
-        return {
-          captureId: sample.id,
-          path: sample.path,
-          kind: 'screenshot',
-          thumbnailDataUrl: state.fileUrls.get(sample.path)
-        } satisfies ToastPayload
-      }
+      if (route === 'toast') return { message: 'Moved to Grabbit' } satisfies ToastPayload
       return null
     },
     readFileDataUrl: async (filePath): Promise<ReadFileDataUrlResult> => {
@@ -1249,12 +1187,6 @@ function createMockApi(): Window['grabbit'] {
     }),
     ensureLocal: async () => ({ ok: true, state: 'local', downloaded: false }),
     quit: async () => emitNotice('Quit is disabled in browser preview'),
-    onRecordRequestStop: (cb) => {
-      recordStopListeners.add(cb)
-      return () => {
-        recordStopListeners.delete(cb)
-      }
-    },
     onRouteNavigate: (cb) => {
       routeListeners.add(cb)
       return () => {

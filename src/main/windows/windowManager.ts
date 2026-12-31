@@ -1,13 +1,14 @@
 import { BrowserWindow, app, screen, shell } from 'electron'
 import path from 'path'
-import type { AnnotatePayload, RendererRoute, ToastPayload } from '../../shared/types'
+import type { RendererRoute, ToastPayload } from '../../shared/types'
+import { IPC } from '../../shared/ipc'
 import { getSettings, setSettings } from '../storage/settings'
 
 const routePayloads = new Map<number, unknown>()
 const windows = new Map<string, BrowserWindow>()
 
-let trayRecording = false
-let onTrayRecording: ((active: boolean) => void) | null = null
+/** Capture to open in the library, until the library asks for it. */
+let openRequest: string | null = null
 
 /**
  * Mirrors Swift AppDockPresentation: accessory (menu-bar only) by default;
@@ -31,19 +32,6 @@ function hideFromDockIfNeeded(): void {
   if (process.platform !== 'darwin') return
   if (isLibraryPresented()) return
   app.dock?.hide()
-}
-
-export function setTrayRecordingHandler(handler: (active: boolean) => void): void {
-  onTrayRecording = handler
-}
-
-export function updateTrayRecording(active: boolean): void {
-  trayRecording = active
-  onTrayRecording?.(active)
-}
-
-export function isTrayRecording(): boolean {
-  return trayRecording
 }
 
 function preloadPath(): string {
@@ -176,6 +164,19 @@ export function showLibrary(): BrowserWindow {
   return win
 }
 
+/** Show the library with this capture open. */
+export function openInLibrary(captureId: string): void {
+  openRequest = captureId
+  // A library that is still loading asks for the request itself once it is ready.
+  showLibrary().webContents.send(IPC.libraryOpenRequested)
+}
+
+export function takeOpenRequest(): string | null {
+  const id = openRequest
+  openRequest = null
+  return id
+}
+
 /** Replace library content with Settings (no separate modal window). */
 export function showSettings(): BrowserWindow {
   const orphan = windows.get('settings')
@@ -216,116 +217,6 @@ export function showOnboarding(): BrowserWindow {
     titleBarStyle: 'hiddenInset',
     backgroundColor: '#121214'
   })
-}
-
-export function showCaptureBar(): BrowserWindow {
-  const display = screen.getPrimaryDisplay()
-  // CaptureBar.swift computeBarLayout(): 8 + 36 + 6×58 + 3×17 + ~82 + 8 ≈ 533
-  const width = 533
-  // Hover toast (~40) + options (52) + gap (6) + bar (52) + bottom breathing room
-  const height = 168
-  const x = Math.round(display.workArea.x + (display.workArea.width - width) / 2)
-  // 24pt above the visible frame's bottom edge (CaptureBar.repositionOnScreen)
-  const y = Math.round(display.workArea.y + display.workArea.height - height - 24)
-  return createWindow(
-    'capture-bar',
-    'capture-bar',
-    {
-      width,
-      height,
-      x,
-      y,
-      frame: false,
-      transparent: true,
-      resizable: false,
-      movable: true,
-      alwaysOnTop: true,
-      skipTaskbar: true,
-      hasShadow: true,
-      // Fully clear — frosted fill lives on the two pills (bar + options), like
-      // separate NSVisualEffectView .menu layers with a transparent window between.
-      backgroundColor: '#00000000'
-    }
-  )
-}
-
-export function showRegionPicker(): Promise<{
-  x: number
-  y: number
-  width: number
-  height: number
-} | null> {
-  return new Promise((resolve) => {
-    const display = screen.getPrimaryDisplay()
-    const win = createWindow('region', 'region', {
-      x: display.bounds.x,
-      y: display.bounds.y,
-      width: display.bounds.width,
-      height: display.bounds.height,
-      frame: false,
-      transparent: true,
-      resizable: false,
-      movable: false,
-      alwaysOnTop: true,
-      skipTaskbar: true,
-      fullscreenable: false,
-      hasShadow: false,
-      backgroundColor: '#00000000'
-    })
-    win.setAlwaysOnTop(true, 'screen-saver')
-    win.setIgnoreMouseEvents(false)
-
-    const finish = (result: { x: number; y: number; width: number; height: number } | null) => {
-      if (!win.isDestroyed()) win.close()
-      resolve(result)
-    }
-
-    win.webContents.once('ipc-message', () => {
-      /* handled via ipc main */
-    })
-
-    pendingRegionResolve = finish
-  })
-}
-
-let pendingRegionResolve:
-  | ((result: { x: number; y: number; width: number; height: number } | null) => void)
-  | null = null
-
-export function resolveRegionSelection(
-  result: { x: number; y: number; width: number; height: number } | null
-): void {
-  pendingRegionResolve?.(result)
-  pendingRegionResolve = null
-}
-
-export function showWindowPicker(): BrowserWindow {
-  return createWindow('window-pick', 'window-pick', {
-    width: 640,
-    height: 480,
-    frame: false,
-    transparent: true,
-    alwaysOnTop: true,
-    skipTaskbar: true,
-    backgroundColor: '#00000000'
-  })
-}
-
-export function showAnnotate(payload: AnnotatePayload): BrowserWindow {
-  const route = payload.kind === 'recording' ? 'video-annotate' : 'annotate'
-  return createWindow(
-    `annotate-${payload.captureId}`,
-    route,
-    {
-      width: 1100,
-      height: 780,
-      minWidth: 800,
-      minHeight: 560,
-      titleBarStyle: 'hiddenInset',
-      backgroundColor: '#0b0b0c'
-    },
-    payload
-  )
 }
 
 export function showToast(payload: ToastPayload): BrowserWindow {
