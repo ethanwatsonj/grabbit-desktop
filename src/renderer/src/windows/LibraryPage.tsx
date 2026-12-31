@@ -2845,20 +2845,33 @@ export function LibraryPage() {
 
       <aside className="library-sidebar" style={{ width: clampedSidebar }}>
         <div className="library-sidebar__chrome">
-          {hasEntries ? (
-            <div className="library-sidebar__group-by titlebar-no-drag">
+        {hasEntries || search.query ? (
+          <LibrarySearchField
+            inputRef={searchInputRef}
+            query={search.query}
+            onChange={search.setQuery}
+            onOpenFirst={openFirstSearchResult}
+          />
+        ) : (
+<span style={{ flex: 1 }} />
+)}
+          <div className="library-sidebar__chrome-actions titlebar-no-drag">
+            {hasEntries ? (
               <SoftDropdown
-                label="Group by"
-                value={groupBy === 'project' ? 'Project' : 'None'}
-                align="leading"
-                title="Group captures in the sidebar"
+                iconOnly
+                active={mediaFilters.length > 0}
+                value={<MixerHorizontalIcon />}
+                title="Group and filter captures"
+                align="trailing"
               >
                 {({ close }) => (
                   <>
+<SoftDropdownHeader title="Group by" />
                     <SoftDropdownRow
                       title="None"
                       icon={<ListBulletIcon />}
                       isSelected={groupBy === 'none'}
+                      dismissesMenu={false}
                       onSelect={() => setGroupBy('none')}
                       onRequestClose={close}
                     />
@@ -2866,26 +2879,12 @@ export function LibraryPage() {
                       title="Project"
                       icon={<FolderIcon />}
                       isSelected={groupBy === 'project'}
+                      dismissesMenu={false}
                       onSelect={() => setGroupBy('project')}
                       onRequestClose={close}
                     />
-                  </>
-                )}
-              </SoftDropdown>
-            </div>
-          ) : null}
-          <span style={{ flex: 1 }} />
-          <div className="library-sidebar__chrome-actions titlebar-no-drag">
-            {hasEntries ? (
-              <SoftDropdown
-                iconOnly
-                active={mediaFilters.length > 0}
-                value={<MixerHorizontalIcon />}
-                title="Filter by media type"
-                align="trailing"
-              >
-                {({ close }) => (
-                  <>
+<SoftDropdownDivider />
+<SoftDropdownHeader title="Show" />
                     <SoftDropdownRow
                       title="Image"
                       icon={<ImageIcon />}
@@ -2919,15 +2918,6 @@ export function LibraryPage() {
             </button>
           </div>
         </div>
-
-        {hasEntries || search.query ? (
-          <LibrarySearchField
-            inputRef={searchInputRef}
-            query={search.query}
-            onChange={search.setQuery}
-            onOpenFirst={openFirstSearchResult}
-          />
-        ) : null}
 
         {search.isSearching ? (
           <div className="library-sidebar__list">

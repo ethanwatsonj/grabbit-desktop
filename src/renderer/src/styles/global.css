@@ -4067,10 +4067,10 @@ button {
   display: flex;
   align-items: center;
   gap: var(--space-xs-plus);
-  flex: 0 0 auto;
-  margin: 0 var(--library-list-pad-end) var(--space-sm) var(--library-hover-inset);
+  flex: 1;
+  min-width: 0;
   padding: 0 var(--space-xs) 0 calc(var(--library-align) - var(--library-hover-inset) - 1px);
-  height: 28px;
+  height: 27px;
   border: 1px solid var(--soft-border);
   border-radius: var(--radius-md);
   background: var(--soft-fill);
