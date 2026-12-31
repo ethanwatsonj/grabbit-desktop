@@ -98,7 +98,7 @@ export function LibrarySearchField({
         className="library-search__input"
         type="text"
         value={query}
-        placeholder="Search"
+        placeholder="Search files, folders, …"
         aria-label="Search captures"
         title="Search names, projects, and what’s in your captures (⌘F)"
         spellCheck={false}
