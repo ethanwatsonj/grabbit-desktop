@@ -10,6 +10,7 @@ import { IPC } from '../../shared/ipc'
 import { resolveDestination } from './destination'
 import { nudgeToTidyQueue } from '../organize/toTidyQueue'
 import { invalidateCaptureListCache } from './history'
+import { readNewCaptures } from './imageContents'
 import { refreshTrayMenu } from '../tray'
 
 const DEBOUNCE_MS = 350
@@ -80,6 +81,7 @@ function onLibraryMutated(): void {
   lastFingerprint = fingerprint(root)
   invalidateCaptureListCache()
   nudgeToTidyQueue()
+  readNewCaptures()
   broadcastLibraryChanged()
   try {
     refreshTrayMenu()

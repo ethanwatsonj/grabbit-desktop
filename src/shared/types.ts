@@ -88,6 +88,26 @@ export interface CaptureRecord {
   displayName?: string
 }
 
+/** What can be seen in a capture, read on this Mac. */
+export interface ImageContents {
+  /** The text it shows, one line per line of text. */
+  text: string
+  /** Apple's names for what it pictures, such as "food" or "consumer_electronics". */
+  labels: string[]
+}
+
+export interface LibrarySearchMatch {
+  id: string
+  /** What matched inside the capture. Missing when its name or project matched. */
+  snippet?: string
+}
+
+export interface LibrarySearchResult {
+  matches: LibrarySearchMatch[]
+  /** Captures not looked into yet, so they can only be found by name for now. */
+  unread: number
+}
+
 export interface HistoryManifest {
   version: 1
   items: CaptureRecord[]

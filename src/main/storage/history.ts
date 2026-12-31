@@ -39,6 +39,7 @@ import { helperTrash } from '../helper/nativeHelper'
 
 const execFileAsync = promisify(execFile)
 
+/** Saved details, such as custom covers. Captures themselves come from disk, without a limit. */
 const MAX_ITEMS = 500
 /** Short TTL so repeated getCapture / To Tidy ticks reuse one disk walk. */
 const LIST_CACHE_TTL_MS = 1500
@@ -210,9 +211,8 @@ export function listCaptures(): CaptureRecord[] {
   // show persisted covers instead of loading full video files as data URLs.
   const fromDisk = listFilesInDestination('all')
   const manifest = fromDisk.length ? loadManifest() : emptyManifest()
-  const items = fromDisk
-    .slice(0, MAX_ITEMS)
-    .map((disk) => mergeDiskWithManifest(disk, manifest))
+  const details = detailsLookup(manifest)
+  const items = fromDisk.map((disk) => mergeDiskWithManifest(disk, details(disk)))
 
   listCache = { at: Date.now(), root, items }
   return items
@@ -234,12 +234,22 @@ function findManifestIndex(manifest: HistoryManifest, id: string, filePath?: str
   return -1
 }
 
-function mergeDiskWithManifest(
-  disk: CaptureRecord,
-  manifest: HistoryManifest = loadManifest()
-): CaptureRecord {
-  const idx = findManifestIndex(manifest, disk.id, disk.path)
-  const meta = idx >= 0 ? manifest.items[idx] : undefined
+/** Finds what findManifestIndex does, for a whole list of files without searching each time. */
+function detailsLookup(
+  manifest: HistoryManifest
+): (disk: CaptureRecord) => CaptureRecord | undefined {
+  const byId = new Map<string, CaptureRecord>()
+  const byPath = new Map<string, CaptureRecord>()
+  // Backwards, so the first of several wins.
+  for (const item of manifest.items.slice().reverse()) {
+    byId.set(item.id, item)
+    byPath.set(item.path, item)
+  }
+  // A path hash matches exactly when the path does.
+  return ({ id, path: filePath }) => byId.get(id) ?? byPath.get(filePath)
+}
+
+function mergeDiskWithManifest(disk: CaptureRecord, meta: CaptureRecord | undefined): CaptureRecord {
   const thumbnailPath = existingLocalThumb(
     disk.path,
     disk.thumbnailPath ?? meta?.thumbnailPath

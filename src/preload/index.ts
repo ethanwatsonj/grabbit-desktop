@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC } from '../shared/ipc'
 import { videoUrl } from '../shared/mediaFiles'
-import type { AiStatus, TrimVideoResult, Workspace } from '../shared/types'
+import type { AiStatus, LibrarySearchResult, TrimVideoResult, Workspace } from '../shared/types'
 
 const api = {
   settingsGet: () => ipcRenderer.invoke(IPC.settingsGet),
@@ -23,6 +23,8 @@ const api = {
   },
   libraryBrowse: (relativePath: string, view: string) =>
     ipcRenderer.invoke(IPC.libraryBrowse, relativePath, view),
+  librarySearch: (query: string): Promise<LibrarySearchResult> =>
+    ipcRenderer.invoke(IPC.librarySearch, query),
   libraryListProjects: () => ipcRenderer.invoke(IPC.libraryListProjects),
   libraryCreateProject: (name: string) => ipcRenderer.invoke(IPC.libraryCreateProject, name),
   libraryRenameProject: (from: string, to: string) =>

@@ -34,6 +34,7 @@ import {
 import { siteInText } from './screenText'
 import { learnedContextFor } from './tidyFeedback'
 import { hostOf } from './tidyLearning'
+import { readImageContents } from '../storage/imageContents'
 import { listProjectFolders, stableId } from '../storage/libraryBrowser'
 import { isVisualFile } from '../../shared/mediaFiles'
 import fs from 'fs'
@@ -153,11 +154,12 @@ export async function suggestOrganize(
     imagePath = thumb || capture.path
   }
 
-  const ocr =
-    // A recording's cover is a picture too.
+  // Text of the picture, or of a recording's cover. The helper's plain OCR covers a helper
+  // that was built before it could read images for search too.
+  const canOcr =
     imagePath && !isVideoFilePath(imagePath) && pathExists(imagePath) && (!cloudOnly || allowDownload)
-      ? await helperOcr(imagePath)
-      : ''
+  const ocr =
+    (await readImageContents(capture.path))?.text ?? (canOcr ? await helperOcr(imagePath) : '')
   // macOS screenshots don't say which page they show, but the address bar may be in the picture.
   const url = capture.windowSignature?.url ?? siteInText(ocr)
   const sig = url ? { ...capture.windowSignature, url } : capture.windowSignature

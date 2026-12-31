@@ -13,6 +13,7 @@ import type {
   LibraryChatMessage,
   LibraryChatThread,
   LibraryPrimaryView,
+  LibrarySearchResult,
   OrganizeProvider,
   OrganizeSuggestion,
   ReadFileDataUrlOptions,
@@ -57,6 +58,7 @@ import {
 } from './storage/history'
 import { browseLibraryFolder, listProjectFolders, stableId } from './storage/libraryBrowser'
 import { resolveDestination } from './storage/destination'
+import { knownContents } from './storage/imageContents'
 import { restartLibraryWatch } from './storage/libraryWatch'
 import {
   connectWorkspaces,
@@ -72,6 +74,7 @@ import {
 import { ensureLocalFile, getCloudAvailability } from './storage/cloudFile'
 import { coverPathFor, originalsDir, thumbsDir } from './storage/paths'
 import { copyCover, replaceKeepingOriginal } from './storage/safeFiles'
+import { searchCaptures } from '../shared/librarySearch'
 import { isVisualFile, videoMimeType } from '../shared/mediaFiles'
 import {
   ensureVideoCoverImage,
@@ -164,6 +167,17 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.libraryBrowse, (_e, relativePath: string, view: LibraryPrimaryView) =>
     browseLibraryFolder(relativePath || '', view || 'all')
   )
+  ipcMain.handle(IPC.librarySearch, (_e, query: string): LibrarySearchResult => {
+    const captures = listCaptures()
+    const { byPath, unread } = knownContents(captures.map((c) => c.path))
+    const searchable = captures.map((c) => ({
+      id: c.id,
+      name: c.displayName || path.parse(c.path).name,
+      project: c.projectTag,
+      contents: byPath.get(c.path)
+    }))
+    return { matches: searchCaptures(String(query ?? ''), searchable), unread }
+  })
   ipcMain.handle(IPC.libraryListProjects, () => listProjectFolders())
   ipcMain.handle(IPC.libraryCreateProject, (_e, name: string) => {
     const result = createProject(name)
