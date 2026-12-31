@@ -5,7 +5,7 @@ import path from 'path'
 
 /** Files that describe one folder's captures, so each connected folder has its own. */
 type LegacyFileName = 'manifest.json' | 'toTidyQueue.json' | 'tidyFeedback.json'
-export type WorkspaceFileName = LegacyFileName | 'imageContents.json'
+export type WorkspaceFileName = LegacyFileName | 'imageContents.json' | 'files.json'
 
 /** Before folders could be switched, there was one of each. */
 const LEGACY_FILES: Record<LegacyFileName, string> = {

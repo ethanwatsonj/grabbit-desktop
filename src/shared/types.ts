@@ -86,6 +86,33 @@ export interface CaptureRecord {
   customTags: string[]
   windowSignature?: WindowSignature
   displayName?: string
+  /** In a folder inside its project. The project only counts these. */
+  inSubfolder?: boolean
+}
+
+/** What a project folder holds besides the captures shown in it. */
+export interface ProjectContents {
+  /** Everything that is not an image or video, in subfolders too. */
+  otherFiles: number
+  /** One of them, to show in Finder. */
+  otherFilePath?: string
+  /** Folders directly in the project folder, as Finder shows them. */
+  subfolders: number
+  subfolderCaptures: number
+  /** The first subfolder, to show in Finder. */
+  subfolderPath?: string
+}
+
+/** Captures and projects that were moved or renamed in Finder. */
+export interface FinderChanges {
+  captures: Array<{
+    fromId: string
+    toId: string
+    path: string
+    displayName: string
+    projectTag?: string
+  }>
+  projects: Array<{ from: string; to: string }>
 }
 
 /** What can be seen in a capture, read on this Mac. */

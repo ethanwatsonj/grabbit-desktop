@@ -4,6 +4,7 @@ import path from 'path'
 import type { CaptureKind, CaptureRecord, LibraryPrimaryView } from '../../shared/types'
 import { AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS } from '../../shared/mediaFiles'
 import { resolveDestination } from './destination'
+import { fileKey, type FileKeys } from './finderMoves'
 
 export interface LibraryFolderEntry {
   name: string
@@ -137,8 +138,14 @@ export function browseLibraryFolder(
   return { root, relativePath: normalizedRel, folders, files }
 }
 
-/** Flat list of media under destination (for tray recents / organize). */
-export function listFilesInDestination(view: LibraryPrimaryView = 'all'): CaptureRecord[] {
+/**
+ * Flat list of media under destination (for tray recents / organize).
+ * Notes in `keys` which file is at each path.
+ */
+export function listFilesInDestination(
+  view: LibraryPrimaryView = 'all',
+  keys?: FileKeys
+): CaptureRecord[] {
   const root = resolveDestination()
   const out: CaptureRecord[] = []
 
@@ -166,8 +173,9 @@ export function listFilesInDestination(view: LibraryPrimaryView = 'all'): Captur
       } catch {
         continue
       }
-      const rel = path.relative(root, full)
-      const projectTag = rel.split(path.sep).filter(Boolean)[0]
+      if (keys) keys[full] = fileKey(stat)
+      const parts = path.relative(root, full).split(path.sep).filter(Boolean)
+      const projectTag = parts[0]
       out.push({
         id: stableId(full),
         kind: kindFromExt(ext),
@@ -175,7 +183,8 @@ export function listFilesInDestination(view: LibraryPrimaryView = 'all'): Captur
         createdAt: stat.mtime.toISOString(),
         projectTag: projectTag !== path.basename(full) ? projectTag : undefined,
         customTags: [],
-        displayName: path.parse(entry.name).name
+        displayName: path.parse(entry.name).name,
+        ...(parts.length > 2 ? { inSubfolder: true } : {})
       })
     }
   }

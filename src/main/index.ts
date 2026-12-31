@@ -5,7 +5,7 @@ import { startToTidyQueue } from './organize/toTidyQueue'
 import { repairSharedCovers } from './storage/history'
 import { adoptUntaggedChats } from './storage/libraryChatStore'
 import { readNewCaptures } from './storage/imageContents'
-import { startLibraryWatch } from './storage/libraryWatch'
+import { followFinderChanges, startLibraryWatch } from './storage/libraryWatch'
 import { allowVideoUrls, serveVideos } from './video/videoProtocol'
 import { chosenWorkspace, prepareWorkspaces } from './storage/workspaces'
 import { createTray, refreshTrayMenu } from './tray'
@@ -33,6 +33,7 @@ app.whenReady().then(() => {
   prepareWorkspaces()
   adoptUntaggedChats(chosenWorkspace())
   repairSharedCovers()
+  followFinderChanges()
   setupAppMenu()
   registerIpc()
   serveVideos()
