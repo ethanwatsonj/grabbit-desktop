@@ -81,7 +81,15 @@ export function LibrarySearchField({
   }, [inputRef])
 
   return (
-    <div className="library-search titlebar-no-drag">
+    <div
+      className={`library-search titlebar-no-drag${query ? ' has-query' : ''}`}
+      onMouseDown={(e) => {
+        // The icon and the edges belong to the field too.
+        if (e.target instanceof HTMLElement && e.target.closest('input, button')) return
+        e.preventDefault()
+        inputRef.current?.focus()
+      }}
+    >
       <span className="library-search__icon" aria-hidden>
         <MagnifyingGlassIcon size={14} />
       </span>

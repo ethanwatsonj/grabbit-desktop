@@ -4066,42 +4066,58 @@ button {
 .library-search {
   display: flex;
   align-items: center;
-  gap: var(--space-xs-plus);
+  gap: var(--library-icon-gap);
   flex: 1;
   min-width: 0;
-  padding: 0 var(--space-xs) 0 calc(var(--library-align) - var(--library-hover-inset) - 1px);
+  /* With the 1px border, the icon and text line up with the rows below. */
+  padding: 0 var(--space-xs);
   height: 27px;
-  border: 1px solid var(--soft-border);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
-  background: var(--soft-fill);
-  color: var(--sidebar-text-muted);
-  transition: border-color 0.12s ease-out;
+  color: var(--sidebar-text);
+  cursor: text;
+  transition:
+    background 0.12s ease-out,
+    border-color 0.12s ease-out;
 }
 
-.library-search:focus-within {
-  border-color: var(--sidebar-text-muted);
+/* Just the icon at rest, like a file name that shows its field on hover. */
+.library-search:hover,
+.library-search:focus-within,
+.library-search.has-query {
+  background: var(--soft-fill);
+  border-color: var(--soft-border);
 }
 
 .library-search__icon {
   display: grid;
   place-items: center;
-  flex-shrink: 0;
+  flex: 0 0 15px;
 }
 
 .library-search__input {
   all: unset;
+  display: block;
   flex: 1;
   min-width: 0;
+  height: 100%;
   color: var(--sidebar-text);
   font: inherit;
   font-size: var(--type-caption);
-  line-height: 1.3;
+  line-height: 25px;
   cursor: text;
   user-select: text;
 }
 
 .library-search__input::placeholder {
   color: var(--sidebar-text-muted);
+  opacity: 0;
+  transition: opacity 0.12s ease-out;
+}
+
+.library-search:hover .library-search__input::placeholder,
+.library-search:focus-within .library-search__input::placeholder {
+  opacity: 1;
 }
 
 .library-search__clear {
