@@ -20,6 +20,7 @@ import type {
 import { needsTidying } from '../../shared/needsTidying'
 import { IPC } from '../../shared/ipc'
 import { listCaptures, getCapture } from '../storage/history'
+import { isStillArriving } from '../storage/arrivals'
 import { getSettings } from '../storage/settings'
 import { hasApiKey } from '../storage/secrets'
 import { getHelperStatus } from '../helper/nativeHelper'
@@ -41,6 +42,15 @@ const INTERVAL_MS = 90_000
 const STARTUP_DELAY_MS = 12_000
 /** Pause between background suggestions so the worker stays lightweight. */
 const BACKGROUND_GAP_MS = 2_500
+/** How soon to look again at a file that macOS is still writing. */
+const ARRIVAL_RECHECK_MS = 1_000
+/** A capture this new goes before older ones, recordings included. */
+const JUST_ARRIVED_MS = 10 * 60 * 1000
+/**
+ * With an AI set up, a guess made without it (offline, provider busy) is not good
+ * enough to review: try again this many times before settling for the guess.
+ */
+const MAX_GUESS_RETRIES = 3
 /** Background never runs more than one suggestion at a time. */
 const BACKGROUND_CONCURRENCY = 1
 /**
@@ -55,6 +65,16 @@ const EMPTY_RETRY_MS = 5 * 60 * 1000
  */
 const USER_REQUESTED_READY_TTL_MS = 30 * 60 * 1000
 
+/**
+ * Off: new captures wait in To Tidy, and Tidy only runs when the user asks (Ethan, 2026-12-31).
+ * On: suggestions are made in the background as captures arrive.
+ */
+let tidiesByItself = false
+
+export function setTidiesByItself(on: boolean): void {
+  tidiesByItself = on
+}
+
 let timer: ReturnType<typeof setInterval> | null = null
 let startupTimer: ReturnType<typeof setTimeout> | null = null
 let backgroundDrainTimer: ReturnType<typeof setTimeout> | null = null
@@ -64,6 +84,8 @@ let runNowInflight = 0
 let runNowQueue: string[] = []
 /** Bumped to ignore stale in-flight results after cancel. */
 const runGenerations = new Map<string, number>()
+/** How often the AI gave nothing for a capture since launch. */
+const guessRetries = new Map<string, number>()
 let drafts: ToTidyDraft[] = []
 let dismissedIds = new Set<string>()
 /** The folder `drafts` and `dismissedIds` belong to. */
@@ -176,6 +198,23 @@ async function aiConfigured(): Promise<boolean> {
   return true
 }
 
+/** True when a name should come from an AI, so anything less is a stopgap. */
+async function aiExpected(): Promise<boolean> {
+  if (getSettings().organizeProvider !== 'appleFM') {
+    if (hasApiKey('gemini') || hasApiKey('openAICompat')) return true
+  }
+  return Boolean((await getHelperStatus()).appleFMAvailable)
+}
+
+/** A background guess made while the AI was out of reach. Counts the attempt. */
+async function shouldRetryGuess(draft: ToTidyDraft, suggestion: OrganizeSuggestion): Promise<boolean> {
+  if (draft.userRequested || suggestion.provider !== 'heuristic') return false
+  const tries = guessRetries.get(draft.captureId) ?? 0
+  if (tries >= MAX_GUESS_RETRIES || !(await aiExpected())) return false
+  guessRetries.set(draft.captureId, tries + 1)
+  return true
+}
+
 function syncFromLibrary(): boolean {
   const switched = followWorkspace()
   const allCaptures = listCaptures().filter(
@@ -245,6 +284,7 @@ function syncFromLibrary(): boolean {
  * empties on already-organized captures are left alone.
  */
 function requeueStaleEmpties(): boolean {
+  if (!tidiesByItself) return false
   const now = Date.now()
   let changed = false
   for (const d of drafts) {
@@ -294,20 +334,27 @@ function pickNextBackground(): ToTidyDraft | null {
   )
   if (pending.length === 0) return null
 
-  const preferImage = (id: string) => getCapture(id)?.kind === 'screenshot'
-  const screenshots = pending.filter((d) => preferImage(d.captureId))
-  const pool = screenshots.length > 0 ? screenshots : pending
-  return pool[0] ?? null
+  // Newest first, as sorted by syncFromLibrary. Older recordings wait for the screenshots.
+  const later: ToTidyDraft[] = []
+  for (const draft of pending) {
+    const capture = getCapture(draft.captureId)
+    if (capture && isStillArriving(capture.path)) continue
+    const age = Date.now() - Date.parse(capture?.createdAt ?? '')
+    if (capture?.kind === 'screenshot' || age < JUST_ARRIVED_MS) return draft
+    later.push(draft)
+  }
+  return later[0] ?? null
 }
 
 /** Keep draining pending drafts until every candidate has been attempted. */
-function scheduleBackgroundDrain(): void {
+function scheduleBackgroundDrain(delay = BACKGROUND_GAP_MS): void {
+  if (!tidiesByItself) return
   if (backgroundDrainTimer || backgroundInflight >= BACKGROUND_CONCURRENCY) return
   if (!hasBackgroundPending()) return
   backgroundDrainTimer = setTimeout(() => {
     backgroundDrainTimer = null
     void pumpBackground()
-  }, BACKGROUND_GAP_MS)
+  }, delay)
 }
 
 async function processDraft(
@@ -333,6 +380,7 @@ async function processDraft(
     console.warn('toTidy suggest failed', err)
     suggestion = null
   }
+  if (suggestion && (await shouldRetryGuess(draft, suggestion))) suggestion = null
 
   if (generationOf(draft.captureId) !== gen) return
 
@@ -385,11 +433,14 @@ async function pumpRunNow(): Promise<void> {
 }
 
 async function pumpBackground(): Promise<void> {
+  if (!tidiesByItself) return
   if (!(await aiConfigured())) return
   if (backgroundInflight >= BACKGROUND_CONCURRENCY) return
 
   const draft = pickNextBackground()
   if (!draft) {
+    // Anything still pending is a file that is not fully written yet.
+    scheduleBackgroundDrain(ARRIVAL_RECHECK_MS)
     broadcast()
     return
   }
