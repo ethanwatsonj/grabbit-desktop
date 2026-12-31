@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Menu } from '@base-ui/react/menu'
 import { ChevronDownIcon, CircleBackslashIcon, FolderIcon, PlusIcon } from './Icons'
 import { ShimmerText } from './Shimmer'
 import { SlideUpReplace } from './SlideUpReplace'
@@ -49,10 +49,7 @@ export function TagKindDropdown({
   const [draft, setDraft] = useState(emptySelection ? '' : selected)
   const [focused, setFocused] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
-  const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
-  const menuRef = useRef<HTMLDivElement>(null)
-  const chevronRef = useRef<HTMLButtonElement>(null)
   const skipCommitRef = useRef(false)
 
   useEffect(() => {
@@ -66,41 +63,11 @@ export function TagKindDropdown({
     }
   }, [blocksEditing])
 
-  useLayoutEffect(() => {
-    if (!menuOpen) return
-    const place = () => {
-      const rect = rootRef.current?.getBoundingClientRect()
-      if (rect) setMenuPos({ top: rect.bottom + 4, left: rect.left })
-    }
-    place()
-    // Capture scroll so overflow containers (e.g. To Tidy list) keep the menu anchored.
-    window.addEventListener('scroll', place, true)
-    window.addEventListener('resize', place)
-    return () => {
-      window.removeEventListener('scroll', place, true)
-      window.removeEventListener('resize', place)
-    }
-  }, [menuOpen])
-
   useEffect(() => {
     if (!menuOpen) return
     const close = () => setMenuOpen(false)
-    const onDoc = (e: MouseEvent) => {
-      const t = e.target as Node
-      if (rootRef.current?.contains(t) || menuRef.current?.contains(t)) return
-      close()
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close()
-    }
-    document.addEventListener('mousedown', onDoc)
-    document.addEventListener('keydown', onKey)
     window.addEventListener('blur', close)
-    return () => {
-      document.removeEventListener('mousedown', onDoc)
-      document.removeEventListener('keydown', onKey)
-      window.removeEventListener('blur', close)
-    }
+    return () => window.removeEventListener('blur', close)
   }, [menuOpen])
 
   const applySelection = (name: string) => {
@@ -215,65 +182,47 @@ export function TagKindDropdown({
           <ChevronDownIcon />
         </span>
       ) : (
-        <button
-          ref={chevronRef}
-          type="button"
-          className="tag-dd__chevron"
-          aria-expanded={menuOpen}
-          title="Choose project folder"
-          onClick={() => setMenuOpen((v) => !v)}
-        >
-          <ChevronDownIcon />
-        </button>
-      )}
-      {menuOpen && menuPos
-        ? createPortal(
-            <SoftDropdownPanel
-              // Portal escapes transform/filter ancestors that break position:fixed.
-              ref={menuRef}
-              style={{ position: 'fixed', top: menuPos.top, left: menuPos.left, zIndex: 80 }}
-            >
-              {suggested.map((name) => (
-                <SoftDropdownRow
-                  key={`suggested-${name}`}
-                  title={name}
-                  icon={<FolderIcon />}
-                  badge="Suggested"
-                  isSelected={name.toLowerCase() === selected.toLowerCase()}
-                  onSelect={() => applySelection(name)}
-                  onRequestClose={() => setMenuOpen(false)}
-                />
-              ))}
-              {suggested.length > 0 && restOptions.length > 0 ? <SoftDropdownDivider /> : null}
-              {restOptions.map((name) => (
-                <SoftDropdownRow
-                  key={name}
-                  title={name}
-                  icon={<FolderIcon />}
-                  isSelected={name.toLowerCase() === selected.toLowerCase()}
-                  onSelect={() => applySelection(name)}
-                  onRequestClose={() => setMenuOpen(false)}
-                />
-              ))}
-              {restOptions.length > 0 || suggested.length > 0 ? <SoftDropdownDivider /> : null}
-              {onRemove && !emptySelection ? (
-                <SoftDropdownRow
-                  title="None"
-                  icon={<CircleBackslashIcon />}
-                  onSelect={() => onRemove()}
-                  onRequestClose={() => setMenuOpen(false)}
-                />
-              ) : null}
+        <Menu.Root open={menuOpen} onOpenChange={setMenuOpen} modal={false}>
+          <Menu.Trigger className="tag-dd__chevron" title="Choose project folder">
+            <ChevronDownIcon />
+          </Menu.Trigger>
+          <SoftDropdownPanel anchor={rootRef} align="start" sideOffset={4}>
+            {suggested.map((name) => (
               <SoftDropdownRow
-                title="Custom…"
-                icon={<PlusIcon />}
-                onSelect={() => onCreateNew()}
-                onRequestClose={() => setMenuOpen(false)}
+                key={`suggested-${name}`}
+                title={name}
+                icon={<FolderIcon />}
+                badge="Suggested"
+                isSelected={name.toLowerCase() === selected.toLowerCase()}
+                onSelect={() => applySelection(name)}
               />
-            </SoftDropdownPanel>,
-            document.body
-          )
-        : null}
+            ))}
+            {suggested.length > 0 && restOptions.length > 0 ? <SoftDropdownDivider /> : null}
+            {restOptions.map((name) => (
+              <SoftDropdownRow
+                key={name}
+                title={name}
+                icon={<FolderIcon />}
+                isSelected={name.toLowerCase() === selected.toLowerCase()}
+                onSelect={() => applySelection(name)}
+              />
+            ))}
+            {restOptions.length > 0 || suggested.length > 0 ? <SoftDropdownDivider /> : null}
+            {onRemove && !emptySelection ? (
+              <SoftDropdownRow
+                title="None"
+                icon={<CircleBackslashIcon />}
+                onSelect={() => onRemove()}
+              />
+            ) : null}
+            <SoftDropdownRow
+              title="Custom…"
+              icon={<PlusIcon />}
+              onSelect={() => onCreateNew()}
+            />
+          </SoftDropdownPanel>
+        </Menu.Root>
+      )}
     </div>
   )
 }

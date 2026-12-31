@@ -10,7 +10,6 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode
 } from 'react'
-import { createPortal } from 'react-dom'
 import type {
   AppSettings,
   CaptureLocationSnapshot,
@@ -58,12 +57,14 @@ import { ShimmerText } from '../design/Shimmer'
 import { SidebarReveal } from '../design/SidebarReveal'
 import { SlideUpReplace, SUGGESTION_ACCEPT_MS } from '../design/SlideUpReplace'
 import {
+  SoftContextMenu,
   SoftDropdown,
   SoftDropdownDivider,
   SoftDropdownHeader,
-  SoftDropdownPanel,
   SoftDropdownRow
 } from '../design/SoftDropdown'
+import { ConfirmDialog, ModalDialog } from '../design/ModalDialog'
+import { isForOpenLayer } from '../design/openLayer'
 import { TagKindDropdown, TidyNameField } from '../design/TagControls'
 import {
   clampSidebarWidth,
@@ -674,7 +675,7 @@ export function LibraryPage() {
     error?: string
   } | null>(null)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
-  const contextMenuRef = useRef<HTMLDivElement | null>(null)
+  const createProjectFieldRef = useRef<HTMLInputElement>(null)
   const projectRenameSkipCommit = useRef(false)
   const lastClickRef = useRef<{ id: string; at: number } | null>(null)
   const prevIdsRef = useRef<string[]>([])
@@ -911,11 +912,6 @@ export function LibraryPage() {
     if (!mergeConfirm) return
     // Count again, so the dialog is right about what else will move.
     void window.grabbit.libraryProjectContents().then(setProjectContents)
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMergeConfirm(null)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
   }, [mergeConfirm])
 
   // A capture picked in the menu bar.
@@ -2688,30 +2684,6 @@ export function LibraryPage() {
     window.addEventListener('pointerup', up)
   }
 
-  /* — context menu dismissal — */
-
-  useEffect(() => {
-    if (!contextMenu) return
-    const close = () => setContextMenu(null)
-    const onMouseDown = (e: MouseEvent) => {
-      if (contextMenuRef.current?.contains(e.target as Node)) return
-      close()
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close()
-    }
-    window.addEventListener('mousedown', onMouseDown)
-    window.addEventListener('blur', close)
-    window.addEventListener('resize', close)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('mousedown', onMouseDown)
-      window.removeEventListener('blur', close)
-      window.removeEventListener('resize', close)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [contextMenu])
-
   const undoFileRenameRef = useRef(undoFileRename)
   undoFileRenameRef.current = undoFileRename
   const redoFileRenameRef = useRef(redoFileRename)
@@ -2746,8 +2718,7 @@ export function LibraryPage() {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey) return
       if (isTypingTarget(e.target)) return
-      if (document.querySelector('.soft-dropdown button[aria-expanded="true"]')) return
-      if (contextMenuRef.current) return
+      if (isForOpenLayer(e)) return
 
       const key = e.key
       if (key !== 'ArrowDown' && key !== 'ArrowUp' && key !== 'ArrowLeft' && key !== 'ArrowRight') {
@@ -2945,45 +2916,37 @@ export function LibraryPage() {
                 title="Group and filter captures"
                 align="trailing"
               >
-                {({ close }) => (
-                  <>
-                    <SoftDropdownHeader title="Group by" />
-                    <SoftDropdownRow
-                      title="None"
-                      icon={<ListBulletIcon />}
-                      isSelected={groupBy === 'none'}
-                      dismissesMenu={false}
-                      onSelect={() => setGroupBy('none')}
-                      onRequestClose={close}
-                    />
-                    <SoftDropdownRow
-                      title="Project"
-                      icon={<FolderIcon />}
-                      isSelected={groupBy === 'project'}
-                      dismissesMenu={false}
-                      onSelect={() => setGroupBy('project')}
-                      onRequestClose={close}
-                    />
-                    <SoftDropdownDivider />
-                    <SoftDropdownHeader title="Show" />
-                    <SoftDropdownRow
-                      title="Image"
-                      icon={<ImageIcon />}
-                      isSelected={mediaFilters.includes('image')}
-                      dismissesMenu={false}
-                      onSelect={() => toggleMediaFilter('image')}
-                      onRequestClose={close}
-                    />
-                    <SoftDropdownRow
-                      title="Video"
-                      icon={<VideoIcon />}
-                      isSelected={mediaFilters.includes('video')}
-                      dismissesMenu={false}
-                      onSelect={() => toggleMediaFilter('video')}
-                      onRequestClose={close}
-                    />
-                  </>
-                )}
+                <SoftDropdownHeader title="Group by" />
+                <SoftDropdownRow
+                  title="None"
+                  icon={<ListBulletIcon />}
+                  isSelected={groupBy === 'none'}
+                  dismissesMenu={false}
+                  onSelect={() => setGroupBy('none')}
+                />
+                <SoftDropdownRow
+                  title="Project"
+                  icon={<FolderIcon />}
+                  isSelected={groupBy === 'project'}
+                  dismissesMenu={false}
+                  onSelect={() => setGroupBy('project')}
+                />
+                <SoftDropdownDivider />
+                <SoftDropdownHeader title="Show" />
+                <SoftDropdownRow
+                  title="Image"
+                  icon={<ImageIcon />}
+                  isSelected={mediaFilters.includes('image')}
+                  dismissesMenu={false}
+                  onSelect={() => toggleMediaFilter('image')}
+                />
+                <SoftDropdownRow
+                  title="Video"
+                  icon={<VideoIcon />}
+                  isSelected={mediaFilters.includes('video')}
+                  dismissesMenu={false}
+                  onSelect={() => toggleMediaFilter('video')}
+                />
               </SoftDropdown>
             ) : null}
             <button
@@ -3567,132 +3530,81 @@ export function LibraryPage() {
       </main>
 
       {contextMenu?.kind === 'capture' && contextEntry && contextMenu.site === 'preview' ? (
-        <SoftDropdownPanel
-          className="is-context"
-          style={{
-            position: 'fixed',
-            top: Math.min(contextMenu.y, window.innerHeight - 100),
-            left: Math.min(contextMenu.x, window.innerWidth - 180),
-            zIndex: 90
-          }}
-        >
-          <div ref={contextMenuRef} onMouseDown={(e) => e.stopPropagation()}>
-            <SoftDropdownRow
-              title={contextEntry.kind === 'screenshot' ? 'Copy as PNG' : 'Copy'}
-              onSelect={() => void window.grabbit.historyCopy(contextEntry.id)}
-              onRequestClose={() => setContextMenu(null)}
-            />
-          </div>
-        </SoftDropdownPanel>
+        <SoftContextMenu x={contextMenu.x} y={contextMenu.y} onClose={() => setContextMenu(null)}>
+          <SoftDropdownRow
+            title={contextEntry.kind === 'screenshot' ? 'Copy as PNG' : 'Copy'}
+            onSelect={() => void window.grabbit.historyCopy(contextEntry.id)}
+          />
+        </SoftContextMenu>
       ) : null}
 
       {contextMenu?.kind === 'capture' && contextEntry && contextMenu.site === 'sidebar' ? (
-        <SoftDropdownPanel
-          className="is-context"
-          style={{
-            position: 'fixed',
-            top: Math.min(contextMenu.y, window.innerHeight - 230),
-            left: Math.min(contextMenu.x, window.innerWidth - 200),
-            zIndex: 90
-          }}
-        >
-          <div ref={contextMenuRef} onMouseDown={(e) => e.stopPropagation()}>
-            <SoftDropdownHeader title={captureFileTypeLabel(contextEntry)} />
-            <SoftDropdownDivider />
-            <SoftDropdownRow
-              title="Tidy"
-              onSelect={() => {
-                if (!showBulkReview && selectedEntry?.id === contextEntry.id) {
-                  tidyOpenCapture(contextEntry.id)
-                } else {
-                  requestSuggestions([contextEntry.id])
-                }
-              }}
-              onRequestClose={() => setContextMenu(null)}
-            />
-            <SoftDropdownRow
-              title="Rename"
-              onSelect={() => beginRename(contextEntry, 'sidebar')}
-              onRequestClose={() => setContextMenu(null)}
-            />
-            <SoftDropdownRow
-              title="Show in Finder"
-              onSelect={() => showInFinder(contextEntry.id)}
-              onRequestClose={() => setContextMenu(null)}
-            />
-            <SoftDropdownRow
-              title="Move to Trash"
-              onSelect={() => void moveToTrash(contextEntry.id, { revealDestination: true })}
-              onRequestClose={() => setContextMenu(null)}
-            />
-          </div>
-        </SoftDropdownPanel>
+        <SoftContextMenu x={contextMenu.x} y={contextMenu.y} onClose={() => setContextMenu(null)}>
+          <SoftDropdownHeader title={captureFileTypeLabel(contextEntry)} />
+          <SoftDropdownDivider />
+          <SoftDropdownRow
+            title="Tidy"
+            onSelect={() => {
+              if (!showBulkReview && selectedEntry?.id === contextEntry.id) {
+                tidyOpenCapture(contextEntry.id)
+              } else {
+                requestSuggestions([contextEntry.id])
+              }
+            }}
+          />
+          <SoftDropdownRow title="Rename" onSelect={() => beginRename(contextEntry, 'sidebar')} />
+          <SoftDropdownRow title="Show in Finder" onSelect={() => showInFinder(contextEntry.id)} />
+          <SoftDropdownRow
+            title="Move to Trash"
+            onSelect={() => void moveToTrash(contextEntry.id, { revealDestination: true })}
+          />
+        </SoftContextMenu>
       ) : null}
 
       {contextMenu && contextProject ? (
-        <SoftDropdownPanel
-          className="is-context"
-          style={{
-            position: 'fixed',
-            top: Math.min(contextMenu.y, window.innerHeight - 120),
-            left: Math.min(contextMenu.x, window.innerWidth - 180),
-            zIndex: 90
-          }}
-        >
-          <div ref={contextMenuRef} onMouseDown={(e) => e.stopPropagation()}>
-            <SoftDropdownRow
-              title="Rename"
-              onSelect={() => beginProjectRename(contextProject)}
-              onRequestClose={() => setContextMenu(null)}
-            />
-            <SoftDropdownRow
-              title="Move to Trash"
-              onSelect={() => void requestTrashProject(contextProject)}
-              onRequestClose={() => setContextMenu(null)}
-            />
-          </div>
-        </SoftDropdownPanel>
+        <SoftContextMenu x={contextMenu.x} y={contextMenu.y} onClose={() => setContextMenu(null)}>
+          <SoftDropdownRow title="Rename" onSelect={() => beginProjectRename(contextProject)} />
+          <SoftDropdownRow
+            title="Move to Trash"
+            onSelect={() => void requestTrashProject(contextProject)}
+          />
+        </SoftContextMenu>
       ) : null}
 
       {createProject ? (
-        <div className="modal-backdrop" onMouseDown={() => setCreateProject(null)}>
-          <div className="modal-card" onMouseDown={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              className="modal-close"
-              title="Close"
-              aria-label="Close"
-              onClick={() => setCreateProject(null)}
-            >
-              <Cross2Icon />
+        <ModalDialog
+          title="New Project"
+          showsClose
+          initialFocus={createProjectFieldRef}
+          onClose={() => setCreateProject(null)}
+        >
+          <input
+            className="field"
+            ref={createProjectFieldRef}
+            placeholder="Project name"
+            value={createProject.draft}
+            onChange={(e) => setCreateProject({ ...createProject, draft: e.target.value, error: undefined })}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter') return
+              // Focus goes back to the + button on close, and the same key press would click it.
+              e.preventDefault()
+              confirmCreateProject()
+            }}
+          />
+          {createProject.error ? (
+            <p className="modal-error" role="alert">
+              {createProject.error}
+            </p>
+          ) : null}
+          <div className="modal-actions" style={{ marginTop: 'var(--space-md)' }}>
+            <button type="button" className="btn" onClick={() => setCreateProject(null)}>
+              Cancel
             </button>
-            <h3>New Project</h3>
-            <input
-              className="field"
-              autoFocus
-              placeholder="Project name"
-              value={createProject.draft}
-              onChange={(e) => setCreateProject({ ...createProject, draft: e.target.value, error: undefined })}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') confirmCreateProject()
-                if (e.key === 'Escape') setCreateProject(null)
-              }}
-            />
-            {createProject.error ? (
-              <p className="modal-error" role="alert">
-                {createProject.error}
-              </p>
-            ) : null}
-            <div className="modal-actions" style={{ marginTop: 'var(--space-md)' }}>
-              <button type="button" className="btn" onClick={() => setCreateProject(null)}>
-                Cancel
-              </button>
-              <button type="button" className="btn" onClick={confirmCreateProject}>
-                Create
-              </button>
-            </div>
+            <button type="button" className="btn" onClick={confirmCreateProject}>
+              Create
+            </button>
           </div>
-        </div>
+        </ModalDialog>
       ) : null}
 
       {trashProject ? (
@@ -3708,20 +3620,10 @@ export function LibraryPage() {
       ) : null}
 
       {mergeConfirm ? (
-        <div
-          className="modal-backdrop"
-          onMouseDown={() => setMergeConfirm(null)}
-          role="presentation"
-        >
-          <div
-            className="modal-card"
-            role="alertdialog"
-            aria-labelledby="merge-project-title"
-            aria-describedby="merge-project-desc"
-            onMouseDown={(e) => e.stopPropagation()}
-          >
-            <h3 id="merge-project-title">Merge projects?</h3>
-            <p id="merge-project-desc">
+        <ConfirmDialog
+          title="Merge projects?"
+          description={
+            <>
               {mergeConfirm.as && !sameCI(mergeConfirm.as, mergeConfirm.to) ? (
                 <>
                   Merge “{mergeConfirm.from}” and “{mergeConfirm.to}” into “{mergeConfirm.as}
@@ -3734,22 +3636,12 @@ export function LibraryPage() {
                 </>
               )}
               {mergeNote ? ` ${mergeNote}` : null}
-            </p>
-            <div className="modal-actions">
-              <button type="button" className="btn" onClick={() => setMergeConfirm(null)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn solid"
-                autoFocus
-                onClick={() => void confirmMergeProjects()}
-              >
-                Merge
-              </button>
-            </div>
-          </div>
-        </div>
+            </>
+          }
+          confirmLabel="Merge"
+          onCancel={() => setMergeConfirm(null)}
+          onConfirm={() => void confirmMergeProjects()}
+        />
       ) : null}
     </div>
   )
@@ -4297,27 +4189,20 @@ function PreviewPane({
               title="More actions"
               align="trailing"
             >
-              {({ close }) => (
-                <>
-                  <SoftDropdownRow
-                    title="Tidy manually"
-                    onSelect={onTidy}
-                    onRequestClose={close}
-                  />
-                  {mediaUrl && (!isVideo || canTrimVideo(entry.path)) ? (
-                    <SoftDropdownRow
-                      title={isVideo ? 'Trim' : 'Crop'}
-                      onSelect={() => mediaToolRef.current?.begin()}
-                      onRequestClose={close}
-                    />
-                  ) : null}
-                  <SoftDropdownRow
-                    title="Move to Trash"
-                    onSelect={onMoveToTrash}
-                    onRequestClose={close}
-                  />
-                </>
-              )}
+              <SoftDropdownRow
+                title="Tidy manually"
+                onSelect={onTidy}
+              />
+              {mediaUrl && (!isVideo || canTrimVideo(entry.path)) ? (
+                <SoftDropdownRow
+                  title={isVideo ? 'Trim' : 'Crop'}
+                  onSelect={() => mediaToolRef.current?.begin()}
+                />
+              ) : null}
+              <SoftDropdownRow
+                title="Move to Trash"
+                onSelect={onMoveToTrash}
+              />
             </SoftDropdown>
           </div>
         </div>
@@ -4665,15 +4550,6 @@ function TrashConfirmButton({
 }) {
   const [open, setOpen] = useState(false)
 
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open])
-
   return (
     <>
       <button
@@ -4690,45 +4566,18 @@ function TrashConfirmButton({
       >
         <TrashIcon />
       </button>
-      {open
-        ? createPortal(
-            <div
-              className="modal-backdrop"
-              onMouseDown={() => setOpen(false)}
-              role="presentation"
-            >
-              <div
-                className="modal-card"
-                role="alertdialog"
-                aria-labelledby="tidy-trash-title"
-                aria-describedby="tidy-trash-desc"
-                onMouseDown={(e) => e.stopPropagation()}
-              >
-                <h3 id="tidy-trash-title">Move to Trash?</h3>
-                <p id="tidy-trash-desc">
-                  “{captureName}” will be moved to the Trash. You can undo from this list.
-                </p>
-                <div className="modal-actions">
-                  <button type="button" className="btn" onClick={() => setOpen(false)}>
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    className="btn solid"
-                    autoFocus
-                    onClick={() => {
-                      setOpen(false)
-                      onConfirm()
-                    }}
-                  >
-                    Move to Trash
-                  </button>
-                </div>
-              </div>
-            </div>,
-            document.body
-          )
-        : null}
+      {open ? (
+        <ConfirmDialog
+          title="Move to Trash?"
+          description={`“${captureName}” will be moved to the Trash. You can undo from this list.`}
+          confirmLabel="Move to Trash"
+          onCancel={() => setOpen(false)}
+          onConfirm={() => {
+            setOpen(false)
+            onConfirm()
+          }}
+        />
+      ) : null}
     </>
   )
 }

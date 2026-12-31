@@ -4,9 +4,9 @@ import {
   useState,
   type FormEvent,
   type PointerEvent as ReactPointerEvent,
-  type ReactNode
+  type ReactNode,
+  type RefObject
 } from 'react'
-import { createPortal } from 'react-dom'
 import type {
   AiStatus,
   AppSettings,
@@ -26,11 +26,11 @@ import {
   mergeShortcuts,
   normalizeAccelerator
 } from '../../../shared/shortcuts'
+import { ModalDialog } from '../design/ModalDialog'
 import {
   AppleLogo,
   ArrowLeftIcon,
   CheckIcon,
-  Cross2Icon,
   FolderIcon,
   GeminiLogo,
   OpenAILogo,
@@ -569,11 +569,14 @@ function ProviderRow({
 function ConnectDialog({
   provider,
   settings,
+  openerRef,
   onClose,
   onConnected
 }: {
   provider: KeyProvider
   settings: AppSettings
+  /** The button that opened it, which gets focus back. */
+  openerRef: RefObject<HTMLButtonElement | null>
   onClose: () => void
   onConnected: () => Promise<void>
 }) {
@@ -582,17 +585,8 @@ function ConnectDialog({
   const [key, setKey] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const onCloseRef = useRef(onClose)
-  onCloseRef.current = onClose
+  const firstFieldRef = useRef<HTMLInputElement>(null)
   const name = KEY_PROVIDER_NAMES[provider]
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCloseRef.current()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -618,84 +612,71 @@ function ConnectDialog({
     }
   }
 
-  return createPortal(
-    <div className="modal-backdrop titlebar-no-drag" onMouseDown={onClose} role="presentation">
-      <div
-        className="modal-card"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="connect-provider-title"
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <button
-          type="button"
-          className="modal-close"
-          title="Close"
-          aria-label="Close"
-          onClick={onClose}
-        >
-          <Cross2Icon />
+  return (
+    <ModalDialog
+      title={`Connect ${name}`}
+      showsClose
+      initialFocus={firstFieldRef}
+      finalFocus={openerRef}
+      onClose={onClose}
+    >
+      <form className="settings-connect-form" onSubmit={(e) => void submit(e)}>
+        {provider === 'openAICompat' ? (
+          <>
+            <label className="settings-ai-field">
+              <span className="settings-ai-field-label">Base URL</span>
+              <input
+                className="field"
+                type="url"
+                ref={firstFieldRef}
+                placeholder={OPENAI_COMPAT_DEFAULTS.baseUrl}
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+              />
+              <span className="settings-ai-field-hint">
+                Works with OpenRouter, Groq, Together, Fireworks, Ollama, LM Studio and other
+                Chat Completions endpoints with vision.
+              </span>
+            </label>
+            <label className="settings-ai-field">
+              <span className="settings-ai-field-label">Model</span>
+              <input
+                className="field"
+                type="text"
+                placeholder={OPENAI_COMPAT_DEFAULTS.model}
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+              />
+            </label>
+          </>
+        ) : null}
+        <label className="settings-ai-field">
+          <span className="settings-ai-field-label">API key</span>
+          <input
+            className="field"
+            type="password"
+            autoComplete="off"
+            ref={provider === 'gemini' ? firstFieldRef : undefined}
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+          />
+          <span className="settings-ai-field-hint">
+            {provider === 'gemini'
+              ? 'Create a key in Google AI Studio.'
+              : 'Use the key from your provider’s dashboard.'}
+          </span>
+        </label>
+        {error ? (
+          <p className="modal-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+        <button className="btn solid" type="submit" disabled={!key.trim() || saving}>
+          {saving ? 'Connecting…' : 'Connect'}
         </button>
-        <h3 id="connect-provider-title">Connect {name}</h3>
-        <form className="settings-connect-form" onSubmit={(e) => void submit(e)}>
-          {provider === 'openAICompat' ? (
-            <>
-              <label className="settings-ai-field">
-                <span className="settings-ai-field-label">Base URL</span>
-                <input
-                  className="field"
-                  type="url"
-                  autoFocus
-                  placeholder={OPENAI_COMPAT_DEFAULTS.baseUrl}
-                  value={baseUrl}
-                  onChange={(e) => setBaseUrl(e.target.value)}
-                />
-                <span className="settings-ai-field-hint">
-                  Works with OpenRouter, Groq, Together, Fireworks, Ollama, LM Studio and other
-                  Chat Completions endpoints with vision.
-                </span>
-              </label>
-              <label className="settings-ai-field">
-                <span className="settings-ai-field-label">Model</span>
-                <input
-                  className="field"
-                  type="text"
-                  placeholder={OPENAI_COMPAT_DEFAULTS.model}
-                  value={model}
-                  onChange={(e) => setModel(e.target.value)}
-                />
-              </label>
-            </>
-          ) : null}
-          <label className="settings-ai-field">
-            <span className="settings-ai-field-label">API key</span>
-            <input
-              className="field"
-              type="password"
-              autoComplete="off"
-              autoFocus={provider === 'gemini'}
-              value={key}
-              onChange={(e) => setKey(e.target.value)}
-            />
-            <span className="settings-ai-field-hint">
-              {provider === 'gemini'
-                ? 'Create a key in Google AI Studio.'
-                : 'Use the key from your provider’s dashboard.'}
-            </span>
-          </label>
-          {error ? (
-            <p className="modal-error" role="alert">
-              {error}
-            </p>
-          ) : null}
-          <button className="btn solid" type="submit" disabled={!key.trim() || saving}>
-            {saving ? 'Connecting…' : 'Connect'}
-          </button>
-          <p className="settings-connect-form__note">Your key is encrypted and stored on this Mac.</p>
-        </form>
-      </div>
-    </div>,
-    document.body
+        <p className="settings-connect-form__note">Your key is encrypted and stored on this Mac.</p>
+      </form>
+    </ModalDialog>
   )
 }
 
@@ -717,10 +698,7 @@ function ConnectAiSection({
     openAICompat: ai.openAICompatConnected
   }
 
-  const closeDialog = () => {
-    setConnecting(null)
-    openerRef.current?.focus()
-  }
+  const closeDialog = () => setConnecting(null)
 
   const setProvider = async (id: OrganizeProvider) => {
     await window.grabbit.aiSetProvider(id)
@@ -811,6 +789,7 @@ function ConnectAiSection({
         <ConnectDialog
           provider={connecting}
           settings={settings}
+          openerRef={openerRef}
           onClose={closeDialog}
           onConnected={async () => {
             await refresh()

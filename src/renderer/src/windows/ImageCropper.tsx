@@ -7,6 +7,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type Ref
 } from 'react'
+import { isForOpenLayer } from '../design/openLayer'
 import {
   CROP_HANDLES,
   isWholePicture,
@@ -106,7 +107,7 @@ export function ImageCropper({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
-      if (e.defaultPrevented || target?.closest('input, textarea, [contenteditable]')) return
+      if (e.defaultPrevented || isForOpenLayer(e) || target?.closest('input, textarea, [contenteditable]')) return
       const plain = !e.metaKey && !e.ctrlKey && !e.altKey
       const key = e.key.toLowerCase()
       const action =
