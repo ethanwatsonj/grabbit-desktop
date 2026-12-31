@@ -1,5 +1,4 @@
 import {
-  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -49,6 +48,7 @@ import {
   TrashIcon,
   VideoIcon
 } from '../design/Icons'
+import { LazyBlocks, useIsNear } from '../design/LazyBlocks'
 import { RabbitHopLoader, RabbitIcon } from '../design/RabbitHopLoader'
 import { ShimmerText } from '../design/Shimmer'
 import { SidebarReveal } from '../design/SidebarReveal'
@@ -922,7 +922,7 @@ export function LibraryPage() {
     const byId = new Map(filteredEntries.map((e) => [e.id, e]))
     return search.result.matches.flatMap(({ id, snippet }) => {
       const entry = byId.get(id)
-      return entry ? [{ entry, snippet }] : []
+      return entry ? [{ id, entry, snippet }] : []
     })
   }, [search.result, filteredEntries])
 
@@ -2936,9 +2936,9 @@ export function LibraryPage() {
                 {searchResults.length > 0 ? (
                   <div className="library-sidebar__section-label">Results</div>
                 ) : null}
-                {searchResults.map(({ entry, snippet }) =>
-                  renderRow(entry, false, snippet ?? projectOf(entry))
-                )}
+                <LazyBlocks items={searchResults} rowHeight={42} pinnedId={anchorRef.current}>
+                  {({ entry, snippet }) => renderRow(entry, false, snippet ?? projectOf(entry))}
+                </LazyBlocks>
                 <LibrarySearchNote
                   query={search.query}
                   result={search.result}
@@ -3299,15 +3299,19 @@ export function LibraryPage() {
                               {filterEmptyLabel ?? 'Empty'}
                             </div>
                           ) : (
-                            group.entries.map((entry) => (
-                              <Fragment key={entry.id}>{renderRow(entry, true)}</Fragment>
-                            ))
+                            <LazyBlocks items={group.entries} rowHeight={28} pinnedId={anchorRef.current}>
+                              {(entry) => renderRow(entry, true)}
+                            </LazyBlocks>
                           )}
                         </SidebarReveal>
                       </div>
                     )
                   })
-                : filteredEntries.map((entry) => renderRow(entry, false))}
+                : (
+                <LazyBlocks items={filteredEntries} rowHeight={28} pinnedId={anchorRef.current}>
+                  {(entry) => renderRow(entry, false)}
+                </LazyBlocks>
+              )}
             </div>
           ) : null}
         </div>
@@ -3895,8 +3899,11 @@ function ProjectPane({
 
 function ProjectGridCell({ entry, onOpen }: { entry: CaptureRecord; onOpen: () => void }) {
   const isVideo = isRecording(entry)
+  const cellRef = useRef<HTMLButtonElement>(null)
+  // A big project would otherwise load every cover at once.
+  const isNear = useIsNear(cellRef)
   const { url: coverUrl, unavailable: coverUnavailable } = useFileDataUrl(
-    coverSourcePath(entry),
+    isNear ? coverSourcePath(entry) : null,
     entry.createdAt,
     { allowDownload: false, asCover: isVideo }
   )
@@ -3953,6 +3960,7 @@ function ProjectGridCell({ entry, onOpen }: { entry: CaptureRecord; onOpen: () =
 
   return (
     <button
+      ref={cellRef}
       type="button"
       className="library-project__cell"
       onClick={onOpen}

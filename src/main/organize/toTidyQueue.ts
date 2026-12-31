@@ -36,6 +36,11 @@ interface PersistedQueue {
   dismissedIds: string[]
 }
 
+/**
+ * Only the newest captures are tidied by themselves, so that connecting a folder with years of
+ * them doesn't send every one to the AI provider. Any capture can still be tidied when asked.
+ */
+const MAX_BACKGROUND = 500
 /** Idle re-sync — pick up new captures when the drain is quiet. */
 const INTERVAL_MS = 90_000
 const STARTUP_DELAY_MS = 12_000
@@ -219,7 +224,9 @@ function syncFromLibrary(): boolean {
   if (runNowQueue.length !== runBefore) changed = true
 
   const queued = new Set(drafts.map((d) => d.captureId))
+  const newest = new Set(allCaptures.slice(0, MAX_BACKGROUND).map((c) => c.id))
   for (const capture of captures) {
+    if (!newest.has(capture.id)) continue
     if (dismissedIds.has(capture.id) || queued.has(capture.id)) continue
     drafts.push({
       captureId: capture.id,
