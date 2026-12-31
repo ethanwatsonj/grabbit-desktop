@@ -1,14 +1,13 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import {
-  COLOR_TINTS,
   Elevation,
-  PALETTE_ORDER,
-  Palette,
+  PALETTE_HUES,
+  PALETTE_STEPS,
   Radius,
-  SEMANTIC_SWATCHES,
+  SEMANTIC_COLORS,
   Spacing,
   Typography,
-  type PaletteName,
+  type PaletteHue,
   type TypeStyle
 } from '../design/tokens'
 import { RabbitHopLoader, RabbitIcon } from '../design/RabbitHopLoader'
@@ -26,24 +25,23 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-function ColorSwatch({ name, varName }: { name: string; varName: string }) {
+function ColorSwatch({ name }: { name: string }) {
   return (
     <div className="ks-swatch">
-      <div className="ks-swatch__chip" style={{ background: `var(${varName})` }} />
+      <div className="ks-swatch__chip" style={{ background: `var(--color-${name})` }} />
       <span className="ks-swatch__name">{name}</span>
     </div>
   )
 }
 
-function PaletteRow({ name }: { name: PaletteName }) {
-  const scale = Palette[name]
+function PaletteRow({ name }: { name: PaletteHue }) {
   return (
     <div className="ks-palette-row">
       <span className="ks-palette-row__label">{name[0].toUpperCase() + name.slice(1)}</span>
       <div className="ks-palette-row__ramp">
-        {COLOR_TINTS.map((tint) => (
-          <div key={tint} className="ks-palette-row__cell" style={{ background: scale[tint] }}>
-            {tint === 600 ? <span className="ks-palette-row__solid">600</span> : null}
+        {PALETTE_STEPS.map((step) => (
+          <div key={step} className="ks-palette-row__cell" style={{ background: `var(--color-${name}-${step})` }}>
+            {step === 500 ? <span className="ks-palette-row__solid">500</span> : null}
           </div>
         ))}
       </div>
@@ -74,7 +72,7 @@ function TypeRow({ style }: { style: TypeStyle }) {
         style={{
           fontSize: token.size,
           fontWeight: token.weight,
-          color: 'var(--color-text)'
+          color: 'var(--color-foreground)'
         }}
       >
         The quick brown fox
@@ -132,18 +130,22 @@ export function KitchenSinkPage({ embedded = false }: { embedded?: boolean }) {
         </header>
 
         <Section title="Colors">
-          <p className="ks-sublabel">Semantics</p>
-          <div className="ks-swatch-grid">
-            {SEMANTIC_SWATCHES.map((s) => (
-              <ColorSwatch key={s.name} name={s.name} varName={s.varName} />
-            ))}
-          </div>
+          {SEMANTIC_COLORS.map(({ group, names }) => (
+            <div key={group}>
+              <p className="ks-sublabel">{group}</p>
+              <div className="ks-swatch-grid">
+                {names.map((name) => (
+                  <ColorSwatch key={name} name={name} />
+                ))}
+              </div>
+            </div>
+          ))}
 
           <p className="ks-sublabel" style={{ marginTop: Spacing.sm }}>
-            Palette primitives · 100 → 1000
+            Palette · 50 → 900
           </p>
           <div className="ks-palette-list">
-            {PALETTE_ORDER.map((name) => (
+            {PALETTE_HUES.map((name) => (
               <PaletteRow key={name} name={name} />
             ))}
           </div>
