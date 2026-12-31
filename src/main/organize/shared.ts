@@ -7,6 +7,7 @@ import type {
   ProjectRecommendation,
   WindowSignature
 } from '../../shared/types'
+import { isScreenChrome } from './screenText'
 import { preferenceLines, type LearnedContext } from './tidyLearning'
 
 export interface VisionOrganizeResult {
@@ -318,6 +319,27 @@ export type OrganizeSignalContext = {
   learnedProjects?: string[]
 }
 
+/** Folder words that say nothing about the subject. */
+const VAGUE_FOLDER_WORDS = new Set(
+  (
+    'plan project work stuff thing idea note file folder image photo picture screenshot capture ' +
+    'design reference inspiration site website page misc other general personal with from'
+  ).split(' ')
+)
+
+/**
+ * True when `text` has a word about the folder's subject: "Kitchen cabinet comparison"
+ * for "Kitchen Remodel". The on-device model picks some listed folder for nearly every
+ * capture, so its pick alone is not evidence.
+ */
+function sharesTopic(text: string | null | undefined, project: string): boolean {
+  const wordsOf = (t: string): string[] => t.toLowerCase().match(/\p{L}{4,}/gu) ?? []
+  const topics = wordsOf(project)
+    .map((w) => w.replace(/s$/, ''))
+    .filter((w) => !VAGUE_FOLDER_WORDS.has(w))
+  return wordsOf(text ?? '').some((w) => topics.some((topic) => w.startsWith(topic)))
+}
+
 function projectHasEvidence(
   project: string,
   name: string | null,
@@ -326,6 +348,7 @@ function projectHasEvidence(
   return (
     isProjectGrounded(project, signals) ||
     nameMentionsProject(name, project) ||
+    sharesTopic(name, project) ||
     (signals.learnedProjects ?? []).some((p) => p.toLowerCase() === project.toLowerCase())
   )
 }
@@ -514,7 +537,7 @@ export function inventProjectFromSignals(
   // OCR first — strongest signal for "what's in the image" when inventing.
   const ocr = signals.ocr?.trim()
   if (ocr) {
-    const firstLine = ocr.split(/\n/).map((l) => l.trim()).find(Boolean)
+    const firstLine = ocr.split(/\n/).map((l) => l.trim()).find((l) => l && !isScreenChrome(l))
     if (firstLine && !isCatalogId(firstLine)) {
       const stripped = stripInventFiller(firstLine)
       const source = stripped || firstLine
@@ -703,6 +726,12 @@ export function finalizeSuggestion(opts: {
   }
   if (!project && !name && !raw.recommendDiscard) return null
 
+  // The page only touches on the folder the model picked: offer it, but not first.
+  const picked = sanitizedProject(corrected ?? raw.project, signals.existingProjects)
+  if (picked && isExistingProject(picked, signals) && sharesTopic(signals.ocr, picked)) {
+    kept.push({ project: picked, reason: 'Existing folder on a similar subject' })
+  }
+
   const projectRecommendations =
     project || name
       ? ensureProjectRecommendations({
@@ -879,11 +908,4 @@ export function parseOrganizeJson(text: string): VisionOrganizeResult | null {
       ? json.projectRecommendations.filter((r) => r && typeof r === 'object')
       : undefined
   }
-}
-
-export function mimeForPath(filePath: string): string {
-  const lower = filePath.toLowerCase()
-  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg'
-  if (lower.endsWith('.webp')) return 'image/webp'
-  return 'image/png'
 }

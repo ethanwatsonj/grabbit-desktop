@@ -2,14 +2,13 @@
  * BYOK Gemini vision Tidy — ported from
  * archive/swiftui CaptureClassifierCloud.swift
  */
-import fs from 'fs'
 import { getApiKey } from '../storage/secrets'
 import {
   buildOrganizePrompt,
-  mimeForPath,
   parseOrganizeJson,
   type VisionOrganizeResult
 } from './shared'
+import { readModelImage } from './modelImage'
 import type { LearnedContext } from './tidyLearning'
 
 export type GeminiOrganizeResult = VisionOrganizeResult
@@ -17,16 +16,6 @@ export type GeminiOrganizeResult = VisionOrganizeResult
 const MODEL_CANDIDATES = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']
 /** Keep the To Tidy background drain moving when a model stalls. */
 const FETCH_TIMEOUT_MS = 45_000
-
-async function jpegBase64FromPath(filePath: string): Promise<string | null> {
-  try {
-    if (!fs.existsSync(filePath)) return null
-    const buf = fs.readFileSync(filePath)
-    return buf.toString('base64')
-  } catch {
-    return null
-  }
-}
 
 async function requestModel(
   modelID: string,
@@ -143,8 +132,8 @@ export async function geminiOrganize(opts: {
   const key = opts.apiKey?.trim() || null
   if (!key) return null
 
-  const imageBase64 = await jpegBase64FromPath(opts.imagePath)
-  if (!imageBase64) {
+  const image = await readModelImage(opts.imagePath)
+  if (!image) {
     console.warn('Gemini organize skipped: could not read capture image')
     return null
   }
@@ -156,11 +145,10 @@ export async function geminiOrganize(opts: {
     learned: opts.learned,
     organizingStyle: opts.organizingStyle
   })
-  const mime = mimeForPath(opts.imagePath)
 
   for (const modelID of MODEL_CANDIDATES) {
     try {
-      const suggestion = await requestModel(modelID, key, prompt, imageBase64, mime)
+      const suggestion = await requestModel(modelID, key, prompt, image.base64, image.mimeType)
       if (suggestion) return suggestion
     } catch (err) {
       console.warn(`Gemini ${modelID} failed`, err)

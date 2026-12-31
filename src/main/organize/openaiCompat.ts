@@ -2,15 +2,14 @@
  * BYOK OpenAI-compatible vision Tidy.
  * Works with OpenRouter, Groq, Together, Fireworks, Ollama, LM Studio, etc.
  */
-import fs from 'fs'
 import { getSettings } from '../storage/settings'
 import { OPENAI_COMPAT_DEFAULTS, type WindowSignature } from '../../shared/types'
 import {
   buildOrganizePrompt,
-  mimeForPath,
   parseOrganizeJson,
   type VisionOrganizeResult
 } from './shared'
+import { readModelImage } from './modelImage'
 import type { LearnedContext } from './tidyLearning'
 
 export type OpenAICompatOrganizeResult = VisionOrganizeResult
@@ -26,15 +25,6 @@ function normalizeBaseUrl(raw: string | null | undefined): string {
 function chatCompletionsUrl(baseUrl: string): string {
   if (baseUrl.endsWith('/chat/completions')) return baseUrl
   return `${baseUrl}/chat/completions`
-}
-
-async function imageBase64FromPath(filePath: string): Promise<string | null> {
-  try {
-    if (!fs.existsSync(filePath)) return null
-    return fs.readFileSync(filePath).toString('base64')
-  } catch {
-    return null
-  }
 }
 
 async function requestModel(opts: {
@@ -124,8 +114,8 @@ export async function openAICompatOrganize(opts: {
     (settings.openAICompatModel || OPENAI_COMPAT_DEFAULTS.model).trim() ||
     OPENAI_COMPAT_DEFAULTS.model
 
-  const imageBase64 = await imageBase64FromPath(opts.imagePath)
-  if (!imageBase64) {
+  const image = await readModelImage(opts.imagePath)
+  if (!image) {
     console.warn('OpenAI-compat organize skipped: could not read capture image')
     return null
   }
@@ -137,7 +127,6 @@ export async function openAICompatOrganize(opts: {
     learned: opts.learned,
     organizingStyle: opts.organizingStyle
   })
-  const mime = mimeForPath(opts.imagePath)
 
   try {
     return await requestModel({
@@ -145,8 +134,8 @@ export async function openAICompatOrganize(opts: {
       model,
       apiKey: key,
       prompt,
-      imageBase64,
-      mimeType: mime
+      imageBase64: image.base64,
+      mimeType: image.mimeType
     })
   } catch (err) {
     console.warn(`OpenAI-compat ${model} failed`, err)

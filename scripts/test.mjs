@@ -17,6 +17,7 @@ const standIns = {
     build.onResolve({ filter: /^electron$/ }, use('electron.ts'))
     build.onResolve({ filter: /^electron-store$/ }, use('electronStore.ts'))
     build.onResolve({ filter: /\/nativeHelper$/ }, use('nativeHelper.ts'))
+    build.onResolve({ filter: /\/tray$/ }, use('tray.ts'))
   }
 }
 const dir = await bundle(files, [standIns])

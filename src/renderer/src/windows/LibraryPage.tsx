@@ -1838,53 +1838,6 @@ export function LibraryPage() {
     [cancelSuggestions, hydrateFromToTidy, updateRow]
   )
 
-  /**
-   * Start Tidy if the item still needs one — never cancels in-flight work.
-   * Used when expanding a To Tidy row that has no suggestion yet.
-   */
-  const ensureSuggestions = useCallback(
-    (ids: Iterable<string>) => {
-      const runIds: string[] = []
-      for (const id of ids) {
-        if (!id) continue
-        const row = rowsRef.current[id]
-        // Already has a usable suggestion or is mid-accept / gone — leave it.
-        if (row?.suggestion || row?.acceptedSnapshot || row?.trashed || row?.isAccepting) continue
-        // Already user-scheduled or loading — don't restart / cancel.
-        if (isSuggestionActive(id)) continue
-        updateRow(id, (r) => {
-          r.isLoading = true
-          r.suggestion = null
-          r.didCompleteWithoutSuggestion = false
-          r.selectedName = null
-          r.nameChosen = false
-          r.selectedProject = null
-          r.acceptedSnapshot = null
-        })
-        if (!scheduledRef.current.includes(id)) scheduledRef.current.push(id)
-        runIds.push(id)
-      }
-      if (runIds.length === 0) return
-      void window.grabbit.toTidyRunNow(runIds).then((raw) => {
-        const snap = raw as ToTidySnapshot
-        setToTidy(snap)
-        hydrateFromToTidy(snap)
-      })
-    },
-    [hydrateFromToTidy, updateRow]
-  )
-
-  // Preview no longer has a Tidy button — quietly finish the open capture in the background.
-  useEffect(() => {
-    if (showBulkReview) return
-    const id = selectedEntry?.id
-    if (!id || !selectedEntry) return
-    const row = rowsRef.current[id]
-    if (row?.trashed || row?.suggestion || row?.didCompleteWithoutSuggestion) return
-    if (!needsTidying(selectedEntry)) return
-    ensureSuggestions([id])
-  }, [showBulkReview, selectedEntry, ensureSuggestions])
-
   /** Tidy the capture open in the preview and show its suggestion bar when ready. */
   const tidyOpenCapture = (id: string) => {
     // Opening an untidied capture already started a quiet run — surface it
@@ -3033,12 +2986,12 @@ export function LibraryPage() {
                 showsFooter
                   ? showToTidyEntry
                     ? waitingCount > 0
-                      ? `To Tidy — ${waitingCount}`
+                      ? `Unorganized — ${waitingCount}`
                       : loadingCount > 0 || toTidy.isWorking
-                        ? 'To Tidy — preparing suggestions…'
-                        : `To Tidy — ${toTidy.candidateCount || unfiledCount}`
+                        ? 'Unorganized — preparing suggestions…'
+                        : `Unorganized — ${toTidy.candidateCount || unfiledCount}`
                     : 'Review Tidy activity in bulk'
-                  : 'Nothing to tidy'
+                  : 'Nothing unorganized'
               }
             >
               <span className="library-nav-btn__icon" aria-hidden>
@@ -3048,7 +3001,7 @@ export function LibraryPage() {
                   <RabbitIcon width={16} />
                 )}
               </span>
-              <span className="library-nav-btn__label">To Tidy</span>
+              <span className="library-nav-btn__label">Unorganized</span>
               {waitingCount > 0 ? (
                 <span className="library-nav-btn__badge is-accent">{waitingCount}</span>
               ) : toTidy.candidateCount > 0 ? (
@@ -3349,7 +3302,6 @@ export function LibraryPage() {
               commitSelection(keep ? new Set([keep]) : new Set(), keep)
             }}
             onTidy={(e) => requestSuggestions([e.id])}
-            onEnsureTidy={(e) => ensureSuggestions([e.id])}
             onAcceptAll={(ids) => acceptAllSuggestions(ids)}
             onDismissAll={(ids) => dismissAllSuggestions(ids)}
             isToTidy={reviewFromQueueRef.current}
@@ -4121,8 +4073,8 @@ function PreviewPane({
             type="button"
             className="btn-icon library-preview__back titlebar-no-drag"
             onClick={onBackToProject}
-            title={fromToTidy || !committedProject ? 'Back to To Tidy' : 'Back to project'}
-            aria-label={fromToTidy || !committedProject ? 'Back to To Tidy' : 'Back to project'}
+            title={fromToTidy || !committedProject ? 'Back to Unorganized' : 'Back to project'}
+            aria-label={fromToTidy || !committedProject ? 'Back to Unorganized' : 'Back to project'}
           >
             <ArrowLeftIcon />
           </button>
@@ -4247,8 +4199,6 @@ interface MultiSelectProps {
   onBack: () => void
   /** Manual Tidy button — toggles cancel while loading. */
   onTidy: (e: CaptureRecord) => void
-  /** Expand with no suggestion — start Tidy if needed (never cancels). */
-  onEnsureTidy: (e: CaptureRecord) => void
   onAcceptAll: (ids: string[]) => void
   onDismissAll: (ids: string[]) => void
   /** True while this pane is the To Tidy queue review, which can group by project. */
@@ -4336,7 +4286,7 @@ function MultiSelectPane(props: MultiSelectProps) {
             </div>
             <div className="library-bulk__header is-to-tidy">
               <p className="library-bulk__count">{countLabel}</p>
-              <div className="library-bulk__view titlebar-no-drag" role="group" aria-label="To tidy view">
+              <div className="library-bulk__view titlebar-no-drag" role="group" aria-label="Unorganized view">
                 <button
                   type="button"
                   className={!grouped ? 'is-active' : ''}
@@ -4365,7 +4315,7 @@ function MultiSelectPane(props: MultiSelectProps) {
           <div className="library-bulk__drop-card">
             <ImageIcon size={20} />
             <span className="library-bulk__drop-title">Drop to import copy</span>
-            <span className="library-bulk__drop-hint">Adds a copy to To Tidy</span>
+            <span className="library-bulk__drop-hint">Adds a copy to Unorganized</span>
           </div>
         </div>
       ) : null}
@@ -4624,7 +4574,7 @@ function nextFocusId(
 
 /** Grammarly-style review: items stay put; click expands/collapses in place. */
 function SingleReview(props: MultiSelectProps & { bottomPad: number; grouped?: boolean }) {
-  const { entries, rows, bottomPad, onEnsureTidy, grouped = false } = props
+  const { entries, rows, bottomPad, grouped = false } = props
   const groups = useMemo(() => groupReviewEntries(entries, rows), [entries, rows])
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set())
   const visibleEntries = useMemo(() => {
@@ -4638,8 +4588,6 @@ function SingleReview(props: MultiSelectProps & { bottomPad: number; grouped?: b
   )
   /** Prefer this id after Undo trash — wins over auto-advance when rows reload. */
   const pendingExpandRef = useRef<string | null>(null)
-  const onEnsureTidyRef = useRef(onEnsureTidy)
-  onEnsureTidyRef.current = onEnsureTidy
   const entriesRef = useRef(entries)
   entriesRef.current = entries
   const visibleRef = useRef(visibleEntries)
@@ -4686,16 +4634,7 @@ function SingleReview(props: MultiSelectProps & { bottomPad: number; grouped?: b
       })
     }
     setExpandedId(entry.id)
-    onEnsureTidyRef.current(entry)
   }
-
-  // Initial / auto-picked expand — same ensure path as a click.
-  useEffect(() => {
-    if (!expandedId) return
-    const entry = entriesRef.current.find((e) => e.id === expandedId)
-    if (!entry) return
-    onEnsureTidyRef.current(entry)
-  }, [expandedId])
 
   const advanceThen = (id: string, action: (e: CaptureRecord) => void, entry: CaptureRecord) => {
     const next = nextFocusId(visibleRef.current, rows, id)
@@ -4757,7 +4696,7 @@ function SingleReview(props: MultiSelectProps & { bottomPad: number; grouped?: b
       className={`library-bulk-single ${grouped ? 'is-grouped' : ''}`}
       style={{ paddingBottom: bottomPad + 8 }}
       role="list"
-      aria-label="To tidy"
+      aria-label="Unorganized"
     >
       {grouped
         ? groups.map((group) => {
