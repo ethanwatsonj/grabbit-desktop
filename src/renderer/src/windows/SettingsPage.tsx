@@ -773,11 +773,11 @@ function AnalyticsSection({
   return (
     <section className="settings-section">
       <h2 className="section-heading">Your organize style</h2>
-      <p className="muted" style={{ margin: 0, fontSize: 'var(--type-body)', fontWeight: 500, lineHeight: 1.45 }}>
+      <p className="muted" style={{ margin: 0, font: 'var(--body-base)', lineHeight: 1.45 }}>
         {settings.organizingStyle?.trim() ? settings.organizingStyle : 'Not analyzed yet.'}
       </p>
       {settings.organizingStyleUpdatedAt ? (
-        <p className="muted" style={{ margin: 0, fontSize: 'var(--type-small)', fontWeight: 500 }}>
+        <p className="muted" style={{ margin: 0, font: 'var(--body-sm)' }}>
           Updated {formatStyleUpdatedAt(settings.organizingStyleUpdatedAt)}
           {settings.organizingStyleProvider
             ? ` · ${styleProviderLabel(settings.organizingStyleProvider)}`
@@ -838,7 +838,7 @@ function ShortcutsSection({
   return (
     <section className="settings-section">
       <h2 className="section-heading">Shortcuts</h2>
-      <p className="muted" style={{ margin: 0, fontSize: 'var(--type-caption)', fontWeight: 500, lineHeight: 1.4 }}>
+      <p className="muted" style={{ margin: 0, font: 'var(--body-base)', lineHeight: 1.4 }}>
         Click a shortcut to rebind. Backspace clears it (gives the keys back to macOS). Esc cancels.
       </p>
       {SHORTCUT_ACTIONS.map((action) => {
@@ -853,7 +853,7 @@ function ShortcutsSection({
               <span>
                 {SHORTCUT_META[action].label}
                 {replaces ? (
-                  <span className="muted" style={{ marginLeft: 'var(--space-sm)', fontSize: 'var(--type-small)' }}>
+                  <span className="muted" style={{ marginLeft: 'var(--space-sm)', font: 'var(--body-sm)' }}>
                     replaces macOS
                   </span>
                 ) : null}
@@ -888,7 +888,7 @@ function ShortcutsSection({
         )
       })}
       {shortcutHint ? (
-        <p className="muted" style={{ margin: 0, fontSize: 'var(--type-caption)', fontWeight: 500 }}>
+        <p className="muted" style={{ margin: 0, font: 'var(--body-base)' }}>
           {shortcutHint}
         </p>
       ) : null}
