@@ -4,6 +4,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { after, beforeEach, test } from 'node:test'
+import { shell } from 'electron'
+import { mergedMessage } from '../src/shared/projectContents'
 import {
   deleteCapture,
   deleteProject,
@@ -112,6 +114,34 @@ test('merging keeps every file, hidden ones and links too, and trashes only the 
   assert.ok(fs.lstatSync(path.join(library, 'Into/link')).isSymbolicLink())
   assert.equal(fs.existsSync(path.join(library, 'From')), false)
   assert.deepEqual(contents(trash), [])
+})
+
+test('a project of only PDFs merges whole, and the chat says where everything went', async () => {
+  for (const f of ['a.pdf', 'b.pdf', 'sub/c.pdf', '.DS_Store']) put(`Stanford AI/${f}`)
+  put('Stanford/d.pdf')
+  const before = contents(library)
+  const result = await mergeProjects('Stanford AI', 'Stanford')
+  assert.ok(result.ok)
+  assert.deepEqual(contents(path.join(library, 'Stanford')), before)
+  assert.ok(fs.statSync(path.join(trash, 'Stanford AI')).isDirectory())
+  assert.equal(
+    mergedMessage({ ...result, into: result.to }),
+    'Merged “Stanford AI” into “Stanford”. 3 files are now in “Stanford”. ' +
+      'The empty “Stanford AI” folder is in the Trash.'
+  )
+})
+
+test('when the Trash refuses a merged folder, it stays and the chat says so', async (t) => {
+  put('From/a.png')
+  t.mock.method(shell, 'trashItem', async () => {
+    throw new Error('no Trash here')
+  })
+  const result = await mergeProjects('From', 'Into')
+  assert.ok(result.ok)
+  assert.equal(result.folder, 'kept')
+  assert.ok(fs.existsSync(path.join(library, 'From')))
+  assert.equal(read('Into/a.png'), 'From/a.png')
+  assert.match(mergedMessage({ ...result, into: result.to }), /could not be moved to the Trash/)
 })
 
 test('merging a folder with a link to itself changes nothing', async () => {
