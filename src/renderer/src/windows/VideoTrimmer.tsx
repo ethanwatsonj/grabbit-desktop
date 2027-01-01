@@ -40,6 +40,10 @@ export function VideoTrimmer({
   const [playing, setPlaying] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(false)
+  /** The video whose first frame is in, so it has its real size. */
+  const [shownUrl, setShownUrl] = useState<string | null>(null)
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  const isFailed = failedUrl === videoUrl
   const isTrimming = range !== null
   const canSave = Boolean(range && !isWholeVideo(range, duration)) && !saving
 
@@ -190,8 +194,14 @@ export function VideoTrimmer({
         <video
           ref={videoRef}
           src={videoUrl}
-          poster={posterUrl ?? undefined}
+          preload="auto"
+          // A poster gives the video its own small size until it plays, so it is only for
+          // videos that can't be shown.
+          poster={isFailed ? (posterUrl ?? undefined) : undefined}
+          style={{ visibility: shownUrl === videoUrl || isFailed ? undefined : 'hidden' }}
           controls={!isTrimming}
+          onLoadedData={() => setShownUrl(videoUrl)}
+          onError={() => setFailedUrl(videoUrl)}
           onLoadedMetadata={(e) => {
             const seconds = e.currentTarget.duration
             setDuration(Number.isFinite(seconds) ? seconds : 0)
