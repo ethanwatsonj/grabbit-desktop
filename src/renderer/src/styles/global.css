@@ -183,10 +183,9 @@
   --text-sm: 12px;
   --text-base: 13px;
   --text-lg: 18px;
-  --text-xl: 28px;
+  --text-xl: 24px;
   --font-weight-normal: 400;
   --font-weight-medium: 500;
-  --font-weight-semibold: 600;
 
   /* Text styles: body for reading, label for names and controls. Use as `font: var(--body-base)`,
      with any line-height after it. Figma text styles have the same names. */
@@ -194,8 +193,8 @@
   --body-sm: var(--font-weight-normal) var(--text-sm) var(--font);
   --label-base: var(--font-weight-medium) var(--text-base) var(--font);
   --label-sm: var(--font-weight-medium) var(--text-sm) var(--font);
-  --heading-xl: var(--font-weight-semibold) var(--text-xl) var(--font);
-  --heading-lg: var(--font-weight-semibold) var(--text-lg) var(--font);
+  --heading-xl: var(--font-weight-medium) var(--text-xl) var(--font);
+  --heading-lg: var(--font-weight-medium) var(--text-lg) var(--font);
 
   /* Elevation (Figma-style soft directional shadows) */
   --elevation-panel: 0 1px 6px rgba(0, 0, 0, 0.18);
@@ -3981,7 +3980,6 @@ button {
   color: var(--color-foreground);
   font: var(--heading-xl);
   line-height: 1.2;
-  letter-spacing: -0.02em;
   text-wrap: balance;
 }
 
@@ -4770,7 +4768,6 @@ button {
   margin: 0;
   font: var(--heading-xl);
   line-height: 1.2;
-  letter-spacing: -0.02em;
   color: var(--color-foreground);
 }
 
