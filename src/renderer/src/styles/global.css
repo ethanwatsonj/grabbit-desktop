@@ -155,6 +155,7 @@
   --radius-sm: 2px;
   --radius-md: 4px;
   --radius-lg: 6px;
+  --radius-xl: 12px; /* menus */
 
   /* Control heights — small soft controls and icon buttons share one surface */
   --control-height-sm: 24px;
@@ -833,53 +834,6 @@ button {
   gap: var(--space-sm);
   padding: var(--space-sm) 0 0;
   margin-top: var(--space-sm);
-}
-
-.soft-menu {
-  position: relative;
-}
-
-.soft-menu__panel {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  z-index: 40;
-  min-width: 180px;
-  max-width: 280px;
-  padding: var(--space-xs-plus);
-  border-radius: var(--radius-lg);
-  background: var(--color-card);
-  border: 1px solid var(--color-border);
-  box-shadow: var(--elevation-popover);
-}
-
-.soft-menu__panel.align-end {
-  left: auto;
-  right: 0;
-}
-
-.soft-menu__row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm-plus);
-  width: 100%;
-  border: none;
-  background: transparent;
-  border-radius: var(--radius-md);
-  padding: var(--space-xs-plus) var(--space-sm);
-  text-align: left;
-  color: var(--color-foreground);
-  font-size: var(--type-caption);
-}
-
-.soft-menu__row:hover {
-  background: var(--color-accent);
-}
-
-.soft-menu__check {
-  width: 16px;
-  text-align: center;
-  font-size: 12px;
 }
 
 /* Settings: sections on the left, the open one on the right */
@@ -2015,8 +1969,8 @@ button {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   Soft dropdown (SoftDropdownMenu.swift) — panel min 180 / max 280, pad 6,
-   radius lg, dual shadow (0 14 28 / .12 + 0 2 4 / .06)
+   Soft dropdown (SoftDropdownMenu.swift) — panel min 180 / max 280, pad 4,
+   radius xl, rows 8 so the corners stay parallel, dual shadow (0 14 28 / .12 + 0 2 4 / .06)
    ═══════════════════════════════════════════════════════════════════════════ */
 
 .soft-dropdown {
@@ -2085,11 +2039,11 @@ button {
   max-width: 280px;
   max-height: min(320px, var(--available-height));
   overflow-y: auto;
-  padding: var(--space-xs-plus);
+  padding: var(--space-xs);
   display: flex;
   flex-direction: column;
   gap: var(--space-xxs);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
   background: var(--color-card);
   border: 1px solid var(--color-border);
   box-shadow: var(--elevation-popover);
@@ -2103,7 +2057,7 @@ button {
   width: 100%;
   padding: var(--space-xs-plus) var(--space-sm-plus);
   border: none;
-  border-radius: var(--radius-md);
+  border-radius: calc(var(--radius-xl) - var(--space-xs));
   background: transparent;
   color: var(--color-foreground);
   font-size: var(--type-caption);
