@@ -3932,10 +3932,6 @@ button {
   border: 1px solid var(--color-border);
 }
 
-.library-preview__body img.is-loading {
-  opacity: 0.55;
-}
-
 .library-preview__loading {
   display: grid;
   place-items: center;

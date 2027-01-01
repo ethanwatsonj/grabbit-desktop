@@ -4128,8 +4128,6 @@ function PreviewPane({
               posterUrl={posterUrl}
               onSaved={onEdited}
             />
-          ) : posterUrl ? (
-            <img src={posterUrl} alt="" className="is-loading" />
           ) : (
             previewLoading
           )
