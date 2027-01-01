@@ -31,7 +31,7 @@ export function ToastPage() {
         boxShadow: 'var(--elevation-panel)'
       }}
     >
-      <div style={{ fontSize: 'var(--type-body)', fontWeight: 500 }}>{payload.message}</div>
+      <div style={{ font: 'var(--body-base)' }}>{payload.message}</div>
       {payload.actionTitle ? (
         <button type="button" className="btn compact" onClick={() => window.grabbit.toastDismiss()}>
           {payload.actionTitle}

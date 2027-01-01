@@ -6,7 +6,7 @@ import {
   Radius,
   SEMANTIC_COLORS,
   Spacing,
-  Typography,
+  TYPE_STYLES,
   type PaletteHue,
   type TypeStyle
 } from '../design/tokens'
@@ -49,34 +49,23 @@ function PaletteRow({ name }: { name: PaletteHue }) {
   )
 }
 
+const TYPE_USES: Record<TypeStyle, string> = {
+  'body-base': 'Reading text, buttons, menus and fields',
+  'body-sm': 'Details and hints',
+  'label-base': 'Names and tabs',
+  'label-sm': 'Section names and badges',
+  'heading-xl': 'Page titles',
+  'heading-lg': 'Dialog and panel titles'
+}
+
 function TypeRow({ style }: { style: TypeStyle }) {
-  const token = Typography[style]
-  const labels: Record<TypeStyle, string> = {
-    caption: 'Caption',
-    label: 'Label',
-    body: 'Body',
-    bodyEmphasized: 'Body Emphasized',
-    title: 'Title',
-    windowTitle: 'Window Title',
-    panelTitle: 'Panel Title'
-  }
   return (
     <div className="ks-type-row">
       <div className="ks-type-row__meta">
-        <span className="ks-type-row__name">{labels[style]}</span>
-        <span className="ks-type-row__spec">
-          {token.size} pt · {token.label}
-        </span>
+        <span className="ks-type-row__name">{style}</span>
+        <span className="ks-type-row__spec">{TYPE_USES[style]}</span>
       </div>
-      <span
-        style={{
-          fontSize: token.size,
-          fontWeight: token.weight,
-          color: 'var(--color-foreground)'
-        }}
-      >
-        The quick brown fox
-      </span>
+      <span style={{ font: `var(--${style})`, color: 'var(--color-foreground)' }}>The quick brown fox</span>
     </div>
   )
 }
@@ -153,11 +142,9 @@ export function KitchenSinkPage({ embedded = false }: { embedded?: boolean }) {
         </Section>
 
         <Section title="Typography">
-          {(Object.keys(Typography) as TypeStyle[])
-            .filter((k) => k !== 'windowTitle')
-            .map((style) => (
-              <TypeRow key={style} style={style} />
-            ))}
+          {TYPE_STYLES.map((style) => (
+            <TypeRow key={style} style={style} />
+          ))}
         </Section>
 
         <Section title="Radius">
@@ -232,7 +219,7 @@ export function KitchenSinkPage({ embedded = false }: { embedded?: boolean }) {
                 {k}
               </span>
             ))}
-            <span className="muted" style={{ marginLeft: Spacing.sm, fontSize: 14, fontWeight: 500 }}>
+            <span className="muted" style={{ marginLeft: Spacing.sm, font: 'var(--body-base)' }}>
               Show All
             </span>
           </div>

@@ -39,17 +39,17 @@ export const PALETTE_HUES = [
 
 export type PaletteHue = (typeof PALETTE_HUES)[number]
 
-export const Typography = {
-  caption: { size: 13, weight: 400, label: 'Geist Regular' },
-  label: { size: 14, weight: 500, label: 'Geist Medium' },
-  body: { size: 14, weight: 500, label: 'Geist Medium' },
-  bodyEmphasized: { size: 14, weight: 600, label: 'Geist Semibold' },
-  title: { size: 14, weight: 600, label: 'Geist Semibold' },
-  windowTitle: { size: 12, weight: 600, label: 'Geist Semibold' },
-  panelTitle: { size: 18, weight: 600, label: 'Geist Semibold' }
-} as const
+/** Text styles from global.css, used as `font: var(--<name>)`. Figma has the same names. */
+export const TYPE_STYLES = [
+  'body-base',
+  'body-sm',
+  'label-base',
+  'label-sm',
+  'heading-xl',
+  'heading-lg'
+] as const
 
-export type TypeStyle = keyof typeof Typography
+export type TypeStyle = (typeof TYPE_STYLES)[number]
 
 export const Elevation = {
   panel: { opacity: 0.18, radius: 6, y: 1 },

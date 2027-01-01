@@ -23,7 +23,7 @@ export function OnboardingPage() {
     <div className="app-surface onboarding-page">
       <div className="titlebar-drag" style={{ height: 16 }} />
       <h1>Welcome to Grabbit</h1>
-      <p className="muted" style={{ margin: 0, fontSize: 'var(--type-body)', fontWeight: 500 }}>
+      <p className="muted" style={{ margin: 0, font: 'var(--body-base)' }}>
         One permission for the global shortcut, and the folder Grabbit organizes.
       </p>
 
@@ -35,7 +35,7 @@ export function OnboardingPage() {
             Enable <strong>Grabbit</strong> in System Settings → Accessibility for global
             keyboard shortcuts from any app (not node or Electron).
           </p>
-          <p style={{ margin: 0, fontWeight: 500 }}>{axOk ? 'Granted' : 'Not granted yet'}</p>
+          <p style={{ margin: 0, font: 'var(--label-base)' }}>{axOk ? 'Granted' : 'Not granted yet'}</p>
           <div style={{ display: 'flex', gap: 'var(--space-sm)' }}>
             <button className="btn" onClick={() => window.grabbit.permissionsOpenAccessibility()}>
               Open System Settings
@@ -55,7 +55,7 @@ export function OnboardingPage() {
             The folder Grabbit organizes. You can change it later in Settings, which also shows how to
             have macOS save screenshots there.
           </p>
-          <p style={{ margin: 0, fontWeight: 500 }}>{folder || 'Desktop (default until you choose)'}</p>
+          <p style={{ margin: 0, font: 'var(--label-base)' }}>{folder || 'Desktop (default until you choose)'}</p>
           <div style={{ display: 'flex', gap: 'var(--space-sm)' }}>
             <button
               className="btn"
@@ -83,7 +83,7 @@ export function OnboardingPage() {
       )}
 
       {step === 'done' && (
-        <p style={{ fontWeight: 500, margin: 0 }}>You are set. Look for the rabbit in the menu bar.</p>
+        <p style={{ font: 'var(--body-base)', margin: 0 }}>You are set. Look for the rabbit in the menu bar.</p>
       )}
     </div>
   )
