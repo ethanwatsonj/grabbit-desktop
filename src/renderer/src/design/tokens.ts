@@ -6,7 +6,8 @@
 export const Radius = {
   sm: 2,
   md: 4,
-  lg: 6
+  lg: 6,
+  xl: 12
 } as const
 
 export const Spacing = {

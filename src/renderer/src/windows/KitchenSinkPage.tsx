@@ -166,7 +166,8 @@ export function KitchenSinkPage({ embedded = false }: { embedded?: boolean }) {
               [
                 ['sm', Radius.sm],
                 ['md', Radius.md],
-                ['lg', Radius.lg]
+                ['lg', Radius.lg],
+                ['xl', Radius.xl]
               ] as const
             ).map(([name, r]) => (
               <div key={name} className="ks-radius-sample">
