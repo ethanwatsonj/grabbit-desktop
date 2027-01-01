@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { LibraryPage } from './windows/LibraryPage'
-import { SettingsPage } from './windows/SettingsPage'
+import { SettingsDialog } from './windows/SettingsPage'
 import { OnboardingPage } from './windows/OnboardingPage'
 import { ToastPage } from './windows/ToastPage'
 import { KitchenSinkPage } from './windows/KitchenSinkPage'
@@ -12,6 +12,8 @@ function currentRoute(): string {
 
 export function App() {
   const [route, setRoute] = useState(currentRoute)
+  /** Another workspace has other captures and chats, so the library starts over there. */
+  const [workspaceSwitches, setWorkspaceSwitches] = useState(0)
 
   useEffect(() => {
     const onHash = () => setRoute(currentRoute())
@@ -31,8 +33,6 @@ export function App() {
   }, [])
 
   switch (route) {
-    case 'settings':
-      return <SettingsPage />
     case 'onboarding':
       return <OnboardingPage />
     case 'toast':
@@ -40,7 +40,20 @@ export function App() {
     case 'kitchen-sink':
       return <KitchenSinkPage />
     case 'library':
+    case 'settings':
     default:
-      return <LibraryPage />
+      return (
+        <>
+          <LibraryPage key={workspaceSwitches} isSettingsOpen={route === 'settings'} />
+          {route === 'settings' ? (
+            <SettingsDialog
+              onWorkspaceSwitched={() => setWorkspaceSwitches((n) => n + 1)}
+              onClose={() => {
+                window.location.hash = '#/library'
+              }}
+            />
+          ) : null}
+        </>
+      )
   }
 }

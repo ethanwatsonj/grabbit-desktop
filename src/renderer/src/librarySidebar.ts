@@ -1,4 +1,4 @@
-/** Shared library/settings sidebar width so hash navigation doesn’t jump. */
+/** Library sidebar width, kept for when the page mounts again. */
 
 export const SIDEBAR_MIN = 260
 export const SIDEBAR_MAX = 420

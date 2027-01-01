@@ -1,52 +1,55 @@
-/** Search at the top of the library sidebar: by name, project, and what is in a capture. */
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { keepTrashed } from '../../../shared/librarySearch'
-import type { LibrarySearchResult } from '../../../shared/types'
-import { Cross2Icon, FolderIcon, MagnifyingGlassIcon } from '../design/Icons'
+/** Search over the library: by name, project, and what is in a capture. */
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject
+} from 'react'
+import { searchFolders } from '../../../shared/librarySearch'
+import type { CaptureRecord, LibrarySearchResult } from '../../../shared/types'
+import { FolderIcon, MagnifyingGlassIcon } from '../design/Icons'
+import { LazyBlocks } from '../design/LazyBlocks'
+import { ModalDialog } from '../design/ModalDialog'
 
-const PLACEHOLDER = 'Search files, folders, etc'
-const SHORT_PLACEHOLDER = 'Search files, folders, …'
 const TYPING_PAUSE_MS = 120
 /** How soon to look again while captures are still being read. */
 const REFRESH_MS = 2000
+const COLUMNS = 4
+/** Captures to offer before anything is typed. */
+const RECENT_COUNT = 12
+/** About how tall a row of thumbnails is. */
+const ROW_HEIGHT = 184
 
-export interface LibrarySearch {
-  query: string
-  setQuery: (query: string) => void
-  isSearching: boolean
-  /** Null until the first results for a search arrive. */
-  result: LibrarySearchResult | null
+interface ProjectGroup {
+  name: string
+  entries: CaptureRecord[]
+}
+
+interface Hit {
+  entry: CaptureRecord
+  /** Under the name: the project, or why it matched when that isn't clear from the name. */
+  detail?: string
 }
 
 /** Searches as the user types, and again when `entries` changes or more captures were read. */
-export function useLibrarySearch(
-  initialQuery: string,
-  entries: unknown,
-  isTrashed: (id: string) => boolean
-): LibrarySearch {
-  const [query, setQuery] = useState(initialQuery)
-  const [found, setFound] = useState<{ query: string; result: LibrarySearchResult } | null>(null)
-  const isTrashedRef = useRef(isTrashed)
-  isTrashedRef.current = isTrashed
-  const trimmed = query.trim()
+function useLibrarySearch(query: string, entries: CaptureRecord[]): LibrarySearchResult | null {
+  const [result, setResult] = useState<LibrarySearchResult | null>(null)
 
   useEffect(() => {
-    if (!trimmed) {
-      setFound(null)
+    if (!query) {
+      setResult(null)
       return
     }
     let isCurrent = true
     let timer = 0
     const run = async () => {
-      const next = await window.grabbit.librarySearch(trimmed)
+      const next = await window.grabbit.librarySearch(query)
       if (!isCurrent) return
-      setFound((prev) => ({
-        query: trimmed,
-        result:
-          prev?.query === trimmed
-            ? { ...next, matches: keepTrashed(prev.result.matches, next.matches, isTrashedRef.current) }
-            : next
-      }))
+      setResult(next)
       if (next.unread > 0) timer = window.setTimeout(() => void run(), REFRESH_MS)
     }
     timer = window.setTimeout(() => void run(), TYPING_PAUSE_MS)
@@ -54,147 +57,224 @@ export function useLibrarySearch(
       isCurrent = false
       window.clearTimeout(timer)
     }
-  }, [trimmed, entries])
+  }, [query, entries])
 
-  return { query, setQuery, isSearching: trimmed !== '', result: trimmed ? (found?.result ?? null) : null }
+  return query ? result : null
 }
 
-/** The full placeholder when the field has room for it, otherwise the short one. */
-function useFittingPlaceholder(inputRef: RefObject<HTMLInputElement | null>): string {
-  const [fits, setFits] = useState(false)
+/** Mount it to open it. Focus stays in the field; the arrow keys move through the results. */
+export function LibrarySearchDialog({
+  entries,
+  projects,
+  finalFocus,
+  renderCover,
+  onOpenCapture,
+  onOpenProject,
+  onClose
+}: {
+  /** Newest first. */
+  entries: CaptureRecord[]
+  projects: ProjectGroup[]
+  /** Not simply where focus was: a project in the sidebar opens when it gets focus. */
+  finalFocus: RefObject<HTMLElement | null>
+  renderCover: (entry: CaptureRecord) => ReactNode
+  onOpenCapture: (entry: CaptureRecord) => void
+  onOpenProject: (name: string) => void
+  onClose: () => void
+}) {
+  const [query, setQuery] = useState('')
+  const [active, setActive] = useState(0)
+  /** Left and right move the text cursor until the up or down arrow goes to the results. */
+  const [isInResults, setIsInResults] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const trimmed = query.trim()
+  const result = useLibrarySearch(trimmed, entries)
+
+  const folders = useMemo(() => {
+    const names = new Set(searchFolders(trimmed, projects.map((p) => p.name)))
+    return projects.filter((p) => names.has(p.name))
+  }, [trimmed, projects])
+
+  const hits = useMemo((): Hit[] => {
+    if (!trimmed) {
+      return entries.slice(0, RECENT_COUNT).map((entry) => ({ entry, detail: entry.projectTag }))
+    }
+    const byId = new Map(entries.map((e) => [e.id, e]))
+    return (result?.matches ?? []).flatMap(({ id, snippet }) => {
+      const entry = byId.get(id)
+      return entry ? [{ entry, detail: snippet ?? entry.projectTag }] : []
+    })
+  }, [trimmed, entries, result])
+
+  const rows = useMemo(() => {
+    const list: Array<{ id: string; from: number; hits: Hit[] }> = []
+    for (let from = 0; from < hits.length; from += COLUMNS) {
+      list.push({ id: hits[from].entry.id, from, hits: hits.slice(from, from + COLUMNS) })
+    }
+    return list
+  }, [hits])
+
+  const count = folders.length + hits.length
+  // Results can shrink under the highlight while captures are still being read.
+  const current = Math.min(active, count - 1)
+  const currentHit = current - folders.length
 
   useLayoutEffect(() => {
-    const input = inputRef.current
-    const context = document.createElement('canvas').getContext('2d')
-    if (!input || !context) return
-    const measure = () => {
-      const style = getComputedStyle(input)
-      context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
-      context.letterSpacing = style.letterSpacing === 'normal' ? '0px' : style.letterSpacing
-      setFits(Math.ceil(context.measureText(PLACEHOLDER).width) <= input.clientWidth)
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(input)
-    // The app's font can arrive after the first measurement.
-    document.fonts.addEventListener('loadingdone', measure)
-    return () => {
-      observer.disconnect()
-      document.fonts.removeEventListener('loadingdone', measure)
-    }
-  }, [inputRef])
+    if (current === 0) listRef.current?.scrollTo({ top: 0 })
+    else document.getElementById(optionId(current))?.scrollIntoView({ block: 'nearest' })
+  }, [current])
 
-  return fits ? PLACEHOLDER : SHORT_PLACEHOLDER
-}
+  const open = (index: number) => {
+    const hit = hits[index - folders.length]
+    if (index < 0 || index >= count) return
+    onClose()
+    if (hit) onOpenCapture(hit.entry)
+    else onOpenProject(folders[index].name)
+  }
 
-export function LibrarySearchField({
-  inputRef,
-  query,
-  onChange,
-  onOpenFirst
-}: {
-  inputRef: RefObject<HTMLInputElement | null>
-  query: string
-  onChange: (query: string) => void
-  /** Return or the down arrow: go to the results. */
-  onOpenFirst: () => void
-}) {
-  const placeholder = useFittingPlaceholder(inputRef)
+  /** One step up or down, which is a whole row between thumbnails. */
+  const vertical = (dir: 1 | -1): number => {
+    if (currentHit < 0) return current + dir
+    const next = currentHit + dir * COLUMNS
+    if (next < 0) return folders.length > 0 ? folders.length - 1 : current
+    if (next < hits.length) return folders.length + next
+    const isLastRow = Math.floor(currentHit / COLUMNS) === Math.floor((hits.length - 1) / COLUMNS)
+    return isLastRow ? current : count - 1
+  }
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'f') return
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    // Return can also confirm a word in a Japanese or Chinese keyboard.
+    if (e.nativeEvent.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+    let next: number
+    if (e.key === 'Enter') {
+      // Focus leaves the field on close, and the same key press would click what gets it.
       e.preventDefault()
-      inputRef.current?.focus()
-      inputRef.current?.select()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [inputRef])
+      open(current)
+      return
+    } else if (e.key === 'ArrowDown') next = vertical(1)
+    else if (e.key === 'ArrowUp') next = vertical(-1)
+    else if (e.key === 'ArrowRight' && isInResults && currentHit >= 0) next = current + 1
+    else if (e.key === 'ArrowLeft' && isInResults && currentHit > 0) next = current - 1
+    else return
+    e.preventDefault()
+    setIsInResults(true)
+    setActive(Math.max(0, Math.min(next, count - 1)))
+  }
 
   return (
-    <div
-      className={`library-search titlebar-no-drag${query ? ' has-query' : ''}`}
-      onMouseDown={(e) => {
-        // The icon and the edges belong to the field too.
-        if (e.target instanceof HTMLElement && e.target.closest('input, button')) return
-        e.preventDefault()
-        inputRef.current?.focus()
-      }}
+    <ModalDialog
+      title="Search"
+      className="search-dialog"
+      showsClose
+      initialFocus={inputRef}
+      finalFocus={finalFocus}
+      onClose={onClose}
     >
-      <span className="library-search__icon" aria-hidden>
-        <MagnifyingGlassIcon size={14} />
-      </span>
-      <input
-        ref={inputRef}
-        className="library-search__input"
-        type="text"
-        value={query}
-        placeholder={placeholder}
-        aria-label="Search captures"
-        title="Search names, projects, and what’s in your captures (⌘F)"
-        spellCheck={false}
-        autoComplete="off"
-        onChange={(e) => onChange(e.target.value)}
-        onKeyDown={(e) => {
-          // Return can also confirm a word in a Japanese or Chinese keyboard.
-          if (e.nativeEvent.isComposing) return
-          if (e.key === 'Escape') {
-            e.preventDefault()
-            if (query) onChange('')
-            else e.currentTarget.blur()
-          } else if (e.key === 'Enter' || e.key === 'ArrowDown') {
-            e.preventDefault()
-            e.stopPropagation()
-            onOpenFirst()
-          }
-        }}
-      />
-      {query ? (
-        <button
-          type="button"
-          className="library-search__clear"
-          title="Clear search"
-          aria-label="Clear search"
-          onClick={() => {
-            onChange('')
-            inputRef.current?.focus()
+      <div className="search-dialog__bar">
+        <MagnifyingGlassIcon size={16} />
+        <input
+          ref={inputRef}
+          className="search-dialog__input"
+          type="text"
+          role="combobox"
+          aria-label="Search captures"
+          aria-expanded={count > 0}
+          aria-controls="library-search-results"
+          aria-activedescendant={count > 0 ? optionId(current) : undefined}
+          value={query}
+          placeholder="Search names, projects, and what’s in your captures"
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(e) => {
+            setQuery(e.target.value)
+            setActive(0)
+            setIsInResults(false)
           }}
-        >
-          <Cross2Icon size={12} />
-        </button>
-      ) : null}
-    </div>
+          onKeyDown={onKeyDown}
+        />
+      </div>
+
+      <div ref={listRef} className="search-dialog__results" id="library-search-results" role="listbox">
+        {folders.length > 0 ? (
+          <div className="search-dialog__section" role="group" aria-label="Projects">
+            <div className="search-dialog__label">Projects</div>
+            {folders.map((project, index) => (
+              <div
+                key={project.name}
+                id={optionId(index)}
+                role="option"
+                aria-selected={index === current}
+                className="search-dialog__project"
+                onClick={() => open(index)}
+              >
+                <FolderIcon size={16} />
+                <span className="search-dialog__name">{project.name}</span>
+                <span className="search-dialog__detail">{project.entries.length}</span>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        {hits.length > 0 ? (
+          <div
+            className="search-dialog__section"
+            role="group"
+            aria-label={trimmed ? 'Captures' : 'Recent'}
+          >
+            <div className="search-dialog__label">{trimmed ? 'Captures' : 'Recent'}</div>
+            <LazyBlocks
+              items={rows}
+              rowHeight={ROW_HEIGHT}
+              pinnedId={rows[Math.floor(currentHit / COLUMNS)]?.id}
+            >
+              {(row) => (
+                <div
+                  className="search-dialog__row"
+                  role="presentation"
+                  style={{ gridTemplateColumns: `repeat(${COLUMNS}, minmax(0, 1fr))` }}
+                >
+                  {row.hits.map(({ entry, detail }, column) => {
+                    const index = folders.length + row.from + column
+                    const name = entry.displayName || 'Untitled'
+                    return (
+                      <div
+                        key={entry.id}
+                        id={optionId(index)}
+                        role="option"
+                        aria-selected={index === current}
+                        className="search-dialog__capture"
+                        title={name}
+                        onClick={() => open(index)}
+                      >
+                        {renderCover(entry)}
+                        <span className="search-dialog__name">{name}</span>
+                        {detail ? (
+                          <span className="search-dialog__detail" title={detail}>
+                            {detail}
+                          </span>
+                        ) : null}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </LazyBlocks>
+          </div>
+        ) : null}
+
+        {result ? <SearchNote query={trimmed} result={result} shownCount={count} /> : null}
+      </div>
+    </ModalDialog>
   )
 }
 
-/** A project folder in the results. Opens the project's page. */
-export function LibrarySearchFolder({
-  name,
-  count,
-  isSelected,
-  onOpen
-}: {
-  name: string
-  count: number
-  isSelected: boolean
-  onOpen: () => void
-}) {
-  return (
-    <div className={`library-group__header is-result${isSelected ? ' is-selected' : ''}`}>
-      <button type="button" className="library-group__name-btn" data-group-name={name} onClick={onOpen}>
-        <span className="library-search__folder-icon" aria-hidden>
-          <FolderIcon size={14} />
-        </span>
-        <span className="library-group__name">{name}</span>
-        <span className="library-search__folder-count">{count}</span>
-      </button>
-    </div>
-  )
+function optionId(index: number): string {
+  return `library-search-option-${index}`
 }
 
 /** Under the results: nothing found, or captures that can't be found by their contents yet. */
-export function LibrarySearchNote({
+function SearchNote({
   query,
   result,
   shownCount
@@ -207,14 +287,14 @@ export function LibrarySearchNote({
   return (
     <>
       {shownCount === 0 ? (
-        <p className="library-search__note">
+        <p className="search-dialog__note">
           {matches.length > 0
             ? 'Matches are hidden by the media filter.'
-            : `Nothing matches “${query.trim()}”.`}
+            : `Nothing matches “${query}”.`}
         </p>
       ) : null}
       {unread > 0 ? (
-        <p className="library-search__note" role="status">
+        <p className="search-dialog__note" role="status">
           Still reading {unread === 1 ? '1 capture' : `${unread} captures`}. More may turn up.
         </p>
       ) : null}

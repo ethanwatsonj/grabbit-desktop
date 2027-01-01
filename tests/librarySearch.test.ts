@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { keepTrashed, searchCaptures, searchFolders, type SearchableCapture } from '../src/shared/librarySearch'
+import { searchCaptures, searchFolders, type SearchableCapture } from '../src/shared/librarySearch'
 
 const capture = (id: string, text = '', labels: string[] = [], project?: string): SearchableCapture => ({
   id,
@@ -64,11 +64,4 @@ test('a long line is cut around the match', () => {
   assert.match(long, /^…nine ten eleven twelve .*…$/)
   const unbroken = searchCaptures('needle', [capture('a', `${'x'.repeat(80)}-needle ${'y'.repeat(80)}`)])
   assert.match(unbroken[0].snippet ?? '', /needle/)
-})
-
-test('a trashed capture stays where it was, so it can be undone', () => {
-  const [a, b, c] = [{ id: 'a' }, { id: 'b' }, { id: 'c' }]
-  assert.deepEqual(keepTrashed([a, b, c], [a, c], (id) => id === 'b'), [a, b, c])
-  assert.deepEqual(keepTrashed([a, b, c], [a, c], () => false), [a, c])
-  assert.deepEqual(keepTrashed([a, b, c], [a, b, c], (id) => id === 'b'), [a, b, c])
 })

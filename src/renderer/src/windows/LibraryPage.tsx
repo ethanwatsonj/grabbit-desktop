@@ -26,9 +26,7 @@ import type {
   ProjectContents,
   ToTidySnapshot
 } from '../../../shared/types'
-import { searchFolders } from '../../../shared/librarySearch'
 import { needsTidying } from '../../../shared/needsTidying'
-import { getLibraryView, saveLibraryView } from '../../../shared/libraryView'
 import { remapReviewIds } from '../../../shared/reviewIds'
 import { alsoMovesNote, insideLabel } from '../../../shared/projectContents'
 import { stripLeadingListMarker } from '../../../shared/projectLabel'
@@ -44,6 +42,7 @@ import {
   GearIcon,
   ImageIcon,
   ListBulletIcon,
+  MagnifyingGlassIcon,
   MixerHorizontalIcon,
   Pencil2Icon,
   PlusIcon,
@@ -52,7 +51,7 @@ import {
   VideoIcon
 } from '../design/Icons'
 import { LazyBlocks, useIsNear } from '../design/LazyBlocks'
-import { RabbitHopLoader, RabbitIcon } from '../design/RabbitHopLoader'
+import { RabbitHopLoader, RabbitIcon, TrayRabbitIcon } from '../design/RabbitHopLoader'
 import { ShimmerText } from '../design/Shimmer'
 import { SidebarReveal } from '../design/SidebarReveal'
 import { SlideUpReplace, SUGGESTION_ACCEPT_MS } from '../design/SlideUpReplace'
@@ -78,12 +77,7 @@ import {
 } from './LibraryChatPanel'
 import { canTrimVideo } from '../../../shared/mediaFiles'
 import { ImageCropper, type MediaToolHandle } from './ImageCropper'
-import {
-  LibrarySearchField,
-  LibrarySearchFolder,
-  LibrarySearchNote,
-  useLibrarySearch
-} from './LibrarySearch'
+import { LibrarySearchDialog } from './LibrarySearch'
 import { ProjectMenu, TrashProjectDialog } from './ProjectContents'
 import { VideoTrimmer } from './VideoTrimmer'
 
@@ -175,30 +169,6 @@ function sameCI(a: string, b: string): boolean {
   return a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0
 }
 
-/** Date.compactRelativeLabel */
-function compactRelativeLabel(iso: string): string {
-  const date = new Date(iso)
-  const seconds = (Date.now() - date.getTime()) / 1000
-  const abbreviated = (withYear: boolean) =>
-    date.toLocaleDateString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      ...(withYear ? { year: 'numeric' } : {})
-    })
-  if (!Number.isFinite(seconds)) return ''
-  if (seconds < 0) return abbreviated(true)
-  if (seconds < 60) return 'just now'
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${minutes}min`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h`
-  const days = Math.floor(hours / 24)
-  if (days < 7) return `${days}d`
-  const weeks = Math.floor(days / 7)
-  if (weeks < 5) return `${weeks}w`
-  return abbreviated(date.getFullYear() !== new Date().getFullYear())
-}
-
 function patchOf(record: CaptureRecord): Partial<CaptureRecord> {
   return { path: record.path, displayName: record.displayName, projectTag: record.projectTag }
 }
@@ -211,15 +181,6 @@ function sanitizeProjectName(raw: string): string | null {
   const cleaned = raw.replace(/[\\/:]+/g, '-').replace(/\s+/g, ' ').trim()
   if (!cleaned || cleaned.startsWith('.')) return null
   return cleaned
-}
-
-function useThrottledTick(ms: number): number {
-  const [tick, setTick] = useState(0)
-  useEffect(() => {
-    const t = window.setInterval(() => setTick((n) => n + 1), ms)
-    return () => window.clearInterval(t)
-  }, [ms])
-  return tick
 }
 
 /* ───────────────────────── suggestion row state ───────────────────────── */
@@ -590,9 +551,7 @@ type ContextMenuState =
   | { kind: 'capture'; x: number; y: number; id: string; site: 'sidebar' | 'preview' }
   | { kind: 'project'; x: number; y: number; name: string }
 
-export function LibraryPage() {
-  /** What was open before Settings took over the window; null on first open. */
-  const [restoredView] = useState(getLibraryView)
+export function LibraryPage({ isSettingsOpen }: { isSettingsOpen: boolean }) {
   const [entries, setEntries] = useState<CaptureRecord[]>([])
   const [loaded, setLoaded] = useState(false)
   const [projects, setProjects] = useState<string[]>([])
@@ -603,20 +562,12 @@ export function LibraryPage() {
   const [resizing, setResizing] = useState(false)
   const [resizeHover, setResizeHover] = useState(false)
 
-  const [selection, setSelectionState] = useState<Set<string>>(
-    () => new Set(restoredView?.selection)
-  )
+  const [selection, setSelectionState] = useState<Set<string>>(() => new Set())
   const selectionRef = useRef(selection)
-  const anchorRef = useRef<string | null>(restoredView?.anchor ?? null)
-  /** Came back with nothing selected: don't pick a capture until the list changes. */
-  const keepsEmptySelectionRef = useRef(restoredView !== null && restoredView.selection.length === 0)
-  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(
-    () => new Set(restoredView?.expandedGroups)
-  )
+  const anchorRef = useRef<string | null>(null)
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set())
   /** Keyboard focus on a project header (not a capture row). */
-  const [navFocusGroup, setNavFocusGroup] = useState<string | null>(
-    restoredView?.navFocusGroup ?? null
-  )
+  const [navFocusGroup, setNavFocusGroup] = useState<string | null>(null)
   const navFocusGroupRef = useRef<string | null>(null)
   navFocusGroupRef.current = navFocusGroup
   const [dropTarget, setDropTarget] = useState<string | null>(null)
@@ -628,17 +579,11 @@ export function LibraryPage() {
     as?: string
   } | null>(null)
   const [trashProject, setTrashProject] = useState<{ name: string; note: string } | null>(null)
-  const [chatOpen, setChatOpen] = useState(restoredView?.chatOpen ?? false)
+  const [chatOpen, setChatOpen] = useState(false)
   const [chatMergeNotice, setChatMergeNotice] = useState<LibraryChatMergeNotice | null>(null)
   const [chatThreads, setChatThreads] = useState<LibraryChatThreadSummary[]>([])
-  const [activeChatId, setActiveChatId] = useState<string | null>(
-    restoredView?.activeChatId ?? null
-  )
-  const [chatRequest, setChatRequest] = useState<LibraryChatRequest | null>(() => {
-    if (!restoredView?.chatOpen) return null
-    const id = restoredView.activeChatId
-    return id ? { kind: 'open', id, token: Date.now() } : { kind: 'new', token: Date.now() }
-  })
+  const [activeChatId, setActiveChatId] = useState<string | null>(null)
+  const [chatRequest, setChatRequest] = useState<LibraryChatRequest | null>(null)
   const [showAllChats, setShowAllChats] = useState(false)
   const [loadingChatIds, setLoadingChatIds] = useState<Set<string>>(() => new Set())
   const [unreadChatIds, setUnreadChatIds] = useState<Set<string>>(() => new Set())
@@ -694,45 +639,20 @@ export function LibraryPage() {
    * Ordered ids for an active To Tidy / bulk review session. Keeps accepted
    * tombstones in the list after path-hash remaps (selection alone can drop them).
    */
-  const [reviewIds, setReviewIds] = useState<string[] | null>(restoredView?.reviewIds ?? null)
+  const [reviewIds, setReviewIds] = useState<string[] | null>(null)
   const reviewIdsRef = useRef(reviewIds)
   reviewIdsRef.current = reviewIds
   /** True while the open review session is the To Tidy queue, so new drops can join it. */
-  const reviewFromQueueRef = useRef(restoredView?.reviewFromQueue ?? false)
+  const reviewFromQueueRef = useRef(false)
   /** Capture opened from To Tidy so preview Back returns there even if it has a project. */
-  const [previewFromToTidyId, setPreviewFromToTidyId] = useState<string | null>(
-    restoredView?.previewFromToTidyId ?? null
-  )
+  const [previewFromToTidyId, setPreviewFromToTidyId] = useState<string | null>(null)
   /** Post-accept entries pinned by id so reload/remap races can’t drop tombstones. */
   const reviewPinsRef = useRef<Map<string, CaptureRecord>>(new Map())
   const [reviewTick, setReviewTick] = useState(0)
   const bumpReview = useCallback(() => setReviewTick((n) => n + 1), [])
 
-  useThrottledTick(30_000)
-
-  const search = useLibrarySearch(restoredView?.searchQuery ?? '', entries, (id) =>
-    Boolean(rowsRef.current[id]?.trashed)
-  )
-  const searchInputRef = useRef<HTMLInputElement>(null)
-
-  const saveViewRef = useRef(() => {})
-  saveViewRef.current = () =>
-    saveLibraryView(
-      {
-        selection: Array.from(selectionRef.current),
-        anchor: anchorRef.current,
-        navFocusGroup,
-        expandedGroups: Array.from(expandedGroups),
-        chatOpen,
-        activeChatId,
-        reviewIds: reviewIdsRef.current,
-        reviewFromQueue: reviewFromQueueRef.current,
-        previewFromToTidyId,
-        searchQuery: search.query
-      },
-      rowsRef.current
-    )
-  useEffect(() => () => saveViewRef.current(), [])
+  const [isSearchOpen, setIsSearchOpen] = useState(false)
+  const searchButtonRef = useRef<HTMLButtonElement>(null)
 
   /* — selection helpers — */
 
@@ -936,6 +856,11 @@ export function LibraryPage() {
     )
   }, [entries, mediaFilters])
 
+  const searchableEntries = useMemo(
+    () => filteredEntries.filter((e) => !rows[e.id]?.trashed),
+    [filteredEntries, rows]
+  )
+
   const filterEmptyLabel = mediaFilterEmptyLabel(mediaFilters)
 
   const projectOptions = useMemo(() => {
@@ -978,29 +903,7 @@ export function LibraryPage() {
     [expandedGroups]
   )
 
-  /** Null when not searching, or while the first results are on their way. */
-  const searchResults = useMemo(() => {
-    if (!search.result) return null
-    const byId = new Map(filteredEntries.map((e) => [e.id, e]))
-    return search.result.matches.flatMap(({ id, snippet }) => {
-      const entry = byId.get(id)
-      return entry ? [{ id, entry, snippet }] : []
-    })
-  }, [search.result, filteredEntries])
-
-  const folderResults = useMemo(() => {
-    const names = new Set(searchFolders(search.query, projectGroups.map((g) => g.name)))
-    return projectGroups.filter((g) => names.has(g.name))
-  }, [search.query, projectGroups])
-
   const sidebarNavItems = useMemo((): SidebarNavItem[] => {
-    if (search.isSearching) {
-      if (!searchResults) return []
-      return [
-        ...folderResults.map((g): SidebarNavItem => ({ kind: 'group', name: g.name })),
-        ...searchResults.map(({ entry }): SidebarNavItem => ({ kind: 'capture', id: entry.id }))
-      ]
-    }
     if (groupBy !== 'project') {
       return filteredEntries.map((e) => ({ kind: 'capture', id: e.id }))
     }
@@ -1008,15 +911,7 @@ export function LibraryPage() {
       { kind: 'group', name: g.name },
       ...visibleInGroup(g).map((e): SidebarNavItem => ({ kind: 'capture', id: e.id }))
     ])
-  }, [
-    groupBy,
-    projectGroups,
-    visibleInGroup,
-    filteredEntries,
-    search.isSearching,
-    searchResults,
-    folderResults
-  ])
+  }, [groupBy, projectGroups, visibleInGroup, filteredEntries])
   const sidebarNavItemsRef = useRef(sidebarNavItems)
   sidebarNavItemsRef.current = sidebarNavItems
 
@@ -1267,12 +1162,6 @@ export function LibraryPage() {
     }
 
     const sel = selectionRef.current
-    if (keepsEmptySelectionRef.current) {
-      const listChanged =
-        prevIds.length > 0 && (prevIds.length !== ids.length || prevIds.some((id, i) => id !== ids[i]))
-      if (sel.size === 0 && !listChanged) return
-      keepsEmptySelectionRef.current = false
-    }
     const remaining = new Set<string>()
     sel.forEach((id) => {
       if (idSet.has(id)) remaining.add(id)
@@ -1645,20 +1534,16 @@ export function LibraryPage() {
     })
   }
 
-  const openFirstSearchResult = () => {
-    const first = search.isSearching ? sidebarNavItemsRef.current[0] : undefined
-    if (!first) return
-    // The arrow keys move through the list once the field has let go of them.
-    searchInputRef.current?.blur()
-    if (first.kind === 'group') {
-      focusGroupHeader(first.name)
-      return
-    }
-    const { id } = first
+  const openFromSearch = (entry: CaptureRecord) => {
     setChatOpen(false)
     clearReviewSession()
-    commitSelection(new Set([id]), id)
-    scrollSidebarItemIntoView(id)
+    commitSelection(new Set([entry.id]), entry.id)
+    const project = projectOf(entry)
+    if (groupBy === 'project' && project) {
+      const group = projectGroups.find((g) => sameCI(g.name, project))?.name ?? project
+      setExpandedGroups((prev) => (prev.has(group) ? prev : new Set(prev).add(group)))
+    }
+    scrollSidebarItemIntoView(entry.id)
   }
 
   const focusGroupHeader = useCallback(
@@ -2694,7 +2579,7 @@ export function LibraryPage() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== 'z') return
-      if (isTypingTarget(e.target)) return
+      if (isTypingTarget(e.target) || isForOpenLayer(e)) return
       if (!renameIsLatestRef.current) return
       e.preventDefault()
       e.stopImmediatePropagation()
@@ -2705,12 +2590,22 @@ export function LibraryPage() {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
 
+  /* ⌘F opens search. */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'f') return
+      if (isForOpenLayer(e)) return
+      e.preventDefault()
+      setIsSearchOpen(true)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   /* — sidebar keyboard navigation — */
 
   const groupByRef = useRef(groupBy)
   groupByRef.current = groupBy
-  const isSearchingRef = useRef(search.isSearching)
-  isSearchingRef.current = search.isSearching
   const expandedGroupsRef = useRef(expandedGroups)
   expandedGroupsRef.current = expandedGroups
 
@@ -2745,7 +2640,7 @@ export function LibraryPage() {
       }
 
       if (key === 'ArrowLeft' || key === 'ArrowRight') {
-        if (groupByRef.current !== 'project' || isSearchingRef.current) return
+        if (groupByRef.current !== 'project') return
         let groupName: string | null = focusedGroup
         if (!groupName && currentCapture) {
           const entry = entriesRef.current.find((item) => item.id === currentCapture)
@@ -2816,14 +2711,13 @@ export function LibraryPage() {
     ? projectGroups.find((g) => g.name === navFocusGroup) ?? { name: navFocusGroup, entries: [] }
     : null
 
-  const renderRow = (entry: CaptureRecord, nested: boolean, detail?: string) => (
+  const renderRow = (entry: CaptureRecord, nested: boolean) => (
     <SidebarRow
       key={entry.id}
       entry={entry}
       row={rows[entry.id] ?? emptyRow()}
       selected={!isOnToTidy && selection.has(entry.id)}
       nested={nested}
-      detail={detail}
       isRenaming={renameTarget?.id === entry.id && renameTarget.site === 'sidebar'}
       renameDraft={renameDraft}
       onRenameDraft={setRenameDraft}
@@ -2897,16 +2791,19 @@ export function LibraryPage() {
 
       <aside className="library-sidebar" style={{ width: clampedSidebar }}>
         <div className="library-sidebar__chrome">
-          {hasEntries || search.query ? (
-            <LibrarySearchField
-              inputRef={searchInputRef}
-              query={search.query}
-              onChange={search.setQuery}
-              onOpenFirst={openFirstSearchResult}
-            />
-          ) : (
-            <span style={{ flex: 1 }} />
-          )}
+          <div className="library-sidebar__chrome-actions titlebar-no-drag">
+            <button
+              ref={searchButtonRef}
+              type="button"
+              className="btn-icon"
+              title="Search (⌘F)"
+              aria-label="Search"
+              onClick={() => setIsSearchOpen(true)}
+            >
+              <MagnifyingGlassIcon />
+            </button>
+          </div>
+          <span style={{ flex: 1 }} />
           <div className="library-sidebar__chrome-actions titlebar-no-drag">
             {hasEntries ? (
               <SoftDropdown
@@ -2963,42 +2860,7 @@ export function LibraryPage() {
           </div>
         </div>
 
-        {search.isSearching ? (
-          <div className="library-sidebar__list">
-            {search.result && searchResults ? (
-              <div className="library-sidebar__section titlebar-no-drag">
-                {folderResults.length > 0 ? (
-                  <div className="library-search__folders">
-                    <div className="library-sidebar__section-label">Projects</div>
-                    {folderResults.map((group) => (
-                      <LibrarySearchFolder
-                        key={group.name}
-                        name={group.name}
-                        count={group.entries.length}
-                        isSelected={navFocusGroup === group.name}
-                        onOpen={() => focusGroupHeader(group.name)}
-                      />
-                    ))}
-                  </div>
-                ) : null}
-                {searchResults.length > 0 ? (
-                  <div className="library-sidebar__section-label">Captures</div>
-                ) : null}
-                <LazyBlocks items={searchResults} rowHeight={42} pinnedId={anchorRef.current}>
-                  {({ entry, snippet }) => renderRow(entry, false, snippet ?? projectOf(entry))}
-                </LazyBlocks>
-                <LibrarySearchNote
-                  query={search.query}
-                  result={search.result}
-                  shownCount={folderResults.length + searchResults.length}
-                />
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
-        {/* Hidden, not removed, so it is still scrolled to the same place after a search. */}
-        <div className="library-sidebar__list" hidden={search.isSearching}>
+        <div className="library-sidebar__list">
           <div className="library-sidebar__section titlebar-no-drag">
             <div className="library-sidebar__section-label">Chat</div>
             <div className="library-chat-list">
@@ -3113,7 +2975,7 @@ export function LibraryPage() {
                 {loadingCount > 0 || toTidy.isWorking ? (
                   <RabbitHopLoader size="compact" isAnimating label="Preparing suggestions" />
                 ) : (
-                  <RabbitIcon width={16} />
+                  <TrayRabbitIcon width={16} />
                 )}
               </span>
               <span className="library-nav-btn__label">Unorganized</span>
@@ -3381,6 +3243,7 @@ export function LibraryPage() {
       <main className="library-detail">
         {chatOpen ? (
           <LibraryChatPanel
+            isSettingsOpen={isSettingsOpen}
             entries={entries}
             projects={projectOptions}
             lastMerged={chatMergeNotice}
@@ -3571,6 +3434,18 @@ export function LibraryPage() {
         </SoftContextMenu>
       ) : null}
 
+      {isSearchOpen ? (
+        <LibrarySearchDialog
+          entries={searchableEntries}
+          projects={projectGroups}
+          finalFocus={searchButtonRef}
+          renderCover={(entry) => <CaptureCover entry={entry} />}
+          onOpenCapture={openFromSearch}
+          onOpenProject={focusGroupHeader}
+          onClose={() => setIsSearchOpen(false)}
+        />
+      ) : null}
+
       {createProject ? (
         <ModalDialog
           title="New Project"
@@ -3654,7 +3529,6 @@ function SidebarRow({
   row,
   selected,
   nested,
-  detail,
   isRenaming,
   renameDraft,
   onRenameDraft,
@@ -3673,8 +3547,6 @@ function SidebarRow({
   row: RowState
   selected: boolean
   nested: boolean
-  /** Second line, under the name. */
-  detail?: string
   isRenaming: boolean
   renameDraft: string
   onRenameDraft: (v: string) => void
@@ -3728,7 +3600,7 @@ function SidebarRow({
     )
   }
 
-  let trailing: ReactNode
+  let trailing: ReactNode = null
   if (row.isLoading) {
     trailing = (
       <span className="library-item__slot" title="Tidying…">
@@ -3773,8 +3645,6 @@ function SidebarRow({
         No suggestions
       </span>
     )
-  } else {
-    trailing = <span className="library-item__meta">{compactRelativeLabel(entry.createdAt)}</span>
   }
 
   return (
@@ -3783,7 +3653,6 @@ function SidebarRow({
         'library-item',
         selected ? 'is-selected' : '',
         nested ? 'is-nested' : '',
-        detail ? 'has-detail' : '',
         isRenaming ? 'is-renaming' : ''
       ]
         .filter(Boolean)
@@ -3835,11 +3704,6 @@ function SidebarRow({
         )}
       </div>
       {trailing}
-      {detail ? (
-        <div className="library-item__detail" title={detail}>
-          {detail}
-        </div>
-      ) : null}
     </div>
   )
 }
@@ -3896,11 +3760,12 @@ function ProjectPane({
   )
 }
 
-function ProjectGridCell({ entry, onOpen }: { entry: CaptureRecord; onOpen: () => void }) {
+/** Thumbnail that loads once it is near the visible part of its list. */
+function CaptureCover({ entry }: { entry: CaptureRecord }) {
   const isVideo = isRecording(entry)
-  const cellRef = useRef<HTMLButtonElement>(null)
+  const ref = useRef<HTMLSpanElement>(null)
   // A big project would otherwise load every cover at once.
-  const isNear = useIsNear(cellRef)
+  const isNear = useIsNear(ref)
   const { url: coverUrl, unavailable: coverUnavailable } = useFileDataUrl(
     isNear ? coverSourcePath(entry) : null,
     entry.createdAt,
@@ -3958,14 +3823,21 @@ function ProjectGridCell({ entry, onOpen }: { entry: CaptureRecord; onOpen: () =
   }
 
   return (
+    <span ref={ref} className={`library-project__thumb${portraitPhoto ? ' is-contained' : ''}`}>
+      {thumb}
+    </span>
+  )
+}
+
+function ProjectGridCell({ entry, onOpen }: { entry: CaptureRecord; onOpen: () => void }) {
+  return (
     <button
-      ref={cellRef}
       type="button"
       className="library-project__cell"
       onClick={onOpen}
       title={nameOf(entry)}
     >
-      <span className={`library-project__thumb${portraitPhoto ? ' is-contained' : ''}`}>{thumb}</span>
+      <CaptureCover entry={entry} />
       <span className="library-project__cell-name">{nameOf(entry)}</span>
     </button>
   )

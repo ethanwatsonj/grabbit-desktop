@@ -1,4 +1,4 @@
-/** Matching for the sidebar search: names, projects, and what is in each capture. */
+/** Matching for the library search: names, projects, and what is in each capture. */
 import type { ImageContents, LibrarySearchMatch } from './types'
 
 export interface SearchableCapture {
@@ -85,20 +85,4 @@ export function searchFolders(query: string, names: string[]): string[] {
   const words = fold(query).split(' ').filter(Boolean)
   if (words.length === 0) return []
   return names.filter((name) => words.every((word) => fold(name).includes(word)))
-}
-
-/**
- * New results for the same search, with captures the user just trashed kept in their place,
- * so that Undo stays within reach.
- */
-export function keepTrashed(
-  previous: LibrarySearchMatch[],
-  next: LibrarySearchMatch[],
-  isTrashed: (id: string) => boolean
-): LibrarySearchMatch[] {
-  const result = next.slice()
-  previous.forEach((match, index) => {
-    if (isTrashed(match.id) && !next.some((m) => m.id === match.id)) result.splice(index, 0, match)
-  })
-  return result
 }

@@ -3,7 +3,6 @@ import {
   useRef,
   useState,
   type FormEvent,
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject
 } from 'react'
@@ -15,7 +14,6 @@ import type {
   Workspace
 } from '../../../shared/types'
 import { OPENAI_COMPAT_DEFAULTS } from '../../../shared/types'
-import { clearLibraryView } from '../../../shared/libraryView'
 import type { ShortcutAction, ShortcutMap } from '../../../shared/shortcuts'
 import {
   SHORTCUT_ACTIONS,
@@ -29,18 +27,12 @@ import {
 import { ModalDialog } from '../design/ModalDialog'
 import {
   AppleLogo,
-  ArrowLeftIcon,
   CheckIcon,
   FolderIcon,
   GeminiLogo,
   OpenAILogo,
   type IconProps
 } from '../design/Icons'
-import {
-  clampSidebarWidth,
-  getCachedSidebarWidth,
-  setCachedSidebarWidth
-} from '../librarySidebar'
 import { KitchenSinkPage } from './KitchenSinkPage'
 
 type SettingsSection = 'general' | 'ai' | 'analytics' | 'shortcuts' | 'permissions' | 'kitchen-sink'
@@ -73,10 +65,6 @@ const NAV_ITEMS: { id: SettingsSection; label: string; devOnly?: boolean }[] = [
   { id: 'kitchen-sink', label: 'Kitchen Sink', devOnly: true }
 ]
 
-function exitSettings() {
-  window.location.hash = '#/library'
-}
-
 function styleProviderLabel(provider: OrganizingStyleProvider): string {
   return provider === 'appleFM' ? 'Apple FM' : 'Gemini'
 }
@@ -93,55 +81,32 @@ function formatStyleUpdatedAt(iso: string): string {
   })
 }
 
-export function SettingsPage() {
+/** Opens over the library, which stays as it was. Mount it to open it. */
+export function SettingsDialog({
+  onWorkspaceSwitched,
+  onClose
+}: {
+  onWorkspaceSwitched: () => void
+  onClose: () => void
+}) {
   const [section, setSection] = useState<SettingsSection>('general')
   const [settings, setLocal] = useState<AppSettings | null>(null)
   const [ai, setAi] = useState<AiStatus | null>(null)
   const [describingStyle, setDescribingStyle] = useState(false)
   const [recording, setRecording] = useState<ShortcutAction | null>(null)
   const [shortcutHint, setShortcutHint] = useState('')
-  const [sidebarWidth, setSidebarWidth] = useState(getCachedSidebarWidth)
-  const [resizing, setResizing] = useState(false)
-  const [resizeHover, setResizeHover] = useState(false)
+  const navRef = useRef<HTMLButtonElement>(null)
   const settingsRef = useRef(settings)
   settingsRef.current = settings
 
   const refresh = async () => {
-    const next = await window.grabbit.settingsGet()
-    setLocal(next)
-    const w = Number(next.librarySidebarWidth)
-    if (Number.isFinite(w) && w > 0) {
-      setSidebarWidth(setCachedSidebarWidth(w))
-    }
+    setLocal(await window.grabbit.settingsGet())
     setAi(await window.grabbit.aiStatus())
   }
 
   useEffect(() => {
     void refresh()
   }, [])
-
-  const onResizeDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    e.preventDefault()
-    const startX = e.clientX
-    const startWidth = sidebarWidth
-    let latest = startWidth
-    setResizing(true)
-    const move = (ev: PointerEvent) => {
-      latest = clampSidebarWidth(startWidth + (ev.clientX - startX))
-      setSidebarWidth(latest)
-      setCachedSidebarWidth(latest)
-    }
-    const up = () => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', up)
-      setResizing(false)
-      void window.grabbit
-        .settingsSet({ librarySidebarWidth: Math.round(setCachedSidebarWidth(latest)) })
-        .then(setLocal)
-    }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', up)
-  }
 
   const saveShortcut = async (action: ShortcutAction, accel: string | null) => {
     const currentSettings = settingsRef.current
@@ -201,49 +166,31 @@ export function SettingsPage() {
 
   const navItems = NAV_ITEMS.filter((item) => !item.devOnly || import.meta.env.DEV)
   const loading = !settings || !ai
-  const clampedSidebar = clampSidebarWidth(sidebarWidth)
 
   return (
-    <div className="app-surface settings-shell">
-      <div className="library-drag titlebar-drag" />
-
-      <aside className="settings-sidebar" style={{ width: clampedSidebar }}>
-        <div className="settings-sidebar__chrome">
+    <ModalDialog
+      title="Settings"
+      className="settings-dialog"
+      showsClose
+      initialFocus={navRef}
+      onClose={onClose}
+    >
+      <nav className="settings-nav" aria-label="Settings">
+        {navItems.map((item, index) => (
           <button
+            key={item.id}
+            ref={index === 0 ? navRef : undefined}
             type="button"
-            className="settings-sidebar__back titlebar-no-drag"
-            onClick={exitSettings}
+            className={`settings-nav-item ${section === item.id ? 'is-active' : ''}`}
+            aria-current={section === item.id ? 'page' : undefined}
+            onClick={() => setSection(item.id)}
           >
-            <ArrowLeftIcon size={14} />
-            Back to Grabbit
+            {item.label}
           </button>
-        </div>
+        ))}
+      </nav>
 
-        <nav className="settings-sidebar__nav" aria-label="Settings">
-          {navItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={`settings-nav-item ${section === item.id ? 'is-active' : ''}`}
-              onClick={() => setSection(item.id)}
-            >
-              <span className="settings-nav-item__label">{item.label}</span>
-            </button>
-          ))}
-        </nav>
-      </aside>
-
-      <div
-        className={`library-resize ${resizing || resizeHover ? 'is-active' : ''}`}
-        onPointerDown={onResizeDown}
-        onPointerEnter={() => setResizeHover(true)}
-        onPointerLeave={() => setResizeHover(false)}
-        title="Drag to resize"
-      >
-        <div className="library-resize__rule" />
-      </div>
-
-      <main className="settings-detail">
+      <div className="settings-detail">
         {section === 'kitchen-sink' ? (
           <KitchenSinkPage embedded />
         ) : loading ? (
@@ -254,7 +201,7 @@ export function SettingsPage() {
           <div className="settings-detail__scroll">
             {section === 'general' ? (
               <>
-                <WorkspacesSection refresh={refresh} />
+                <WorkspacesSection refresh={refresh} onSwitched={onWorkspaceSwitched} />
                 <ScreenshotsSection folder={settings.destinationFolder} />
               </>
             ) : null}
@@ -296,12 +243,18 @@ export function SettingsPage() {
             ) : null}
           </div>
         )}
-      </main>
-    </div>
+      </div>
+    </ModalDialog>
   )
 }
 
-function WorkspacesSection({ refresh }: { refresh: () => Promise<void> }) {
+function WorkspacesSection({
+  refresh,
+  onSwitched
+}: {
+  refresh: () => Promise<void>
+  onSwitched: () => void
+}) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
   const [busy, setBusy] = useState(false)
 
@@ -374,9 +327,10 @@ function WorkspacesSection({ refresh }: { refresh: () => Promise<void> }) {
                   aria-label={`Switch to ${w.name}`}
                   disabled={busy}
                   onClick={() =>
-                    void run(() => {
-                      clearLibraryView()
-                      return window.grabbit.workspacesSwitch(w.path)
+                    void run(async () => {
+                      const next = await window.grabbit.workspacesSwitch(w.path)
+                      onSwitched()
+                      return next
                     })
                   }
                 >
