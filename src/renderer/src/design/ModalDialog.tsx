@@ -39,7 +39,11 @@ export function ModalDialog({
     >
       <Dialog.Portal>
         {/* A dialog can cover the draggable title bar, where clicks wouldn't reach it. */}
-        <Dialog.Backdrop className="modal-backdrop titlebar-no-drag" />
+        <Dialog.Backdrop
+          className="modal-backdrop titlebar-no-drag"
+          // Also when it opens from another dialog, such as Settings.
+          forceRender
+        />
         <Dialog.Viewport className="modal-viewport titlebar-no-drag">
           <Dialog.Popup
             className={`modal-card ${className}`.trim()}

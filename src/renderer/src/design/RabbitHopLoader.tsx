@@ -5,6 +5,7 @@ import hop2 from '../../assets/rabbit/RabbitHop2.png'
 import hop3 from '../../assets/rabbit/RabbitHop3.png'
 import hop4 from '../../assets/rabbit/RabbitHop4.png'
 import menuBar from '../../assets/rabbit/MenuBarIcon.png'
+import trayRabbit from '../../../../resources/trayTemplate.png'
 
 const FRAME_SRCS = [hop4, hop3, hop2, hop1, hop0] as const
 const FRAME_WEIGHTS = [1.2, 1.0, 1.4, 1.0, 1.2] as const
@@ -56,6 +57,20 @@ export function RabbitIcon({ width = 18 }: { width?: number }) {
         display: 'block',
         imageRendering: 'pixelated'
       }}
+      className="rabbit-icon"
+    />
+  )
+}
+
+/** The rabbit in the macOS menu bar, from the same file the tray uses. Faces right. */
+export function TrayRabbitIcon({ width = 16 }: { width?: number }) {
+  return (
+    <img
+      src={trayRabbit}
+      alt=""
+      width={width}
+      height={(width * 44) / 52}
+      style={{ display: 'block' }}
       className="rabbit-icon"
     />
   )

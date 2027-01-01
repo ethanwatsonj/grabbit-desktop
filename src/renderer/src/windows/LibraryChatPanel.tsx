@@ -167,6 +167,7 @@ function repointFile(items: ThreadItem[], fromId: string, toId: string): ThreadI
 }
 
 export function LibraryChatPanel({
+  isSettingsOpen,
   entries,
   projects,
   lastMerged,
@@ -180,6 +181,7 @@ export function LibraryChatPanel({
   onLoadingChange,
   onReplyReady
 }: {
+  isSettingsOpen: boolean
   entries: CaptureRecord[]
   projects: string[]
   lastMerged: LibraryChatMergeNotice | null
@@ -458,7 +460,9 @@ export function LibraryChatPanel({
     if (!pending) inputRef.current?.focus()
   }, [pending, thread.length])
 
+  // Again after Settings closes, where a provider can be connected or switched.
   useEffect(() => {
+    if (isSettingsOpen) return
     let cancelled = false
     void (async () => {
       try {
@@ -472,8 +476,7 @@ export function LibraryChatPanel({
     return () => {
       cancelled = true
     }
-  }, [])
-
+  }, [isSettingsOpen])
   useEffect(() => {
     return () => {
       try {

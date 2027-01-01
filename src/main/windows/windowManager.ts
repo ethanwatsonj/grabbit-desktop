@@ -109,7 +109,7 @@ function bringLibraryFront(win: BrowserWindow): void {
   win.moveTop()
 }
 
-/** Library window hosts both Capture Library and in-window Settings (same shell). */
+/** Library window hosts the Capture Library, and Settings in a dialog over it. */
 function ensureLibraryWindow(initialRoute: 'library' | 'settings' = 'library'): BrowserWindow {
   const settings = getSettings()
   presentLibraryInDock()
@@ -182,7 +182,7 @@ export function takeOpenRequest(): string | null {
   return id
 }
 
-/** Replace library content with Settings (no separate modal window). */
+/** Open Settings over the library (a dialog in the page, not a window). */
 export function showSettings(): BrowserWindow {
   const orphan = windows.get('settings')
   if (orphan && !orphan.isDestroyed()) orphan.close()

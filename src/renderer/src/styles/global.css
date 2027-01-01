@@ -59,7 +59,7 @@
   --color-neutral-500: #737373;
   --color-neutral-600: #525252;
   --color-neutral-700: #424242;
-  --color-neutral-800: #2a2a2a;
+  --color-neutral-800: #212121;
   --color-neutral-900: #171717;
 
   /* Grabbit blue: 500 is the brand color, 600 is primary */
@@ -218,7 +218,8 @@
 
   /* ——— Semantic colors ———
      shadcn/ui roles in Tailwind's --color-* namespace, as light-dark(light, dark).
-     Every value is a palette color, and no two tokens hold the same pair.
+     Every value is a palette color, and no two tokens hold the same pair. Dark accent is
+     see-through, so hover is the same small step up from the page, a field or a menu.
      Need a tint? Mix a token with transparent instead of adding one.
      Figma variables have the same names. */
   color-scheme: light dark;
@@ -229,7 +230,10 @@
   --color-card: light-dark(var(--color-neutral-50), var(--color-neutral-800)); /* cards, menus, dialogs, floating bars */
   --color-muted: light-dark(var(--color-neutral-100), var(--color-neutral-800)); /* thumbnails, tab tracks */
   --color-secondary: light-dark(var(--color-neutral-50), var(--color-neutral-900)); /* buttons and fields */
-  --color-accent: light-dark(var(--color-neutral-200), var(--color-neutral-700)); /* hover */
+  --color-accent: light-dark(
+    var(--color-neutral-200),
+    color-mix(in srgb, var(--color-neutral-700) 30%, transparent)
+  ); /* hover */
   --color-sidebar-accent: light-dark(var(--color-blue-100), var(--color-blue-900)); /* selected row, your messages */
 
   /* Text and icons */
@@ -284,16 +288,16 @@ textarea {
   color: inherit;
 }
 
+/* light-dark() is always light inside ::selection, so color tokens can't be used here.
+   The text keeps its own color, and the highlight is a tint of it. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) ::selection {
-    background: color-mix(in srgb, var(--color-foreground) 22%, transparent);
-    color: var(--color-foreground);
+    background: color-mix(in srgb, currentColor 20%, transparent);
   }
 }
 
 :root[data-theme='dark'] ::selection {
-  background: color-mix(in srgb, var(--color-foreground) 22%, transparent);
-  color: var(--color-foreground);
+  background: color-mix(in srgb, currentColor 20%, transparent);
 }
 
 button {
@@ -878,107 +882,41 @@ button {
   font-size: 12px;
 }
 
-.settings-shell {
-  display: flex;
-  flex-direction: row;
-  width: 100%;
-  height: 100%;
-  min-height: 100%;
+/* Settings: sections on the left, the open one on the right */
+.modal-card.settings-dialog {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / 184px minmax(0, 1fr);
+  width: 860px;
+  height: min(620px, calc(100% - 48px));
+  padding: 0;
   overflow: hidden;
   background: var(--color-sidebar);
-  position: relative;
 }
 
-.settings-sidebar {
-  width: var(--sidebar-width);
-  min-width: 260px;
-  max-width: 420px;
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  background: var(--color-sidebar);
-  padding: 0 0 0 var(--library-inset);
-  min-height: 0;
-  position: relative;
-  z-index: 3;
-}
-
-.settings-sidebar__chrome {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  padding-top: var(--library-chrome-pad-top);
-  padding-bottom: var(--space-xs);
-  /* Match nav item text inset (row pad + label inset) so back aligns with "General" */
-  padding-left: calc(var(--library-row-pad-x) + var(--library-label-inset));
-  padding-right: var(--library-inset);
-  -webkit-app-region: drag;
-}
-
-.settings-sidebar__back {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-xs-plus);
+.settings-dialog > h3 {
   margin: 0;
-  padding: var(--space-xs) var(--space-xs-plus) var(--space-xs) var(--space-xxs);
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-muted-foreground);
-  font: inherit;
-  font-size: var(--type-caption);
-  font-weight: 500;
-  line-height: 1.3;
-  white-space: nowrap;
-  cursor: pointer;
-  -webkit-app-region: no-drag;
-  transition: background 0.12s ease-out, color 0.12s ease-out;
+  padding: var(--space-lg) var(--space-lg) var(--space-sm);
 }
 
-.settings-sidebar__back:hover {
-  background: var(--color-accent);
-  color: var(--color-foreground);
-}
-
-.settings-sidebar__nav {
+.settings-nav {
+  grid-row: 2;
   display: flex;
   flex-direction: column;
-  padding-right: var(--space-xs-plus);
-  padding-bottom: var(--space-md);
+  gap: var(--space-xxs);
+  padding: 0 var(--space-sm) var(--space-sm);
   overflow: auto;
-  min-height: 0;
 }
 
 .settings-nav-item {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  margin: 0 0 var(--space-xxs);
-  padding: var(--space-xs-plus) var(--library-row-pad-x);
+  padding: var(--space-xs-plus) var(--space-sm);
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--color-muted-foreground);
-  font: inherit;
   font-size: var(--type-caption);
-  font-weight: 400;
-  line-height: 1.3;
+  line-height: 1.5;
   text-align: left;
-  cursor: pointer;
-  user-select: none;
-  -webkit-app-region: no-drag;
   transition: background 0.12s ease-out;
-}
-
-.settings-nav-item__label {
-  min-width: 0;
-  overflow: hidden;
-  padding: 1px var(--library-label-inset);
-  border: 1.5px solid transparent;
-  border-radius: var(--radius-sm);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  line-height: 1.3;
 }
 
 .settings-nav-item:hover {
@@ -991,21 +929,20 @@ button {
 }
 
 .settings-detail {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
+  grid-area: 1 / 2 / -1 / -1;
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--color-border);
   background: var(--color-background);
-  position: relative;
-  z-index: 1;
 }
 
 .settings-detail__scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: calc(var(--library-chrome-pad-top) + 7px) var(--space-xl) var(--space-xl);
+  padding: var(--space-xl);
 }
 
 .settings-detail .kitchen-sink.is-embedded {
@@ -1014,7 +951,7 @@ button {
 }
 
 .settings-detail .kitchen-sink.is-embedded .kitchen-sink__scroll {
-  padding-top: calc(var(--library-chrome-pad-top) + 3px);
+  padding-top: var(--space-xl);
 }
 
 .settings-section {
@@ -1022,7 +959,6 @@ button {
   flex-direction: column;
   gap: var(--space-md);
   margin-bottom: var(--space-xxl);
-  max-width: 720px;
 }
 
 .settings-row {
@@ -1339,6 +1275,7 @@ button {
 
 .modal-close {
   position: absolute;
+  z-index: 1;
   top: var(--space-md);
   right: var(--space-md);
   display: grid;
@@ -1357,13 +1294,13 @@ button {
   color: var(--color-foreground);
 }
 
-.modal-card h3 {
+.modal-card > h3 {
   margin: 0 0 var(--space-sm);
   font-size: var(--type-panel-title);
   font-weight: 600;
 }
 
-.modal-card p {
+.modal-card > p {
   margin: 0 0 var(--space-md);
   font-size: var(--type-body);
   font-weight: 500;
@@ -2678,119 +2615,137 @@ button {
   padding-bottom: var(--space-md);
 }
 
-.library-search {
+/* Search: a field, matching projects, then thumbnails */
+.modal-card.search-dialog {
   display: flex;
+  flex-direction: column;
+  width: 760px;
+  height: min(600px, calc(100% - 48px));
+  padding: 0;
+  overflow: hidden;
+}
+
+/* The field says what this is. The title is for screen readers. */
+.search-dialog > h3 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.search-dialog__bar {
+  display: flex;
+  flex-shrink: 0;
   align-items: center;
-  gap: var(--library-icon-gap);
-  flex: 1;
-  min-width: 0;
-  /* With the 1px border, the icon and text line up with the rows below. */
-  padding: 0 var(--space-xs);
-  height: 27px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  color: var(--color-foreground);
-  cursor: text;
-  transition:
-    background 0.12s ease-out,
-    border-color 0.12s ease-out;
+  gap: var(--space-sm-plus);
+  height: 48px;
+  /* Room for the × on the right. */
+  padding: 0 calc(var(--space-xl) + var(--space-lg)) 0 var(--space-lg);
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-muted-foreground);
 }
 
-/* Just the icon at rest, like a file name that shows its field on hover. */
-.library-search:hover,
-.library-search:focus-within,
-.library-search.has-query {
-  background: var(--color-secondary);
-  border-color: var(--color-border);
+.search-dialog__bar > svg {
+  flex-shrink: 0;
 }
 
-.library-search__icon {
-  display: grid;
-  place-items: center;
-  flex: 0 0 15px;
-}
-
-.library-search__input {
-  all: unset;
-  display: block;
+.search-dialog__input {
   flex: 1;
   min-width: 0;
   height: 100%;
-  color: var(--color-foreground);
-  font: inherit;
-  font-size: var(--type-caption);
-  line-height: 25px;
-  cursor: text;
-  user-select: text;
-}
-
-.library-search__input::placeholder {
-  color: var(--color-muted-foreground);
-  opacity: 0;
-  transition: opacity 0.12s ease-out;
-}
-
-.library-search:hover .library-search__input::placeholder,
-.library-search:focus-within .library-search__input::placeholder {
-  opacity: 1;
-}
-
-.library-search__clear {
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 20px;
-  height: 20px;
   padding: 0;
   border: none;
-  border-radius: var(--radius-sm);
+  outline: none;
   background: transparent;
-  color: var(--color-muted-foreground);
-}
-
-.library-search__clear:hover {
-  background: var(--color-accent);
   color: var(--color-foreground);
+  font-size: var(--type-body);
 }
 
-.library-group__header.is-result .library-group__name-btn {
-  gap: var(--library-icon-gap);
-  padding: var(--space-xs) var(--library-row-pad-x) var(--space-xs)
-    calc(var(--library-align) - var(--library-hover-inset));
+.search-dialog__input::placeholder {
+  color: var(--color-subtle-foreground);
 }
 
-.library-group__header.is-result .library-group__name {
+.search-dialog__results {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-md) var(--space-sm);
+  scroll-padding: var(--space-md);
+}
+
+.search-dialog__section + .search-dialog__section {
+  margin-top: var(--space-lg);
+}
+
+.search-dialog__label {
+  padding: 0 var(--space-sm) var(--space-xs);
+  color: var(--color-muted-foreground);
+  font-size: var(--type-small);
+}
+
+.search-dialog__project,
+.search-dialog__capture {
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.search-dialog__project {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-xs-plus) var(--space-sm);
+}
+
+.search-dialog__project > .search-dialog__name {
   flex: 1;
 }
 
-.library-search__folders {
-  margin-bottom: var(--space-md);
-}
-
-.library-search__folder-icon {
+.search-dialog__row {
   display: grid;
-  place-items: center;
-  flex: 0 0 16px;
-  /* The folder is drawn low in its square. */
-  margin-top: -2px;
 }
 
-.library-search__folder-count {
-  flex-shrink: 0;
+.search-dialog__capture {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--space-sm);
+}
+
+.search-dialog__capture > .search-dialog__name {
+  margin-top: var(--space-xs-plus);
+}
+
+.search-dialog__project:hover,
+.search-dialog__capture:hover {
+  background: color-mix(in srgb, var(--color-accent) 55%, transparent);
+}
+
+.search-dialog__project[aria-selected='true'],
+.search-dialog__capture[aria-selected='true'] {
+  background: var(--color-accent);
+}
+
+.search-dialog__name,
+.search-dialog__detail {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--type-caption);
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-dialog__detail {
   color: var(--color-muted-foreground);
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
+  font-size: var(--type-small);
 }
 
-.library-group__header.is-selected .library-search__folder-count {
-  color: var(--color-muted-foreground);
-}
-
-.library-search__note {
+.search-dialog__note {
   margin: 0;
   padding: var(--space-xs) var(--space-sm);
   color: var(--color-muted-foreground);
-  font-size: var(--type-caption);
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -3119,28 +3074,6 @@ button {
   user-select: text;
 }
 
-.library-item.has-detail {
-  flex-wrap: wrap;
-  row-gap: 0;
-}
-
-/* Starts under the first letter of the name, which has a 1.5px transparent border. */
-.library-item__detail {
-  flex: 1 0 100%;
-  min-width: 0;
-  overflow: hidden;
-  padding-bottom: 1px;
-  color: var(--color-muted-foreground);
-  font-size: var(--type-micro);
-  line-height: 1.3;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.library-item.is-selected .library-item__detail {
-  color: var(--color-muted-foreground);
-}
-
 .library-item__slot {
   flex: 0 0 22px;
   width: 22px;
@@ -3306,6 +3239,11 @@ button {
 
 .library-nav-btn__icon {
   color: var(--color-muted-foreground);
+}
+
+/* The hop frames face left; turn them to match the menu bar rabbit they replace. */
+.library-nav-btn__icon .rabbit-hop {
+  transform: scaleX(-1);
 }
 
 .library-nav-btn__label {
