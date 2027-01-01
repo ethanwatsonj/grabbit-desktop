@@ -2874,7 +2874,7 @@ export function LibraryPage({ isSettingsOpen }: { isSettingsOpen: boolean }) {
                 onClick={openNewChat}
               >
                 <span className="library-chat-row__icon" aria-hidden>
-                  <Pencil2Icon size={14} />
+                  <Pencil2Icon />
                 </span>
                 <span className="library-chat-row__title">New Chat</span>
               </button>

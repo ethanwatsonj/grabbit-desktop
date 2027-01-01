@@ -20,7 +20,6 @@ import {
   ImageIcon as RadixImageIcon,
   LayersIcon as RadixLayersIcon,
   ListBulletIcon as RadixListBulletIcon,
-  MagnifyingGlassIcon as RadixMagnifyingGlassIcon,
   MixerHorizontalIcon as RadixMixerHorizontalIcon,
   PauseIcon as RadixPauseIcon,
   Pencil2Icon as RadixPencil2Icon,
@@ -124,7 +123,6 @@ export const ListBulletIcon = createIcon(RadixListBulletIcon, 'ListBulletIcon')
 export const ViewGridIcon = createIcon(RadixViewGridIcon, 'ViewGridIcon')
 export const ImageIcon = createIcon(RadixImageIcon, 'ImageIcon')
 export const VideoIcon = createIcon(RadixVideoIcon, 'VideoIcon')
-export const MagnifyingGlassIcon = createIcon(RadixMagnifyingGlassIcon, 'MagnifyingGlassIcon')
 export const MixerHorizontalIcon = createIcon(RadixMixerHorizontalIcon, 'MixerHorizontalIcon')
 export const GearIcon = createIcon(RadixGearIcon, 'GearIcon')
 export const ArrowLeftIcon = createIcon(RadixArrowLeftIcon, 'ArrowLeftIcon')
@@ -141,9 +139,27 @@ export const ExclamationTriangleIcon = createIcon(
 )
 
 /**
- * Radix has no folder — custom path on the same 15×15 canvas / evenodd fill style
- * as FileIcon / BoxIcon (1px optical stroke, 1.5 corner radius).
+ * Radix's magnifying glass is drawn 11px wide and looks small beside the others.
+ * Same 1px line, drawn 13px wide to match ImageIcon.
  */
+export function MagnifyingGlassIcon({ size = ICON_SIZE, className }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 15 15"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      aria-hidden
+    >
+      <circle cx="6.5" cy="6.5" r="5" stroke="currentColor" />
+      <path d="M10.1 10.1l3.4 3.4" stroke="currentColor" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/** Radix has no folder — custom path on the same 15×15 canvas, 13px wide with a 1px line. */
 export function FolderIcon({ size = ICON_SIZE, className }: IconProps) {
   return (
     <svg
@@ -156,10 +172,8 @@ export function FolderIcon({ size = ICON_SIZE, className }: IconProps) {
       aria-hidden
     >
       <path
-        fillRule="evenodd"
-        clipRule="evenodd"
-        d="M1.5 4.5C1.5 3.67157 2.17157 3 3 3H5.08579C5.35101 3 5.60536 3.10536 5.79289 3.29289L6.70711 4.20711C6.89464 4.39464 7.14892 4.5 7.41421 4.5H12C12.8284 4.5 13.5 5.17157 13.5 6V11C13.5 11.8284 12.8284 12.5 12 12.5H3C2.17157 12.5 1.5 11.8284 1.5 11V4.5ZM3 4C2.72386 4 2.5 4.22386 2.5 4.5V11C2.5 11.2761 2.72386 11.5 3 11.5H12C12.2761 11.5 12.5 11.2761 12.5 11V6C12.5 5.72386 12.2761 5.5 12 5.5H7.41421C6.88378 5.5 6.37507 5.28929 6 4.91421L5.08579 4H3Z"
-        fill="currentColor"
+        d="M1.5 4A1.5 1.5 0 0 1 3 2.5h2.38a1.5 1.5 0 0 1 1.06.44l.62.62A1.5 1.5 0 0 0 8.12 4H12a1.5 1.5 0 0 1 1.5 1.5V11a1.5 1.5 0 0 1-1.5 1.5H3A1.5 1.5 0 0 1 1.5 11V4Z"
+        stroke="currentColor"
       />
     </svg>
   )
