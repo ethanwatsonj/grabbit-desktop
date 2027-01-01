@@ -19,6 +19,27 @@ export function insideLabel({ subfolders, otherFiles }: ProjectContents): string
   return parts.length ? `${parts.join(' and ')} inside` : null
 }
 
+/** Where a merged project's old folder is now: in the Trash, still in the library, or there was none. */
+export type MergedFolder = 'trashed' | 'kept' | 'none'
+
+/** Said in the chat after a merge, so that nobody has to wonder where the project went. */
+export function mergedMessage(merge: {
+  from: string
+  into: string
+  filesMoved: number
+  folder: MergedFolder
+}): string {
+  const { from, into, filesMoved, folder } = merge
+  return [
+    `Merged “${from}” into “${into}”.`,
+    filesMoved ? `${count(filesMoved, 'Its 1 file is', 'files are')} now in “${into}”.` : '',
+    folder === 'trashed' ? `The empty “${from}” folder is in the Trash.` : '',
+    folder === 'kept' ? `The “${from}” folder could not be moved to the Trash, so it is still there.` : ''
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
 /**
  * What goes along with a project without showing in it, said before the project is moved,
  * merged or trashed. Null when everything in it is already on screen.

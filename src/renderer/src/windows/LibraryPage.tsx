@@ -28,7 +28,7 @@ import type {
 } from '../../../shared/types'
 import { needsTidying } from '../../../shared/needsTidying'
 import { remapReviewIds } from '../../../shared/reviewIds'
-import { alsoMovesNote, insideLabel } from '../../../shared/projectContents'
+import { alsoMovesNote, insideLabel, type MergedFolder } from '../../../shared/projectContents'
 import { stripLeadingListMarker } from '../../../shared/projectLabel'
 import { AutoOrganizeButton } from '../design/AutoOrganizeButton'
 import {
@@ -2261,6 +2261,8 @@ export function LibraryPage({ isSettingsOpen }: { isSettingsOpen: boolean }) {
       from?: string
       to?: string
       remaps?: Array<{ fromId: string; toId: string }>
+      filesMoved?: number
+      folder?: MergedFolder
     }
     if (!result?.ok || !result.to) return
 
@@ -2313,6 +2315,8 @@ export function LibraryPage({ isSettingsOpen }: { isSettingsOpen: boolean }) {
       from: pending.from,
       into: finalName,
       remaps,
+      filesMoved: result.filesMoved ?? 0,
+      folder: result.folder ?? 'none',
       token: Date.now()
     })
     scheduleReload()
@@ -3502,12 +3506,13 @@ export function LibraryPage({ isSettingsOpen }: { isSettingsOpen: boolean }) {
               {mergeConfirm.as && !sameCI(mergeConfirm.as, mergeConfirm.to) ? (
                 <>
                   Merge “{mergeConfirm.from}” and “{mergeConfirm.to}” into “{mergeConfirm.as}
-                  ”? Captures move into the new project, and “{mergeConfirm.from}” is removed.
+                  ”? Every file moves into the new project, and the empty “{mergeConfirm.from}”
+                  folder goes to the Trash.
                 </>
               ) : (
                 <>
-                  Merge “{mergeConfirm.from}” into “{mergeConfirm.to}”? Captures move into “
-                  {mergeConfirm.to}”, and “{mergeConfirm.from}” is removed.
+                  Merge “{mergeConfirm.from}” into “{mergeConfirm.to}”? Every file moves into “
+                  {mergeConfirm.to}”, and the empty “{mergeConfirm.from}” folder goes to the Trash.
                 </>
               )}
               {mergeNote ? ` ${mergeNote}` : null}

@@ -765,6 +765,9 @@ function createMockApi(): Window['grabbit'] {
       const target = to.trim()
       if (!target) return { ok: false }
       ensureProject(target)
+      const filesMoved =
+        state.captures.filter((c) => c.projectTag && sameCI(c.projectTag, from)).length +
+        (mockContentsByProject[from]?.otherFiles ?? 0)
       moveMockContents(from, target)
       state.projects = state.projects.filter((p) => !sameCI(p, from))
       state.captures = state.captures.map((c) => {
@@ -776,7 +779,7 @@ function createMockApi(): Window['grabbit'] {
       })
       emitHistory()
       emitToTidy()
-      return { ok: true, from, to: target, remaps: [] }
+      return { ok: true, from, to: target, remaps: [], filesMoved, folder: 'trashed' }
     },
     libraryDeleteProject: async (name) => {
       moveMockContents(name)

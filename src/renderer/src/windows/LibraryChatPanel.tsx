@@ -20,6 +20,7 @@ import type {
   RenameFileSuggestion,
   TrashFileSuggestion
 } from '../../../shared/types'
+import { mergedMessage, type MergedFolder } from '../../../shared/projectContents'
 import { initialChatModel } from '../../../shared/textProviders'
 import { ModalDialog } from '../design/ModalDialog'
 import { SoftDropdown, SoftDropdownRow } from '../design/SoftDropdown'
@@ -86,6 +87,8 @@ export type LibraryChatMergeNotice = {
   into: string
   /** Capture ids follow the file path, so a merge changes them. */
   remaps: Array<{ fromId: string; toId: string }>
+  filesMoved: number
+  folder: MergedFolder
   token: number
 }
 
@@ -526,7 +529,7 @@ export function LibraryChatPanel({
         {
           id: newId(),
           role: 'system',
-          content: `Merged “${from}” into “${into}”.`,
+          content: mergedMessage(lastMerged),
           createdAt: Date.now()
         }
       ]

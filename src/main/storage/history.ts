@@ -22,6 +22,7 @@ import { resolveDestination } from './destination'
 import { workspaceFile } from './workspaces'
 import { isInsideFolder } from './workspaceState'
 import { IMAGE_EXTS } from '../../shared/mediaFiles'
+import type { MergedFolder } from '../../shared/projectContents'
 import { listFilesInDestination, listProjectFolders, stableId } from './libraryBrowser'
 import { fileKey, findMoves, type FileKeys, type FileMove } from './finderMoves'
 import {
@@ -1006,7 +1007,15 @@ export type RenameProjectResult =
 
 export type MergeProjectResult =
   | { ok: false }
-  | { ok: true; from: string; to: string; remaps: Array<{ fromId: string; toId: string }> }
+  | {
+      ok: true
+      from: string
+      to: string
+      remaps: Array<{ fromId: string; toId: string }>
+      /** Files now in the target folder, captures or not. Hidden files move too, uncounted. */
+      filesMoved: number
+      folder: MergedFolder
+    }
 
 /** True when a folder still holds a file. Finder's own .DS_Store does not count. */
 function hasLeftoverFiles(dir: string): boolean {
@@ -1015,6 +1024,14 @@ function hasLeftoverFiles(dir: string): boolean {
       ? hasLeftoverFiles(path.join(dir, entry.name))
       : entry.name !== '.DS_Store'
   )
+}
+
+/** Files in a folder and its subfolders, leaving out hidden ones. */
+function countFiles(dir: string): number {
+  return fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => !entry.name.startsWith('.'))
+    .reduce((n, e) => n + (e.isDirectory() ? countFiles(path.join(dir, e.name)) : 1), 0)
 }
 
 /**
@@ -1047,6 +1064,7 @@ export async function mergeProjects(
 
   const remaps: Array<{ fromId: string; toId: string }> = []
   const pathRemap = new Map<string, string>()
+  let filesMoved = 0
 
   const noteMoved = (oldPath: string, newPath: string): void => {
     pathRemap.set(path.resolve(oldPath), newPath)
@@ -1067,6 +1085,7 @@ export async function mergeProjects(
       return null
     }
     noteMoved(oldPath, destPath)
+    filesMoved += 1
     return destPath
   }
 
@@ -1079,7 +1098,9 @@ export async function mergeProjects(
         // An empty folder goes to the Trash with the project folder.
         if (entry.isDirectory() && !hasLeftoverFiles(full)) continue
         const dest = uniquePathInDir(newDir, entry.name)
+        const files = entry.isDirectory() ? countFiles(full) : entry.name.startsWith('.') ? 0 : 1
         moveFile(full, dest)
+        filesMoved += files
         if (entry.isFile()) noteMoved(full, dest)
         for (const p of inside) noteMoved(p, path.join(dest, path.relative(full, p)))
       }
@@ -1133,11 +1154,12 @@ export async function mergeProjects(
       if (!hasLeftoverFiles(oldDir)) await moveToTrash(oldDir)
     } catch (err) {
       // Leave the folder where it is rather than lose what is in it.
-      console.warn('[grabbit] merged folder was not removed', oldDir, err)
+      console.warn('[grabbit] merged folder was not moved to the Trash', oldDir, err)
     }
   }
+  const folder = !oldExists ? 'none' : fs.existsSync(oldDir) ? 'kept' : 'trashed'
 
-  return { ok: true, from, to, remaps }
+  return { ok: true, from, to, remaps, filesMoved, folder }
 }
 
 /** Rename a project folder under the destination root and rewrite matching paths/tags. */
