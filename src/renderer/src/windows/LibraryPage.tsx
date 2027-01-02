@@ -41,6 +41,7 @@ import {
   ExclamationTriangleIcon,
   GearIcon,
   ImageIcon,
+  InboxIcon,
   ListBulletIcon,
   MagnifyingGlassIcon,
   MixerHorizontalIcon,
@@ -51,7 +52,7 @@ import {
   VideoIcon
 } from '../design/Icons'
 import { LazyBlocks, useIsNear } from '../design/LazyBlocks'
-import { RabbitHopLoader, RabbitIcon, TrayRabbitIcon } from '../design/RabbitHopLoader'
+import { RabbitHopLoader, RabbitIcon } from '../design/RabbitHopLoader'
 import { ShimmerText } from '../design/Shimmer'
 import { SidebarReveal } from '../design/SidebarReveal'
 import { SlideUpReplace, SUGGESTION_ACCEPT_MS } from '../design/SlideUpReplace'
@@ -2715,13 +2716,12 @@ export function LibraryPage({ isSettingsOpen }: { isSettingsOpen: boolean }) {
     ? projectGroups.find((g) => g.name === navFocusGroup) ?? { name: navFocusGroup, entries: [] }
     : null
 
-  const renderRow = (entry: CaptureRecord, nested: boolean) => (
+  const renderRow = (entry: CaptureRecord) => (
     <SidebarRow
       key={entry.id}
       entry={entry}
       row={rows[entry.id] ?? emptyRow()}
       selected={!isOnToTidy && selection.has(entry.id)}
-      nested={nested}
       isRenaming={renameTarget?.id === entry.id && renameTarget.site === 'sidebar'}
       renameDraft={renameDraft}
       onRenameDraft={setRenameDraft}
@@ -2806,9 +2806,6 @@ export function LibraryPage({ isSettingsOpen }: { isSettingsOpen: boolean }) {
             >
               <MagnifyingGlassIcon />
             </button>
-          </div>
-          <span style={{ flex: 1 }} />
-          <div className="library-sidebar__chrome-actions titlebar-no-drag">
             {hasEntries ? (
               <SoftDropdown
                 iconOnly
@@ -2870,7 +2867,7 @@ export function LibraryPage({ isSettingsOpen }: { isSettingsOpen: boolean }) {
             <div className="library-chat-list">
               <button
                 type="button"
-                className={`library-chat-row is-action${chatOpen && activeChatId === null ? ' is-active' : ''}`}
+                className={`library-chat-row${chatOpen && activeChatId === null ? ' is-active' : ''}`}
                 onClick={openNewChat}
               >
                 <span className="library-chat-row__icon" aria-hidden>
@@ -2922,315 +2919,312 @@ export function LibraryPage({ isSettingsOpen }: { isSettingsOpen: boolean }) {
 
           <div className="library-sidebar__divider" role="separator" />
 
-          {/* The row handles drops because a disabled button gets no drag events. */}
-          <div
-            className="library-sidebar__nav titlebar-no-drag"
-            onDragOver={(e) => {
-              if (!e.dataTransfer.types.includes(DRAG_TYPE)) return
-              e.preventDefault()
-              const valid = canDropOnGroup(NONE_GROUP)
-              e.dataTransfer.dropEffect = valid ? 'move' : 'none'
-              setDropTarget(valid ? TO_TIDY_DROP : null)
-            }}
-            onDragLeave={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                setDropTarget((t) => (t === TO_TIDY_DROP ? null : t))
-              }
-            }}
-            onDrop={(e) => {
-              const raw = e.dataTransfer.getData(DRAG_TYPE)
-              if (!raw) return
-              e.preventDefault()
-              try {
-                void moveCapturesToTidy(JSON.parse(raw) as string[])
-              } catch {
-                clearDragState()
-              }
-            }}
-          >
-            <button
-              type="button"
-              className={[
-                'library-nav-btn',
-                showBulkReview && reviewFromQueueRef.current ? 'is-active' : '',
-                dropTarget === TO_TIDY_DROP ? 'is-drop-target' : ''
-              ]
-                .filter(Boolean)
-                .join(' ')}
-              disabled={!showsFooter}
-              aria-pressed={showBulkReview && reviewFromQueueRef.current}
-              onClick={() => {
-                if (showToTidyEntry) void openToTidy()
-                else openActivityInBulk()
-              }}
-              title={
-                showsFooter
-                  ? showToTidyEntry
-                    ? waitingCount > 0
-                      ? `Unorganized — ${waitingCount}`
-                      : loadingCount > 0 || toTidy.isWorking
-                        ? 'Unorganized — preparing suggestions…'
-                        : `Unorganized — ${toTidy.candidateCount || unfiledCount}`
-                    : 'Review Tidy activity in bulk'
-                  : 'Nothing unorganized'
-              }
-            >
-              <span className="library-nav-btn__icon" aria-hidden>
-                {loadingCount > 0 || toTidy.isWorking ? (
-                  <RabbitHopLoader size="compact" isAnimating label="Preparing suggestions" />
-                ) : (
-                  <TrayRabbitIcon width={16} />
-                )}
-              </span>
-              <span className="library-nav-btn__label">Unorganized</span>
-              {waitingCount > 0 ? (
-                <span className="library-nav-btn__badge is-accent">{waitingCount}</span>
-              ) : toTidy.candidateCount > 0 ? (
-                <span className="library-nav-btn__badge">{toTidy.candidateCount}</span>
-              ) : null}
-            </button>
-          </div>
-
-          {(groupBy === 'project' ? loaded : hasEntries) ? (
-            <div className="library-sidebar__section">
-              <div className="library-sidebar__section-head">
-                <div className="library-sidebar__section-label">
-                  {groupBy === 'project' ? 'Projects' : 'Captures'}
-                </div>
-                {groupBy === 'project' ? (
-                  <button
-                    type="button"
-                    className="library-sidebar__section-action"
-                    title="Create project"
-                    aria-label="Create project"
-                    onClick={() => setCreateProject({ id: null, draft: '' })}
-                  >
-                    <PlusIcon />
-                  </button>
-                ) : null}
+          <div className="library-sidebar__section titlebar-no-drag">
+            <div className="library-sidebar__section-head">
+              <div className="library-sidebar__section-label">
+                {groupBy === 'project' ? 'Projects' : 'Captures'}
               </div>
-              {groupBy === 'project'
-                ? projectGroups.map((group) => {
-                    const groupContents = contentsOf(group.name)
-                    const isExpanded = expandedGroups.has(group.name)
-                    const isRenaming = projectRenameTarget === group.name
-                    const canEditProject = group.name !== NONE_GROUP
-                    return (
-                      <div
-                        key={group.name}
-                        className={[
-                          'library-group',
-                          dropTarget === group.name ? 'is-drop-target' : ''
-                        ]
-                          .filter(Boolean)
-                          .join(' ')}
-                        onDragOver={(e) => {
-                          const types = e.dataTransfer.types
-                          const isProject = types.includes(PROJECT_DRAG_TYPE)
-                          const isCapture = types.includes(DRAG_TYPE)
-                          if (!isProject && !isCapture) return
-                          e.preventDefault()
-                          const valid = isProject
-                            ? canDropProjectOnGroup(group.name)
-                            : canDropOnGroup(group.name)
-                          if (valid) {
-                            e.dataTransfer.dropEffect = 'move'
-                            setDropTarget(group.name)
-                          } else {
-                            e.dataTransfer.dropEffect = 'none'
-                            setDropTarget(null)
-                          }
-                        }}
-                        onDragLeave={(e) => {
-                          if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                            setDropTarget((t) => (t === group.name ? null : t))
-                          }
-                        }}
-                        onDrop={(e) => {
-                          const projectName = e.dataTransfer.getData(PROJECT_DRAG_TYPE)
-                          if (projectName) {
-                            if (!canDropProjectOnGroup(group.name)) {
-                              clearDragState()
-                              return
-                            }
-                            e.preventDefault()
+              {groupBy === 'project' ? (
+                <button
+                  type="button"
+                  className="library-sidebar__section-action"
+                  title="Create project"
+                  aria-label="Create project"
+                  onClick={() => setCreateProject({ id: null, draft: '' })}
+                >
+                  <PlusIcon />
+                </button>
+              ) : null}
+            </div>
+            {/* The row handles drops because a disabled button gets no drag events. */}
+            <div
+              className="titlebar-no-drag"
+              onDragOver={(e) => {
+                if (!e.dataTransfer.types.includes(DRAG_TYPE)) return
+                e.preventDefault()
+                const valid = canDropOnGroup(NONE_GROUP)
+                e.dataTransfer.dropEffect = valid ? 'move' : 'none'
+                setDropTarget(valid ? TO_TIDY_DROP : null)
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                  setDropTarget((t) => (t === TO_TIDY_DROP ? null : t))
+                }
+              }}
+              onDrop={(e) => {
+                const raw = e.dataTransfer.getData(DRAG_TYPE)
+                if (!raw) return
+                e.preventDefault()
+                try {
+                  void moveCapturesToTidy(JSON.parse(raw) as string[])
+                } catch {
+                  clearDragState()
+                }
+              }}
+            >
+              <button
+                type="button"
+                className={[
+                  'library-nav-btn',
+                  showBulkReview && reviewFromQueueRef.current ? 'is-active' : '',
+                  dropTarget === TO_TIDY_DROP ? 'is-drop-target' : ''
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+                disabled={!showsFooter}
+                aria-pressed={showBulkReview && reviewFromQueueRef.current}
+                onClick={() => {
+                  if (showToTidyEntry) void openToTidy()
+                  else openActivityInBulk()
+                }}
+                title={
+                  showsFooter
+                    ? showToTidyEntry
+                      ? waitingCount > 0
+                        ? `Unorganized — ${waitingCount}`
+                        : loadingCount > 0 || toTidy.isWorking
+                          ? 'Unorganized — preparing suggestions…'
+                          : `Unorganized — ${toTidy.candidateCount || unfiledCount}`
+                      : 'Review Tidy activity in bulk'
+                    : 'Nothing unorganized'
+                }
+              >
+                <span className="library-nav-btn__icon">
+                  {loadingCount > 0 || toTidy.isWorking ? (
+                    <RabbitHopLoader size="compact" isAnimating label="Preparing suggestions" />
+                  ) : (
+                    <InboxIcon />
+                  )}
+                </span>
+                <span className="library-nav-btn__label">Unorganized</span>
+                {waitingCount > 0 || toTidy.candidateCount > 0 ? (
+                  <span className="library-nav-btn__badge">{waitingCount || toTidy.candidateCount}</span>
+                ) : null}
+              </button>
+            </div>
+            {(groupBy === 'project' ? !loaded : !hasEntries)
+              ? null
+              : groupBy === 'project'
+              ? projectGroups.map((group) => {
+                  const groupContents = contentsOf(group.name)
+                  const isExpanded = expandedGroups.has(group.name)
+                  const isRenaming = projectRenameTarget === group.name
+                  const canEditProject = group.name !== NONE_GROUP
+                  return (
+                    <div
+                      key={group.name}
+                      className={[
+                        'library-group',
+                        dropTarget === group.name ? 'is-drop-target' : ''
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                      onDragOver={(e) => {
+                        const types = e.dataTransfer.types
+                        const isProject = types.includes(PROJECT_DRAG_TYPE)
+                        const isCapture = types.includes(DRAG_TYPE)
+                        if (!isProject && !isCapture) return
+                        e.preventDefault()
+                        const valid = isProject
+                          ? canDropProjectOnGroup(group.name)
+                          : canDropOnGroup(group.name)
+                        if (valid) {
+                          e.dataTransfer.dropEffect = 'move'
+                          setDropTarget(group.name)
+                        } else {
+                          e.dataTransfer.dropEffect = 'none'
+                          setDropTarget(null)
+                        }
+                      }}
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                          setDropTarget((t) => (t === group.name ? null : t))
+                        }
+                      }}
+                      onDrop={(e) => {
+                        const projectName = e.dataTransfer.getData(PROJECT_DRAG_TYPE)
+                        if (projectName) {
+                          if (!canDropProjectOnGroup(group.name)) {
                             clearDragState()
-                            setMergeConfirm({ from: projectName, to: group.name })
                             return
                           }
-                          const raw = e.dataTransfer.getData(DRAG_TYPE)
-                          if (!raw) return
-                          if (!canDropOnGroup(group.name)) {
-                            clearDragState()
-                            return
-                          }
                           e.preventDefault()
-                          try {
-                            void moveCaptures(JSON.parse(raw) as string[], group.name)
-                          } catch {
-                            clearDragState()
-                          }
-                        }}
-                      >
-                        {isRenaming ? (
-                          <div className="library-group__header is-renaming">
-                            <span className="library-group__disclosure" aria-hidden>
-                              <span className="library-sidebar__icon">
-                                {isExpanded ? (
-                                  <ChevronDownIcon padding="none" />
-                                ) : (
-                                  <ChevronRightIcon padding="none" />
-                                )}
-                              </span>
+                          clearDragState()
+                          setMergeConfirm({ from: projectName, to: group.name })
+                          return
+                        }
+                        const raw = e.dataTransfer.getData(DRAG_TYPE)
+                        if (!raw) return
+                        if (!canDropOnGroup(group.name)) {
+                          clearDragState()
+                          return
+                        }
+                        e.preventDefault()
+                        try {
+                          void moveCaptures(JSON.parse(raw) as string[], group.name)
+                        } catch {
+                          clearDragState()
+                        }
+                      }}
+                    >
+                      {isRenaming ? (
+                        <div className="library-group__header is-renaming">
+                          <span className="library-group__disclosure" aria-hidden>
+                            <span className="library-sidebar__icon">
+                              {isExpanded ? (
+                                <ChevronDownIcon padding="none" />
+                              ) : (
+                                <ChevronRightIcon padding="none" />
+                              )}
                             </span>
-                            <input
-                              className="library-group__input"
-                              autoFocus
-                              value={projectRenameDraft}
-                              spellCheck={false}
-                              onFocus={(e) => e.target.select()}
-                              onChange={(e) => setProjectRenameDraft(e.target.value)}
-                              onBlur={() => {
-                                if (projectRenameSkipCommit.current) {
-                                  projectRenameSkipCommit.current = false
-                                  return
-                                }
-                                void commitProjectRename()
-                              }}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault()
-                                  ;(e.target as HTMLInputElement).blur()
-                                } else if (e.key === 'Escape') {
-                                  projectRenameSkipCommit.current = true
-                                  cancelProjectRename()
-                                }
-                              }}
-                            />
-                          </div>
-                        ) : (
-                          <div
+                          </span>
+                          <input
+                            className="library-group__input"
+                            autoFocus
+                            value={projectRenameDraft}
+                            spellCheck={false}
+                            onFocus={(e) => e.target.select()}
+                            onChange={(e) => setProjectRenameDraft(e.target.value)}
+                            onBlur={() => {
+                              if (projectRenameSkipCommit.current) {
+                                projectRenameSkipCommit.current = false
+                                return
+                              }
+                              void commitProjectRename()
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault()
+                                ;(e.target as HTMLInputElement).blur()
+                              } else if (e.key === 'Escape') {
+                                projectRenameSkipCommit.current = true
+                                cancelProjectRename()
+                              }
+                            }}
+                          />
+                        </div>
+                      ) : (
+                        <div
+                          className={[
+                            'library-group__header',
+                            navFocusGroup === group.name ? 'is-selected' : ''
+                          ]
+                            .filter(Boolean)
+                            .join(' ')}
+                        >
+                          <button
+                            type="button"
+                            className="library-group__disclosure"
+                            aria-label={isExpanded ? `Collapse ${group.name}` : `Expand ${group.name}`}
+                            aria-expanded={isExpanded}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              toggleGroupExpanded(group.name)
+                            }}
+                          >
+                            <span className="library-sidebar__icon" aria-hidden>
+                              {isExpanded ? (
+                                <ChevronDownIcon padding="none" />
+                              ) : (
+                                <ChevronRightIcon padding="none" />
+                              )}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
                             className={[
-                              'library-group__header',
-                              navFocusGroup === group.name ? 'is-selected' : ''
+                              'library-group__name-btn',
+                              canEditProject ? 'is-draggable' : ''
                             ]
                               .filter(Boolean)
                               .join(' ')}
-                          >
-                            <button
-                              type="button"
-                              className="library-group__disclosure"
-                              aria-label={isExpanded ? `Collapse ${group.name}` : `Expand ${group.name}`}
-                              aria-expanded={isExpanded}
-                              onClick={(e) => {
+                            data-group-name={group.name}
+                            draggable={canEditProject}
+                            onDragStart={(e) => {
+                              if (!canEditProject) return
+                              draggingProjectRef.current = group.name
+                              draggingIdsRef.current = null
+                              e.dataTransfer.setData(PROJECT_DRAG_TYPE, group.name)
+                              e.dataTransfer.effectAllowed = 'move'
+                            }}
+                            onDragEnd={clearDragState}
+                            onClick={() => {
+                              focusGroupHeader(group.name)
+                              setExpandedGroups((prev) => {
+                                if (prev.has(group.name)) return prev
+                                return new Set(prev).add(group.name)
+                              })
+                            }}
+                            onFocus={() => {
+                              if (navFocusGroupRef.current === group.name) return
+                              navFocusGroupRef.current = group.name
+                              setNavFocusGroup(group.name)
+                              commitSelection(new Set(), null)
+                              clearReviewSession()
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'ArrowLeft' && isExpanded) {
+                                e.preventDefault()
                                 e.stopPropagation()
-                                toggleGroupExpanded(group.name)
-                              }}
-                            >
-                              <span className="library-sidebar__icon" aria-hidden>
-                                {isExpanded ? (
-                                  <ChevronDownIcon padding="none" />
-                                ) : (
-                                  <ChevronRightIcon padding="none" />
-                                )}
-                              </span>
-                            </button>
-                            <button
-                              type="button"
-                              className={[
-                                'library-group__name-btn',
-                                canEditProject ? 'is-draggable' : ''
-                              ]
-                                .filter(Boolean)
-                                .join(' ')}
-                              data-group-name={group.name}
-                              draggable={canEditProject}
-                              onDragStart={(e) => {
-                                if (!canEditProject) return
-                                draggingProjectRef.current = group.name
-                                draggingIdsRef.current = null
-                                e.dataTransfer.setData(PROJECT_DRAG_TYPE, group.name)
-                                e.dataTransfer.effectAllowed = 'move'
-                              }}
-                              onDragEnd={clearDragState}
-                              onClick={() => {
-                                focusGroupHeader(group.name)
+                                setExpandedGroups((prev) => {
+                                  if (!prev.has(group.name)) return prev
+                                  const next = new Set(prev)
+                                  next.delete(group.name)
+                                  return next
+                                })
+                              } else if (e.key === 'ArrowRight' && !isExpanded) {
+                                e.preventDefault()
+                                e.stopPropagation()
                                 setExpandedGroups((prev) => {
                                   if (prev.has(group.name)) return prev
                                   return new Set(prev).add(group.name)
                                 })
-                              }}
-                              onFocus={() => {
-                                if (navFocusGroupRef.current === group.name) return
-                                navFocusGroupRef.current = group.name
-                                setNavFocusGroup(group.name)
-                                commitSelection(new Set(), null)
-                                clearReviewSession()
-                              }}
-                              onKeyDown={(e) => {
-                                if (e.key === 'ArrowLeft' && isExpanded) {
-                                  e.preventDefault()
-                                  e.stopPropagation()
-                                  setExpandedGroups((prev) => {
-                                    if (!prev.has(group.name)) return prev
-                                    const next = new Set(prev)
-                                    next.delete(group.name)
-                                    return next
-                                  })
-                                } else if (e.key === 'ArrowRight' && !isExpanded) {
-                                  e.preventDefault()
-                                  e.stopPropagation()
-                                  setExpandedGroups((prev) => {
-                                    if (prev.has(group.name)) return prev
-                                    return new Set(prev).add(group.name)
-                                  })
-                                }
-                              }}
-                              onContextMenu={(e) => {
-                                if (!canEditProject) return
-                                e.preventDefault()
-                                e.stopPropagation()
-                                setContextMenu({
-                                  kind: 'project',
-                                  x: e.clientX,
-                                  y: e.clientY,
-                                  name: group.name
-                                })
-                              }}
-                            >
-                              <span className="library-group__name">{group.name}</span>
-                            </button>
+                              }
+                            }}
+                            onContextMenu={(e) => {
+                              if (!canEditProject) return
+                              e.preventDefault()
+                              e.stopPropagation()
+                              setContextMenu({
+                                kind: 'project',
+                                x: e.clientX,
+                                y: e.clientY,
+                                name: group.name
+                              })
+                            }}
+                          >
+                            <span className="library-group__name">{group.name}</span>
+                          </button>
+                        </div>
+                      )}
+                      {dropTarget === group.name ? (
+                        <div className="library-group__drop-line" aria-hidden />
+                      ) : null}
+                      <SidebarReveal open={isExpanded}>
+                        {group.entries.length === 0 ? (
+                          <div
+                            className="library-group__empty"
+                          >
+                            {filterEmptyLabel ??
+                              (groupContents && insideLabel(groupContents)
+                                ? 'No captures here'
+                                : 'Empty')}
                           </div>
+                        ) : (
+                          <LazyBlocks items={group.entries} rowHeight={29} pinnedId={anchorRef.current}>
+                            {renderRow}
+                          </LazyBlocks>
                         )}
-                        {dropTarget === group.name ? (
-                          <div className="library-group__drop-line" aria-hidden />
-                        ) : null}
-                        <SidebarReveal open={isExpanded}>
-                          {group.entries.length === 0 ? (
-                            <div
-                              className="library-group__empty"
-                            >
-                              {filterEmptyLabel ??
-                                (groupContents && insideLabel(groupContents)
-                                  ? 'No captures here'
-                                  : 'Empty')}
-                            </div>
-                          ) : (
-                            <LazyBlocks items={group.entries} rowHeight={28} pinnedId={anchorRef.current}>
-                              {(entry) => renderRow(entry, true)}
-                            </LazyBlocks>
-                          )}
-                        </SidebarReveal>
-                      </div>
-                    )
-                  })
-                : (
-                <LazyBlocks items={filteredEntries} rowHeight={28} pinnedId={anchorRef.current}>
-                  {(entry) => renderRow(entry, false)}
-                </LazyBlocks>
-              )}
-            </div>
-          ) : null}
+                      </SidebarReveal>
+                    </div>
+                  )
+                })
+              : (
+              <LazyBlocks items={filteredEntries} rowHeight={29} pinnedId={anchorRef.current}>
+                {renderRow}
+              </LazyBlocks>
+            )}
+          </div>
         </div>
       </aside>
 
@@ -3533,7 +3527,6 @@ function SidebarRow({
   entry,
   row,
   selected,
-  nested,
   isRenaming,
   renameDraft,
   onRenameDraft,
@@ -3551,7 +3544,6 @@ function SidebarRow({
   entry: CaptureRecord
   row: RowState
   selected: boolean
-  nested: boolean
   isRenaming: boolean
   renameDraft: string
   onRenameDraft: (v: string) => void
@@ -3571,7 +3563,7 @@ function SidebarRow({
   if (row.trashed) {
     return (
       <div
-        className={['library-item', 'is-trashed', selected ? 'is-selected' : '', nested ? 'is-nested' : '']
+        className={['library-item', 'is-trashed', selected ? 'is-selected' : '']
           .filter(Boolean)
           .join(' ')}
         data-capture-id={entry.id}
@@ -3657,7 +3649,6 @@ function SidebarRow({
       className={[
         'library-item',
         selected ? 'is-selected' : '',
-        nested ? 'is-nested' : '',
         isRenaming ? 'is-renaming' : ''
       ]
         .filter(Boolean)

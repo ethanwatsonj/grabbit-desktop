@@ -204,26 +204,24 @@
 
   --sidebar-width: 268px;
   --library-inset: var(--space-sm);
-  /* Sidebar item content line. */
-  --library-align: 20px;
-  /* Hover/selection pills may start left of the content line. */
+  /* Sidebar list left inset: where hover and selection pills start. */
   --library-hover-inset: calc(var(--space-sm) + var(--space-xs));
-  /* Sidebar chrome and banner right inset. */
+  /* Sidebar top row right inset. */
   --library-sidebar-end-inset: calc(var(--library-inset) + var(--space-xxs));
   /* Sidebar list right inset — line up hover pills with the top row. */
   --library-list-pad-end: var(--library-sidebar-end-inset);
-  /* Sidebar chrome starts just below the traffic lights. */
+  /* Title band over the detail pane, as tall as the traffic lights need. */
   --library-chrome-pad-top: 41px;
-  /* Sidebar chrome (search + action buttons) bottom padding above the list */
-  --library-sidebar-chrome-pad-bottom: var(--space-sm);
   /* Sidebar icon slot: uniform wrapper size and gap so every row's icon & text align. */
   --library-icon-size: 16px;
   --library-icon-gap: var(--space-sm);
-  /* Sidebar tree: disclosure column + gap so group labels & nested items share one text edge */
-  --library-disclosure: var(--library-icon-size);
-  --library-tree-gap: var(--library-icon-gap);
+  /* Every sidebar row has the same padding on all sides, then icon, gap and text. */
+  --library-row-pad: var(--space-xs);
+  --library-row-text: calc(var(--library-row-pad) + var(--library-icon-size) + var(--library-icon-gap));
+  /* Between rows, and between a section label and its first row. */
+  --library-row-gap: var(--space-xs);
   --library-row-pad-x: var(--space-sm);
-  --library-label-inset: var(--space-xs);
+  --library-disclosure: var(--library-icon-size);
 
   /* ——— Semantic colors ———
      shadcn/ui roles in Tailwind's --color-* namespace, as light-dark(light, dark).
@@ -590,12 +588,9 @@ button {
 .library-sidebar__chrome {
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
-  padding-top: var(--library-chrome-pad-top); /* below traffic lights */
-  padding-bottom: var(--library-sidebar-chrome-pad-bottom);
-  /* Search starts 4px left of the list content line. */
-  padding-left: calc(var(--library-align) - var(--space-xs));
-  padding-right: var(--library-sidebar-end-inset);
+  /* Centered on the traffic lights (windowManager.ts), at the far end from them. */
+  justify-content: flex-end;
+  padding: var(--space-xs-plus) var(--library-sidebar-end-inset) var(--space-sm) var(--space-lg);
 }
 
 .library-sidebar__list {
@@ -2512,10 +2507,6 @@ button {
   z-index: 3;
 }
 
-.library-sidebar__chrome {
-  padding-right: var(--library-sidebar-end-inset);
-}
-
 .library-sidebar__chrome-actions {
   display: inline-flex;
   align-items: center;
@@ -2536,6 +2527,7 @@ button {
 .library-sidebar__list {
   padding-left: var(--library-hover-inset);
   padding-right: var(--library-list-pad-end);
+  padding-top: var(--space-md);
   padding-bottom: var(--space-md);
 }
 
@@ -2753,7 +2745,7 @@ button {
 .library-group__drop-line {
   height: 2px;
   margin: 1px var(--library-row-pad-x) 3px
-    calc(var(--library-align) - var(--library-hover-inset) + var(--library-disclosure) + var(--library-tree-gap));
+    var(--library-row-text);
   border-radius: 1px;
   background: var(--color-primary);
   pointer-events: none;
@@ -2772,22 +2764,13 @@ button {
 }
 
 .library-group__disclosure {
-  /* Hit area: left/top/bottom hover edges + tree gap before the name */
+  /* Hit area: out to the hover edges, and the gap before the name */
   box-sizing: border-box;
-  flex: 0 0
-    calc(
-      var(--library-align) - var(--library-hover-inset) + var(--library-disclosure) +
-        var(--library-tree-gap)
-    );
-  width: calc(
-    var(--library-align) - var(--library-hover-inset) + var(--library-disclosure) +
-      var(--library-tree-gap)
-  );
-  min-height: calc(var(--library-disclosure) + 8px);
+  flex: 0 0 var(--library-row-text);
   display: grid;
   place-items: center;
   margin: 0;
-  padding: var(--space-xs) var(--library-tree-gap) var(--space-xs) calc(var(--library-align) - var(--library-hover-inset));
+  padding: var(--library-row-pad) var(--library-icon-gap) var(--library-row-pad) var(--library-row-pad);
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -2815,7 +2798,7 @@ button {
   display: flex;
   align-items: center;
   margin: 0;
-  padding: var(--space-xs) 0;
+  padding: var(--library-row-pad) var(--library-row-pad) var(--library-row-pad) 0;
   border: none;
   background: transparent;
   color: inherit;
@@ -2833,40 +2816,40 @@ button {
 .library-group__name {
   min-width: 0;
   overflow: hidden;
-  margin-left: calc((var(--library-label-inset) + 1.5px) * -1);
-  padding: 1px var(--library-label-inset);
-  /* Match item rename chrome so group & nested labels share one ink edge */
-  border: 1.5px solid transparent;
-  border-radius: var(--radius-sm);
   text-overflow: ellipsis;
   white-space: nowrap;
   line-height: 1.3;
+}
+
+.library-group__header.is-renaming {
+  padding-right: var(--library-row-pad);
+}
+
+/* The field is drawn around the name, so the text and the row stay where they are. */
+.library-group__header.is-renaming .library-group__input,
+.library-item.is-renaming .library-item__name {
+  margin: -1px 0 -1px calc(var(--space-xs) * -1);
+  padding: 1px var(--space-xs);
+  border: none;
+  border-radius: var(--radius-sm);
+  outline: 1.5px solid var(--color-border);
+  background: var(--color-secondary);
+  color: var(--color-foreground);
 }
 
 .library-group__header.is-renaming .library-group__input {
   flex: 1;
   min-width: 0;
   align-self: center;
-  margin: var(--space-xs) 0 var(--space-xs) calc((var(--library-label-inset) + 1.5px) * -1);
-  padding: 1px var(--library-label-inset);
-  border: 1.5px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-secondary);
-  color: var(--color-foreground);
   font: var(--body-base);
   line-height: 1.3;
-  outline: none;
 }
 
 .library-group__empty {
   display: flex;
   align-items: center;
   justify-content: center;
-  margin: var(--space-xxs) var(--library-row-pad-x) var(--space-xs-plus)
-    calc(
-      var(--library-align) - var(--library-hover-inset) + var(--library-disclosure) +
-        var(--library-tree-gap)
-    );
+  margin: var(--library-row-gap) var(--library-row-pad-x) 0 var(--library-row-text);
   padding: var(--space-sm-plus) var(--library-row-pad-x);
   border: 1.5px dashed var(--color-border);
   border-radius: var(--radius-sm);
@@ -2922,23 +2905,16 @@ button {
   align-items: center;
   gap: var(--space-sm);
   min-width: 0;
-  margin-bottom: 0;
-  padding: var(--space-xs) var(--library-row-pad-x) var(--space-xs)
-    calc(var(--library-align) - var(--library-hover-inset));
+  /* Not a flex gap: the list is split into blocks (LazyBlocks). */
+  margin-top: var(--library-row-gap);
+  /* Lined up with the project's name. */
+  padding: var(--library-row-pad) var(--library-row-pad) var(--library-row-pad) var(--library-row-text);
   border-radius: var(--radius-sm);
   color: var(--color-muted-foreground);
   font: var(--body-base);
   cursor: pointer;
   user-select: none;
   transition: background 0.12s ease-out;
-}
-
-/* Nested text column = group pad + disclosure + gap (same as group label start) */
-.library-item.is-nested {
-  padding-left: calc(
-    var(--library-align) - var(--library-hover-inset) + var(--library-disclosure) +
-      var(--library-tree-gap)
-  );
 }
 
 .library-item:hover {
@@ -2971,19 +2947,9 @@ button {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  margin-left: calc((var(--library-label-inset) + 1.5px) * -1);
-  padding: 1px var(--library-label-inset);
-  border: 1.5px solid transparent;
-  border-radius: var(--radius-sm);
   text-overflow: ellipsis;
   white-space: nowrap;
   line-height: 1.3;
-}
-
-.library-item.is-renaming .library-item__name {
-  background: var(--color-secondary);
-  border-color: var(--color-border);
-  color: var(--color-foreground);
 }
 
 .library-item__input {
@@ -2998,9 +2964,8 @@ button {
 }
 
 .library-item__slot {
-  flex: 0 0 22px;
-  width: 22px;
-  height: 19px;
+  flex: 0 0 var(--library-icon-size);
+  height: var(--library-icon-size);
   display: grid;
   place-items: center;
 }
@@ -3023,6 +2988,8 @@ button {
 .library-item__undo button {
   display: grid;
   place-items: center;
+  /* The margin keeps the row as tall as the others. */
+  margin: calc(var(--space-xxs) * -1) 0;
   padding: var(--space-xxs);
   border: none;
   background: transparent;
@@ -3038,9 +3005,6 @@ button {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  padding: 1px var(--library-label-inset);
-  border: 1.5px solid transparent;
-  border-radius: var(--radius-sm);
   text-overflow: ellipsis;
   white-space: nowrap;
   line-height: 1.3;
@@ -3054,6 +3018,7 @@ button {
 }
 
 .library-item__trash-actions button {
+  margin: -1px 0;
   padding: 1px var(--space-xs);
   border: none;
   border-radius: var(--radius-sm);
@@ -3083,25 +3048,14 @@ button {
   background: color-mix(in srgb, var(--color-foreground) 20%, transparent);
 }
 
-.library-sidebar__nav {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-xxs);
-  margin-top: var(--space-xxs);
-}
-
 .library-nav-btn {
   display: flex;
   align-items: center;
   gap: var(--library-icon-gap);
   width: 100%;
   margin: 0;
-  /* Same height as project/file rows: 4px row pad + 1px label pad + 1.5px transparent border.
-     A real border, not 6.5px padding, so it rounds the same way on non-Retina displays. */
-  padding: calc(var(--space-xs) + 1px) var(--space-sm) calc(var(--space-xs) + 1px)
-    calc(var(--library-align) - var(--library-hover-inset));
-  border: solid transparent;
-  border-width: 1.5px 0;
+  padding: var(--library-row-pad) var(--library-row-pad-x) var(--library-row-pad) var(--library-row-pad);
+  border: none;
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-foreground);
@@ -3122,7 +3076,6 @@ button {
   color: var(--color-foreground);
 }
 
-.library-nav-btn.is-active .library-nav-btn__icon,
 .library-nav-btn.is-active .rabbit-hop {
   color: var(--color-foreground);
 }
@@ -3157,13 +3110,9 @@ button {
   justify-content: center;
 }
 
-.library-nav-btn__icon {
+.library-nav-btn__icon,
+.library-chat-row__icon {
   color: var(--color-muted-foreground);
-}
-
-/* The hop frames face left; turn them to match the menu bar rabbit they replace. */
-.library-nav-btn__icon .rabbit-hop {
-  transform: scaleX(-1);
 }
 
 .library-nav-btn__label {
@@ -3176,37 +3125,20 @@ button {
 
 .library-nav-btn__badge {
   flex: 0 0 auto;
-  color: var(--color-muted-foreground);
-  font: var(--label-sm);
-  line-height: 1.4;
+  font: var(--label-base);
+  line-height: 1.3;
   font-variant-numeric: tabular-nums;
-}
-
-.library-nav-btn__badge.is-accent {
-  color: var(--color-primary);
-}
-
-.library-nav-btn.is-active .library-nav-btn__badge:not(.is-accent) {
-  color: var(--color-foreground);
 }
 
 .library-sidebar__section {
   display: flex;
   flex-direction: column;
-  margin-top: var(--space-md);
+  gap: var(--library-row-gap);
 }
 
-.library-sidebar__section:first-child {
-  margin-top: var(--space-xxs);
-}
-
-.library-sidebar__divider + .library-sidebar__section,
-.library-sidebar__divider + .library-sidebar__nav {
-  margin-top: 0;
-}
-
+/* Labels start where the icons start. */
 .library-sidebar__section-label {
-  padding: 0 var(--space-sm) var(--space-xs);
+  padding: 0 var(--library-row-pad);
   color: var(--color-muted-foreground);
   font: var(--label-sm);
   line-height: 1.3;
@@ -3217,7 +3149,7 @@ button {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 var(--space-sm) var(--space-xs);
+  padding: 0 var(--space-xs-plus) 0 var(--library-row-pad);
 }
 
 .library-sidebar__section-head > .library-sidebar__section-label {
@@ -3230,7 +3162,7 @@ button {
   place-items: center;
   width: 22px;
   height: 22px;
-  margin: -4px;
+  margin: -3px;
   padding: 0;
   border: none;
   border-radius: var(--radius-sm);
@@ -3245,8 +3177,7 @@ button {
 
 .library-sidebar__divider {
   height: 1px;
-  margin: var(--space-md) var(--library-row-pad-x) var(--space-md)
-    calc(var(--library-align) - var(--library-hover-inset));
+  margin: var(--space-sm) 0;
   background: var(--color-border);
   flex: 0 0 auto;
 }
@@ -3254,7 +3185,7 @@ button {
 .library-chat-list {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: var(--library-row-gap);
 }
 
 .library-chat-row {
@@ -3264,8 +3195,7 @@ button {
   width: 100%;
   min-width: 0;
   margin: 0;
-  /* 6.5px matches project/file rows (4px row pad + 1px label pad + 1.5px transparent border) */
-  padding: 6.5px var(--space-sm) 6.5px calc(var(--library-align) - var(--library-hover-inset));
+  padding: var(--library-row-pad);
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
