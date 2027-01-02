@@ -28,7 +28,7 @@ export function ToastPage() {
         justifyContent: 'center',
         gap: 'var(--space-sm)',
         background: 'var(--color-card)',
-        boxShadow: 'var(--elevation-panel)'
+        boxShadow: 'var(--shadow-md)'
       }}
     >
       <div style={{ font: 'var(--body-base)' }}>{payload.message}</div>
