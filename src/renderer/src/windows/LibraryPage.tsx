@@ -51,7 +51,7 @@ import {
   VideoIcon
 } from '../design/Icons'
 import { LazyBlocks, useIsNear } from '../design/LazyBlocks'
-import { RabbitHopLoader, RabbitIcon, TrayRabbitIcon } from '../design/RabbitHopLoader'
+import { RabbitHopLoader, RabbitIcon } from '../design/RabbitHopLoader'
 import { ShimmerText } from '../design/Shimmer'
 import { SidebarReveal } from '../design/SidebarReveal'
 import { SlideUpReplace, SUGGESTION_ACCEPT_MS } from '../design/SlideUpReplace'
@@ -2806,9 +2806,6 @@ export function LibraryPage({ isSettingsOpen }: { isSettingsOpen: boolean }) {
             >
               <MagnifyingGlassIcon />
             </button>
-          </div>
-          <span style={{ flex: 1 }} />
-          <div className="library-sidebar__chrome-actions titlebar-no-drag">
             {hasEntries ? (
               <SoftDropdown
                 iconOnly
@@ -2975,18 +2972,14 @@ export function LibraryPage({ isSettingsOpen }: { isSettingsOpen: boolean }) {
                   : 'Nothing unorganized'
               }
             >
-              <span className="library-nav-btn__icon" aria-hidden>
-                {loadingCount > 0 || toTidy.isWorking ? (
-                  <RabbitHopLoader size="compact" isAnimating label="Preparing suggestions" />
-                ) : (
-                  <TrayRabbitIcon width={16} />
-                )}
-              </span>
               <span className="library-nav-btn__label">Unorganized</span>
-              {waitingCount > 0 ? (
-                <span className="library-nav-btn__badge is-accent">{waitingCount}</span>
-              ) : toTidy.candidateCount > 0 ? (
-                <span className="library-nav-btn__badge">{toTidy.candidateCount}</span>
+              {loadingCount > 0 || toTidy.isWorking ? (
+                <span className="library-nav-btn__loader">
+                  <RabbitHopLoader size="compact" isAnimating label="Preparing suggestions" />
+                </span>
+              ) : null}
+              {waitingCount > 0 || toTidy.candidateCount > 0 ? (
+                <span className="library-nav-btn__badge">{waitingCount || toTidy.candidateCount}</span>
               ) : null}
             </button>
           </div>
@@ -3216,7 +3209,7 @@ export function LibraryPage({ isSettingsOpen }: { isSettingsOpen: boolean }) {
                                   : 'Empty')}
                             </div>
                           ) : (
-                            <LazyBlocks items={group.entries} rowHeight={28} pinnedId={anchorRef.current}>
+                            <LazyBlocks items={group.entries} rowHeight={25} pinnedId={anchorRef.current}>
                               {(entry) => renderRow(entry, true)}
                             </LazyBlocks>
                           )}
@@ -3225,7 +3218,7 @@ export function LibraryPage({ isSettingsOpen }: { isSettingsOpen: boolean }) {
                     )
                   })
                 : (
-                <LazyBlocks items={filteredEntries} rowHeight={28} pinnedId={anchorRef.current}>
+                <LazyBlocks items={filteredEntries} rowHeight={25} pinnedId={anchorRef.current}>
                   {(entry) => renderRow(entry, false)}
                 </LazyBlocks>
               )}
