@@ -51,11 +51,8 @@ export const TYPE_STYLES = [
 
 export type TypeStyle = (typeof TYPE_STYLES)[number]
 
-export const Elevation = {
-  panel: { opacity: 0.18, radius: 6, y: 1 },
-  panelRaised: { opacity: 0.45, radius: 10, y: 2 },
-  subtle: { opacity: 0.06, radius: 2, y: 1 }
-} as const
+/** Shadows from global.css, used as `box-shadow: var(--<name>)`. Figma has the same names. */
+export const SHADOWS = ['shadow-xs', 'shadow-md'] as const
 
 /** Semantic colors from global.css, in the same order. Each is --color-<name>. */
 export const SEMANTIC_COLORS = [
