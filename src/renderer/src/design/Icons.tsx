@@ -179,6 +179,24 @@ export function FolderIcon({ size = ICON_SIZE, className }: IconProps) {
   )
 }
 
+/** Radix has no inbox — from Figma's Icon/Inbox, on the same 15×15 canvas. */
+export function InboxIcon({ size = ICON_SIZE, className }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 15 15"
+      fill="currentColor"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      aria-hidden
+    >
+      <path d="M11.5 2C11.7152 2 11.9066 2.13763 11.9746 2.3418L13.9746 8.3418C13.9916 8.39278 14 8.44626 14 8.5V12.5C14 12.7761 13.7761 13 13.5 13H1.5C1.22386 13 1 12.7761 1 12.5V8.5C1 8.44626 1.0084 8.39278 1.02539 8.3418L3.02539 2.3418L3.05664 2.26855C3.14174 2.1054 3.31168 2 3.5 2H11.5ZM2 8.58203V12H13V8.58203L11.1396 3H3.86035L2 8.58203Z" />
+      <path d="M5 8C5.18939 8 5.36257 8.10698 5.44727 8.27637L6.05859 9.5H8.94141L9.55273 8.27637L9.58887 8.21582C9.68135 8.08197 9.83436 8 10 8H13.5V9H10.3086L9.69727 10.2236C9.61257 10.393 9.43939 10.5 9.25 10.5H5.75C5.56061 10.5 5.38743 10.393 5.30273 10.2236L4.69141 9H1.5V8H5Z" />
+    </svg>
+  )
+}
+
 /** FolderIcon with an arrow pointing in — move to another project. */
 export function FolderMoveIcon({ size = ICON_SIZE, className }: IconProps) {
   return (
