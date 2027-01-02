@@ -222,7 +222,7 @@
   --library-row-gap: var(--space-xs);
   --library-row-pad-x: var(--space-sm);
   /* Lighter than --color-primary in light mode, the same in dark. */
-  --library-file-dot: var(--color-blue-500);
+  --library-dot: var(--color-blue-500);
   --library-disclosure: var(--library-icon-size);
 
   /* ——— Semantic colors ———
@@ -254,7 +254,7 @@
   --color-border: light-dark(var(--color-neutral-300), var(--color-neutral-700));
 
   /* Meaning */
-  --color-primary: light-dark(var(--color-blue-600), var(--color-blue-500)); /* main action, focus, counts, dots */
+  --color-primary: light-dark(var(--color-blue-600), var(--color-blue-500)); /* main action, focus, counts */
   --color-primary-foreground: light-dark(var(--color-neutral-50), var(--color-neutral-900));
   --color-destructive: light-dark(var(--color-red-600), var(--color-red-300));
   --color-success: light-dark(var(--color-green-700), var(--color-green-200));
@@ -2933,10 +2933,6 @@ button {
   color: var(--color-muted-foreground);
 }
 
-.library-item .library-dot {
-  background: var(--library-file-dot);
-}
-
 .library-item.is-selected .rabbit-hop {
   color: var(--color-foreground);
 }
@@ -3038,7 +3034,7 @@ button {
   height: 7px;
   flex: 0 0 7px;
   border-radius: 50%;
-  background: var(--color-primary);
+  background: var(--library-dot);
   transition: background 0.14s ease-out;
 }
 
@@ -3223,7 +3219,7 @@ button {
 }
 
 .library-chat-row.is-active .library-dot {
-  background: var(--color-primary);
+  background: var(--library-dot);
 }
 
 .library-chat-row.is-active .rabbit-hop {
