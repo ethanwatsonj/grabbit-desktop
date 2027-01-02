@@ -221,6 +221,8 @@
   /* Between rows, and between a section label and its first row. */
   --library-row-gap: var(--space-xs);
   --library-row-pad-x: var(--space-sm);
+  /* Lighter than --color-primary in light mode, the same in dark. */
+  --library-file-dot: var(--color-blue-500);
   --library-disclosure: var(--library-icon-size);
 
   /* ——— Semantic colors ———
@@ -2931,12 +2933,8 @@ button {
   color: var(--color-muted-foreground);
 }
 
-.library-item.is-selected .library-dot {
-  background: var(--color-primary);
-}
-
-.library-item.is-selected .library-dot.is-muted {
-  background: color-mix(in srgb, var(--color-foreground) 28%, transparent);
+.library-item .library-dot {
+  background: var(--library-file-dot);
 }
 
 .library-item.is-selected .rabbit-hop {
