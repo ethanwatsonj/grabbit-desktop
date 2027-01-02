@@ -1,10 +1,10 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import {
-  Elevation,
   PALETTE_HUES,
   PALETTE_STEPS,
   Radius,
   SEMANTIC_COLORS,
+  SHADOWS,
   Spacing,
   TYPE_STYLES,
   type PaletteHue,
@@ -189,24 +189,12 @@ export function KitchenSinkPage({ embedded = false }: { embedded?: boolean }) {
           ))}
         </Section>
 
-        <Section title="Elevation">
-          <div className="ks-elevation-row">
-            {(
-              [
-                ['Panel', 'panel', Elevation.panel],
-                ['Panel Raised', 'panelRaised', Elevation.panelRaised],
-                ['Subtle', 'subtle', Elevation.subtle]
-              ] as const
-            ).map(([label, key, elev]) => (
-              <div key={key} className="ks-elevation-card">
-                <div
-                  style={
-                    {
-                      boxShadow: `0 ${elev.y}px ${elev.radius}px rgba(0,0,0,${elev.opacity})`
-                    } as CSSProperties
-                  }
-                />
-                <span>{label}</span>
+        <Section title="Shadows">
+          <div className="ks-shadow-row">
+            {SHADOWS.map((name) => (
+              <div key={name} className="ks-shadow-card">
+                <div style={{ boxShadow: `var(--${name})` }} />
+                <span>{name}</span>
               </div>
             ))}
           </div>
