@@ -220,8 +220,6 @@
   --library-row-text: calc(var(--library-row-pad) + var(--library-icon-size) + var(--library-icon-gap));
   /* Rows without an icon, lined up with the section labels. */
   --library-row-pad-x: var(--space-sm);
-  /* Files inside an open project. */
-  --library-nested-inset: var(--space-xxl);
   --library-disclosure: var(--library-icon-size);
 
   /* ——— Semantic colors ———
@@ -589,9 +587,9 @@ button {
 .library-sidebar__chrome {
   display: flex;
   align-items: center;
-  /* On the traffic lights' line, at the far end from them. */
+  /* Centered on the traffic lights (windowManager.ts), at the far end from them. */
   justify-content: flex-end;
-  padding: var(--space-sm) var(--library-sidebar-end-inset) var(--space-sm) var(--space-lg);
+  padding: var(--space-xs-plus) var(--library-sidebar-end-inset) var(--space-sm) var(--space-lg);
 }
 
 .library-sidebar__list {
@@ -2850,7 +2848,7 @@ button {
   align-items: center;
   justify-content: center;
   margin: var(--space-xxs) var(--library-row-pad-x) var(--space-xs-plus)
-    var(--library-nested-inset);
+    var(--library-row-text);
   padding: var(--space-sm-plus) var(--library-row-pad-x);
   border: 1.5px dashed var(--color-border);
   border-radius: var(--radius-sm);
@@ -2916,8 +2914,9 @@ button {
   transition: background 0.12s ease-out;
 }
 
+/* Lined up with the project's name. */
 .library-item.is-nested {
-  padding-left: var(--library-nested-inset);
+  padding-left: var(--library-row-text);
 }
 
 .library-item:hover {

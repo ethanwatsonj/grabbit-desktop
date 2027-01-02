@@ -128,9 +128,8 @@ function ensureLibraryWindow(initialRoute: 'library' | 'settings' = 'library'): 
     minWidth: 800,
     minHeight: 520,
     titleBarStyle: 'hidden',
-    // Keep a visible corner inset: tighter than the old hiddenInset chrome,
-    // looser than the native minimum.
-    trafficLightPosition: { x: 16, y: 14 },
+    // The same gap above and to the left. The sidebar's top row is centered on these.
+    trafficLightPosition: { x: 12, y: 12 },
     backgroundColor: windowBackground(),
     skipTaskbar: false
   })
